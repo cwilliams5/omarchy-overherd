@@ -1,0 +1,17 @@
+// Test harness: the real HerdrSession.qml against a throwaway Herdr server
+// (tests/herdr-session.test.sh). Logs "STATE <json>" on every update.
+import QtQuick
+import Quickshell
+
+ShellRoot {
+  HerdrSession {
+    id: s
+    socketPath: Quickshell.env("OVERHERD_TEST_SOCK") || ""
+    sessionName: ""
+    onAgentsUpdated: console.log("STATE " + JSON.stringify({
+      live: live, snapshots: snapshots,
+      agents: agents.map(function(a) { return a.paneId + "=" + a.status + "@" + a.workspace + (a.title ? "" : "") })
+    }))
+    onLiveChanged: console.log("LIVE " + live)
+  }
+}

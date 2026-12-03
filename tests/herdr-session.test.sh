@@ -1,0 +1,85 @@
+#!/bin/bash
+# HerdrSession.qml against a THROWAWAY Herdr server (scratch HOME, every
+# HERDR_* / XDG_*_HOME variable unset), offscreen. Prints PASS/FAIL per check.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+D=$(mktemp -d -t ovh-hs.XXXXXX)
+ET=$D/home; mkdir -p "$ET" "$D/cfg"
+cp "$ROOT/src/HerdrSession.qml" "$ROOT/src/Model.js" "$ROOT/tests/herdr/shell.qml" "$D/cfg/"
+SOCK=$ET/.config/herdr/herdr.sock
+LOG=$D/qs.log
+FAILS=0
+clean() {
+  local a=() v
+  for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|TMUX|TMUX_PANE)$'); do a+=(-u "$v"); done
+  env "${a[@]}" HOME="$ET" "$@"
+}
+H() { clean herdr "$@"; }
+SPID="" QPID=""
+cleanup() {
+  [ -n "$QPID" ] && kill "$QPID" 2>/dev/null
+  [ -S "$SOCK" ] && H server stop >/dev/null 2>&1
+  [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
+  wait 2>/dev/null
+  if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
+}
+trap cleanup EXIT
+start_server() {
+  clean herdr server >> "$D/server.log" 2>&1 &
+  SPID=$!
+  for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && return 0; sleep 0.1; done
+  return 1
+}
+last_state() { grep -o 'STATE {.*}' "$LOG" | tail -1 | sed 's/^STATE //'; }
+expect() { # expect <seconds> <description> <python condition on s (the last state)>
+  local secs=$1 what=$2 cond=$3 i
+  for ((i = 0; i < secs * 10; i++)); do
+    if python3 -I -c "import json,sys; s=json.loads(sys.argv[1]); a=s['agents']; sys.exit(0 if ($cond) else 1)" "$(last_state)" 2>/dev/null; then
+      echo "PASS $what"; return 0; fi
+    sleep 0.1
+  done
+  echo "FAIL $what (last: $(last_state))"; FAILS=$((FAILS + 1))
+}
+pane_of() { H pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print(ps[int(sys.argv[1])]["pane_id"])' "$1"; }
+
+start_server || { echo "FAIL server never started"; exit 1; }
+H workspace create --cwd "$ET" --label alpha >/dev/null
+P1=$(pane_of 0)
+H pane report-agent --source test --agent claude --state working "$P1" >/dev/null
+
+clean OVERHERD_TEST_SOCK="$SOCK" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+QPID=$!
+expect 10 "first snapshot finds the agent" "s['live'] and a == ['$P1=working@alpha']"
+
+H pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
+expect 5 "a status change arrives as an event" "a == ['$P1=blocked@alpha']"
+SNAPS=$(last_state | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["snapshots"])')
+
+H workspace create --cwd "$ET" --label bravo >/dev/null
+P2=$(pane_of 1)
+H pane report-agent --source test --agent codex --state working "$P2" >/dev/null
+expect 5 "a pane that becomes an agent is found" "sorted(a) == sorted(['$P1=blocked@alpha', '$P2=working@bravo'])"
+H pane report-agent --source test --agent codex --state idle "$P2" >/dev/null
+expect 5 "the new agent's status changes arrive (resubscribed)" "'$P2=done@bravo' in a or '$P2=idle@bravo' in a"
+
+H pane close "$P2" >/dev/null 2>&1
+expect 5 "a closed agent pane disappears" "a == ['$P1=blocked@alpha']"
+
+L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat)
+sleep 15
+L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
+if [ "$L0" = "$L1" ] && [ $((C1 - C0)) -le 2 ]; then echo "PASS idle: no lines and $((C1 - C0)) cpu ticks in 15 s"; else echo "FAIL idle: $((L1 - L0)) lines, $((C1 - C0)) cpu ticks in 15 s"; FAILS=$((FAILS + 1)); fi
+
+H server stop >/dev/null 2>&1; wait "$SPID" 2>/dev/null; SPID=""
+sleep 3
+if grep -q 'LIVE false' "$LOG"; then echo "PASS server gone: live false"; else echo "FAIL server gone: still live"; FAILS=$((FAILS + 1)); fi
+RESTARTS=$(grep -c . "$LOG")
+start_server
+H pane report-agent --source test --agent claude --state working "$(pane_of 0)" >/dev/null 2>&1
+expect 20 "after a server restart it reconnects and re-reads" "s['live'] and any(x.endswith('=working@alpha') for x in a)"
+
+if grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable' "$LOG" | head -3 | grep -q .; then
+  echo "FAIL QML errors:"; grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable' "$LOG" | head -3; FAILS=$((FAILS + 1))
+else echo "PASS no QML errors"; fi
+echo "herdr-session: $FAILS failed"
+exit $FAILS
