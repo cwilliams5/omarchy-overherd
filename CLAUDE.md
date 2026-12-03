@@ -10,9 +10,9 @@ the maintainer's work setup.
 
 ## Status (2026-12-02)
 
-Identity done, development starting. Nothing is built or installed yet. Next:
-phase A of `docs/PLAN.md` (spikes that prove the platform facts the design
-leans on), then the core. The README on disk may hold an uncommitted
+Identity done; phase A (spikes) under way. A1 passed: QML talks to Herdr's
+socket directly, zero activity at idle. Next: A2 (Claude's session files
+live). Nothing is built or installed yet. The README on disk may hold an uncommitted
 skeleton waiting on Cody's review in VS Code.
 
 ## What Overherd is
@@ -201,9 +201,17 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   them if it isn't on the bar.
 - **`omarchy-notification-send`:** `--exec` consumes the rest of the line
   as argv; a single argument containing a space is rejected.
-- **Quickshell.Io:** Omarchy's shell already uses `SocketServer`
-  (`shell.qml`); a QML `Socket` client to Herdr's socket would avoid a
-  helper process. Untested against Herdr's framing: phase A spikes it.
+- **Herdr's socket, verified (spike A1, `spikes/a1-socket/RESULTS.md`):**
+  a QML `Socket` + `SplitParser` talks to it directly, no helper process.
+  One request per connection (Herdr closes after the reply); one
+  subscription per connection (a second request closes it, no reply);
+  `pane.agent_status_changed` needs a `pane_id` and status changes emit
+  nothing global, so the agent panes get their own subscription, rebuilt
+  when `pane.agent_detected` / `pane.created` / `pane.closed` say the set
+  changed. Pushed lifecycle event names use underscores (`tab_created`,
+  `pane_agent_detected`); status events keep the dot. The status event and
+  every API response lack the `report-agent --message` text. A failed
+  connect fires `error` without a `connected` change.
 - **Qt 6.12:** bare `Color.x` in plugin QML can resolve to Qt's new `Color`
   type (black text, blank UI). Use `import qs.Commons as Commons` and
   `Commons.Color`.

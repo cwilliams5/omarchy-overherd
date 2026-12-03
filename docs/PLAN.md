@@ -35,10 +35,10 @@ the built-in widget; the strict review is clean.
 
 ### A. Spikes: prove the platform facts (each in a throwaway, nothing installed)
 
-- [ ] A1 Quickshell `Socket` to Herdr's socket: `events.subscribe` for
-  agent status, workspace and pane events, in-process (no helper). Framing,
-  partial lines, a 40 KB+ snapshot, server restart, `events_lost`. Run
-  against a throwaway Herdr session, never the user's.
+- [x] A1 Quickshell `Socket` to Herdr's socket, no helper: works; idle is
+  zero lines and no measurable CPU. Protocol facts and the B1 design
+  consequences are in `spikes/a1-socket/RESULTS.md`. Not reproduced:
+  `events_lost` (handle per Herdr's docs).
 - [ ] A2 Claude's session files live: start a scratch Claude session, trigger
   a permission prompt and a question; record the `status` / `waitingFor`
   values and when the file is rewritten. Stale-file detection by pid +
@@ -55,9 +55,11 @@ the built-in widget; the strict review is clean.
 
 ### B. Core
 
-- [ ] B1 Service (one instance): Herdr session discovery, subscription per
-  session, reconnect with backoff, reconcile on start and on
-  `events_lost`.
+- [ ] B1 Service (one instance): Herdr session discovery, per session the
+  three roles from A1 (`life`, `agents` rebuilt on pane-set change, a fresh
+  connection per snapshot), backoff reset only after a stable connection,
+  a rejected `agents` subscription triggers a snapshot (not a retry),
+  reconcile on (re)subscribe and on `events_lost`.
 - [ ] B2 Claude source: watch the sessions folder, parse safely (bounded,
   untrusted), drop stale entries, skip sessions Herdr already reports (match
   by pid).
@@ -109,4 +111,7 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
 ## Log
 
 - 2026-12-02: named, branded and set up after the agent-status review
-  (`~/Work/agent-review/REPORT.md`). Next: A1.
+  (`~/Work/agent-review/REPORT.md`).
+- 2026-12-02: A1 done: Herdr's socket from QML directly works; one request
+  or one subscription per connection; agent status needs per-pane
+  subscriptions; idle cost zero. Next: A2.
