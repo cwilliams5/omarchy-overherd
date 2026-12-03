@@ -79,6 +79,9 @@ for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-ter
   printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$CALLS" > "$D/bin/$c"
 done
 printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$CALLS" > "$D/bin/hyprctl"
+# tail: every transcript read is logged, then the real tail runs.
+TAILS=$D/tails.txt; : > "$TAILS"
+printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"
 chmod +x "$D/bin/"*
 
 # ---- Omarchy's bar without its Agents widget, and a usage record
@@ -136,6 +139,7 @@ ShellRoot {
     target: "test"
     function label(): string { return wl.item ? wl.item.barLabel : "(no widget)" }
     function open(): string { wl.item.open(); return "ok" }
+    function close(): string { wl.item.close(); return "ok" }
     function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + (r.title || r.workspace) + "|" + wl.item.subtitle(r) + "|" + wl.item.trailing(r) + "|" + r.workspace })) }
     function setDetails(v: string): string { return svc.saveSetting("details", v) ? "saved" : "refused" }
     function tapRow(i: int): string { wl.item.jumpTo(wl.item.rows[i].key); return "ok" }
@@ -154,6 +158,10 @@ eventually 15 "the service sees the Herdr agents and the outside Claude session"
   '[ "$(state | python3 -I -c "import json,sys; c=json.load(sys.stdin)[\"counts\"]; print(c[\"needs\"], c[\"working\"])" 2>/dev/null)" = "2 1" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 
+details_reads() { grep -c -- "-c 131072" "$TAILS"; }
+request_reads() { grep -c -- "-c 262144" "$TAILS"; }
+eventually 5 "panel closed: the waiting session's request is read once (256 KB tail)" '[ "$(request_reads)" = 1 ]'
+[ "$(details_reads)" = 0 ] && pass "panel closed: no transcript read for row details" || fail "details read with the panel closed: $(details_reads)"
 ipc test open >/dev/null
 ROWS=$(ipc test rows)
 if python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); s=[x.split('|')[0] for x in r]; sys.exit(0 if s[:2]==['blocked','blocked'] and s[2]=='working' and any('Run: touch hello.txt' in x for x in r) else 1)" "$ROWS"; then
@@ -168,12 +176,22 @@ ipc test setDetails off >/dev/null
 eventually 3 "off: no details at all" '[ "$(detail_of alpha)" = "" ]'
 ipc test setDetails transcripts >/dev/null
 rm -f "$H/.config/omarchy/overherd.json"
+set_status() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]=sys.argv[2]; d.pop("waitingFor",None); d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json" "$1"; }
+ipc test close >/dev/null; sleep 0.5
+N0=$(details_reads); set_status busy; sleep 2
+[ "$(details_reads)" = "$N0" ] && pass "panel closed: a state change reads no transcript" || fail "panel closed: $(( $(details_reads) - N0 )) transcript reads on a state change"
+ipc test open >/dev/null; sleep 1; N1=$(details_reads); set_status idle
+eventually 5 "panel open: a state change re-reads that one session's details" '[ "$(details_reads)" = $((N1 + 1)) ]'
+ipc test close >/dev/null; sleep 0.3
+set_status waiting; sleep 0.2
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["waitingFor"]="permission prompt"; d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json"
 
 eventually 5 "usage bars come from Omarchy's record (fraction, tick on the same clock)" \
   '[ "$(ipc test usage | python3 -I -c "import json,sys; u=json.load(sys.stdin); b=u[0][\"bars\"][0]; print(u[0][\"agent\"], b[\"percent\"], len(b[\"ticks\"]))" 2>/dev/null)" = "claude 0.42 1" ]'
 eventually 5 "Omarchy's usage updater runs (its widget isn't on the bar)" 'grep -q "^omarchy-agent-usage-update" "$CALLS"'
 
-# Which row is the outside Claude session? Jump to it: its terminal window (none here) via the real helper.
+# Which row is the Herdr agent? (Rows reorder as states change: read them now.)
+ROWS=$(ipc test rows)
 IDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'touch hello' in x][0])" "$ROWS")
 HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.startswith('blocked') and 'touch hello' not in x][0])" "$ROWS")
 ipc test tapRow "$HIDX" >/dev/null

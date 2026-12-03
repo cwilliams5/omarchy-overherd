@@ -179,6 +179,7 @@ Item {
     id: claude
     claudeDir: root.owner ? root.claudeDir : ""
     readRequests: root.settings.showRequests === true
+    detailsWanted: root.owner && root.panelsOpen > 0 && root.settings.details === "transcripts"
     onSessionsUpdated: mergeSoon.restart()
   }
 
@@ -282,6 +283,10 @@ Item {
   function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
     if (owner && settings.details === "transcripts") claude.readDetails()
   }
+  // Panels open on any screen. Transcripts are read for details only while
+  // one is: once on opening, then per session as its state changes.
+  property int panelsOpen: 0
+  function panelOpen(isOpen) { panelsOpen = Math.max(0, panelsOpen + (isOpen ? 1 : -1)) }
 
   // ================================================================ usage
   // Omarchy's own usage records (the ones its Agents widget draws), read as

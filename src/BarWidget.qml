@@ -53,18 +53,19 @@ Panel {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  onOpenedChanged: if (opened) {
+  onOpenedChanged: {
+    if (service) service.panelOpen(opened)
+    if (!opened) return
     nowMs = Date.now()
     cursor = rows.length ? 0 : -1
     if (service) service.recheck()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
+  Component.onDestruction: if (opened && service) service.panelOpen(false)
   onRowsChanged: if (cursor >= rows.length) cursor = rows.length - 1
 
-  Timer {
-    interval: 30000; repeat: true; running: root.opened
-    onTriggered: { root.nowMs = Date.now(); if (root.service) root.service.refreshDetails() }
-  }
+  // Ages "waiting 4m" while the panel is open; reads nothing.
+  Timer { interval: 30000; repeat: true; running: root.opened; onTriggered: root.nowMs = Date.now() }
 
   function jumpTo(key) {
     if (!service || !service.jump(key)) return

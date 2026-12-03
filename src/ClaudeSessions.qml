@@ -17,6 +17,7 @@ Item {
 
   required property string claudeDir      // e.g. /home/u/.claude
   property bool readRequests: true         // read the waiting request from transcripts
+  property bool detailsWanted: false       // a panel is open: re-read a session's details when its state changes
 
   property var sessions: []                // Model.claudeSession records
   property var requests: ({})              // session id -> request text
@@ -25,7 +26,7 @@ Item {
   signal detailsUpdated()
 
   readonly property int maxFileBytes: 65536
-  readonly property int tailBytes: 524288
+  readonly property int tailBytes: 262144     // the waiting request: the end of the transcript only
 
   function recheck() {                     // e.g. when the panel opens: catch crashed sessions
     for (var i = 0; i < files.count; i++) {
@@ -71,6 +72,13 @@ Item {
     if (detailQueue.length || detailProc.running) return
     detailQueue = sessions.map(function(s) { return { sid: s.sessionId, path: Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId) } })
       .filter(function(q) { return q.path !== "" })
+    nextDetail()
+  }
+  function readDetailsFor(s) {               // one session whose state just changed
+    if (!detailsWanted || !s) return
+    var p = Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId)
+    if (p === "" || detailQueue.some(function(q) { return q.sid === s.sessionId })) return
+    detailQueue = detailQueue.concat([{ sid: s.sessionId, path: p }])
     nextDetail()
   }
   function nextDetail() {
@@ -131,7 +139,9 @@ Item {
         var text = fileReady ? file.text() : ""
         var r = text !== "" && text.length <= root.maxFileBytes && statReady ? Model.claudeSession(text, stat.text()) : null
         if (r && r.pid !== pid) r = null
+        var changed = !record || !r || record.status !== r.status || record.statusUpdatedAt !== r.statusUpdatedAt
         record = r
+        if (r && changed) root.readDetailsFor(r)
         collectSoon.restart()
         if (r && r.status === "waiting" && root.readRequests) {
           var key = r.sessionId + "@" + r.statusUpdatedAt

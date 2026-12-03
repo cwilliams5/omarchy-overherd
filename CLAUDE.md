@@ -192,8 +192,13 @@ Omarchy facts behind each answer.
 - **Row details** (`details` setting): `off`, `earmark` (Earmark's
   `earmark_model` / `earmark_effort` / `earmark_ctx_<level>` tokens on the
   pane, nothing else) or `transcripts` (Earmark's exact % when present,
-  else each Claude transcript's last reply: model, effort, tokens in use;
-  read only while the panel is open, one 128 KB tail at a time).
+  else each Claude transcript's last reply: model, effort, tokens in use).
+  Transcripts are read for details only while a panel is open: every
+  session once when it opens, then a session again only when its state
+  changes; never on a timer. `tail -c` seeks to the end (measured: 4.6 ms on
+  an 86 MB transcript, against 75 ms to read it whole); parsing a 128 KB tail
+  takes about 1 ms. With the panel closed, the only transcript read is one
+  256 KB tail when a session starts waiting (its request).
 - **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
   joined by session id (its wait category and request added); Claude
   sessions Herdr doesn't know become their own rows. Sorted by urgency, then
