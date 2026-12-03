@@ -44,22 +44,20 @@ the built-in widget; the strict review is clean.
   exit; `waitingFor` is a category, not the question
   (`spikes/a2-claude-sessions/RESULTS.md`). Still to check in B2:
   stale-file detection by pid + `procStart`; `CLAUDE_CONFIG_DIR`.
-- [ ] A2b Ask Cody: show the waiting question itself (read the tail of that
-  session's transcript, on demand, only while it waits)? Default if no
-  answer: category only.
+- [x] A2b Decided (Cody): show the request itself. Read only the tail of
+  that one session's transcript (its last `tool_use`), bounded, only while
+  it waits; kept local, shown as plain text.
 - [x] A3 (Herdr half) `agent.focus` with no client works, marks `done`
   seen, and a client attaching later lands on it; the window lookup through
   the process tree verified read-only (`spikes/a3-jump/RESULTS.md`).
-- [ ] A3b Window half, on a compositor (nested Hyprland or live with Cody):
-  focus the Herdr window (workspace switch), launch a client when none is
-  open, focus a plain terminal from a Claude pid.
+- [x] A3b Window half, live with Cody: launch when none is open, raise
+  across workspaces, and back across Herdr spaces and sessions all work
+  (`spikes/a3b-live/RESULTS.md`). Plain-terminal Claude: same mechanism
+  (process tree to window), tested in B with a real one.
 - [x] A4 Usage records: format, varying labels, cadence; nothing runs the
   updater without the built-in widget (`spikes/a4-usage/RESULTS.md`).
-- [ ] A5 Notifications: the `--exec`-last argv rule is verified from
-  Omarchy's script source; a real toast and click is a live test (it shows
-  on the desktop): do it with Cody, together with A3b.
-- [ ] A6 Decide what (if anything) to take from Herd, now that A1-A5 show
-  what's needed. Record it in Credits.
+- [x] A5 Notifications: a real toast's click ran the jump (live, with Cody).
+- [x] A6 Decided (Cody): write fresh, borrow ideas; no Herd code.
 
 ### B. Core
 
@@ -69,8 +67,9 @@ the built-in widget; the strict review is clean.
   a rejected `agents` subscription triggers a snapshot (not a retry),
   reconcile on (re)subscribe and on `events_lost`.
 - [ ] B2 Claude source: watch the sessions folder, parse safely (bounded,
-  untrusted), drop stale entries, skip sessions Herdr already reports (match
-  by pid).
+  untrusted), drop stale entries (pid + `procStart`), join with Herdr's
+  agents by session id (Herdr's `agent_session`), and for a waiting session
+  read the request from its transcript's tail (bounded, on demand).
 - [ ] B3 Model: one list of agents with state (blocked, done-unseen,
   working, idle, suspended), location, title, waiting text, model/context
   tokens if present; urgency order.
@@ -128,6 +127,7 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   only a category.
 - 2026-12-02: A3 Herdr half and A4 done (focus without a client sticks;
   usage labels vary). Waiting on Cody: A2b (show the question?), and a
-  joint compositor test for A3b + A5. A6 recommendation: write fresh (QML
-  sockets need no helper, so Herd's bridge isn't needed); borrow ideas, not
-  code.
+  joint compositor test for A3b + A5.
+- 2026-12-02: Cody's calls: show the waiting request (transcript tail),
+  write fresh. A3b + A5 live with Cody: launch, cross-workspace raise, back
+  across Herdr spaces/sessions, toast click all pass. Phase A done. Next: B1.

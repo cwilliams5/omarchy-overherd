@@ -14,10 +14,9 @@ Identity done; phase A (spikes) under way. A1 passed (QML talks to Herdr's
 socket directly, zero activity at idle); A2 passed (Claude's session file
 gives busy / waiting with a category / idle, written only on change). Open
 spec question for Cody: show the actual waiting question by reading the
-transcript's tail on demand? A3's Herdr half and A4 passed. Still to test:
-the window dispatch and launch (A3) and a real notification click (A5),
-both on a compositor: nested Hyprland or live with Cody. Nothing is built or
-installed yet. The README on disk may hold an uncommitted
+transcript's tail on demand? Cody: yes. A3, A3b (live, with Cody), A4 and
+A5 passed. Decided: write fresh (no Herd code). Phase A is done; next is
+phase B (the core). Nothing is built or installed yet. The README on disk may hold an uncommitted
 skeleton waiting on Cody's review in VS Code.
 
 ## What Overherd is
@@ -187,10 +186,16 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Herdr's client window:** a terminal window, its class set by whatever
   launched it (Omarchy's TUI launcher, or a terminal's `--class`). Find it
   through the process tree (a `herdr` client process's ancestor window), not
-  by class; a single-instance terminal can own several windows with one pid,
-  so prefer the one titled `Herdr: ...`. Verified (spike A3): `agent focus`
+  by class or title (the default title is `<hostname>: <workspace>`, and
+  users change it); a single-instance terminal can own several windows with
+  one pid. Verified (spike A3): `agent focus`
   works with no client attached, marks a `done` agent seen, and a client
   attaching afterwards lands on that agent; `done` arises with no client.
+  Verified live (A3b): focusing the window's address
+  (`hl.dsp.focus({ window = "address:..." })`, falling back to
+  `focuswindow`) switches workspace and focuses it, across Herdr spaces and
+  sessions too. `omarchy-launch-tui` blocks until the terminal exits: launch
+  it detached.
 - **Claude Code's session files:** `~/.claude/sessions/<pid>.json` (under
   `CLAUDE_CONFIG_DIR` when set), one per live process, rewritten when its
   state changes. Keys include `pid`, `procStart`, `sessionId`, `cwd`,
@@ -214,8 +219,10 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   widget runs `omarchy-agent-usage-update` every 900 s (180 s with
   `--limits-only` near a limit) from its own Main.qml; nothing refreshes
   them if it isn't on the bar.
-- **`omarchy-notification-send`:** `--exec` consumes the rest of the line
-  as argv; a single argument containing a space is rejected.
+- **`omarchy-notification-send`:** options, headline, description, then
+  `--exec <program> <args...>` last (a single argument containing a space is
+  rejected). Verified live: the click runs the program. Also `--action
+  <label> <program> [words...]` buttons and `--transient`.
 - **Herdr's socket, verified (spike A1, `spikes/a1-socket/RESULTS.md`):**
   a QML `Socket` + `SplitParser` talks to it directly, no helper process.
   One request per connection (Herdr closes after the reply); one
@@ -248,8 +255,9 @@ not at release. The README's "Built on" section is made from this list.
 - Herdr: the socket API and event stream Overherd reads (herdrdev/herdr,
   Apache-2.0).
 - Omarchy's built-in Agents widget: the usage records and their updater.
-- Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; candidate
-  base for the event bridge, id checks and focus script.
+- Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; ideas
+  only (strict id checks, a NEEDS YOU section, one notification sender
+  across monitors). Decided 2026-12-02: no code taken.
 - Ideas, no code (yet): njpatel/omaherdr (an event-driven Herdr helper,
   Apache-2.0); Majkelll/omarchy-herdr (finding Herdr's window through the
   process tree); drewdunne/omarchy-herdr-dot (an agent counts as seen after
