@@ -12,7 +12,7 @@ var DEFAULTS = {
   usageAgents: [],           // which agents' usage to show; [] = every one with limits
   refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
   showWorking: true,         // the dim working count beside the needs-you count
-  generatedNames: true,      // rows named by each agent's own title; off: by where it runs (Herdr's workspace and tab)
+  herdrNames: false,         // Herdr agents named by workspace and tab, not their own title (others keep their title)
   details: "transcripts",    // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
   launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own
 }
@@ -27,7 +27,7 @@ var SAFE = {
   usageAgents: [],
   refreshUsage: "never",
   showWorking: true,
-  generatedNames: false,     // a session outside Herdr's title is read from its transcript
+  herdrNames: false,
   details: "earmark",
   launchCommand: []
 }

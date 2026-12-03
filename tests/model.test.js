@@ -241,7 +241,7 @@ t('session names: only one someone gave', () => {
   assert.equal(M.claudeSession(JSON.stringify({ ...base, name: 'old' }), stat).givenName, '', 'no source: not given');
 });
 
-t('names: generated title or where it runs', () => {
+t('names: own title, or Herdr names for Herdr agents', () => {
   const h = { source: 'herdr', agent: 'claude', workspace: 'Tracery', tab: 'Dev 4', title: 'Brand registry', status: 'idle' };
   const c = { source: 'claude', agent: 'claude', cwd: '/home/u/Work', title: 'Quickshell SIGSEGV crash', status: 'idle' };
   const det = 'Opus 5.5 · xhigh · 52%';
@@ -249,31 +249,36 @@ t('names: generated title or where it runs', () => {
   assert.equal(M.placeName(c, '/home/u'), 'Work · outside Herdr');
   assert.equal(M.placeName({ ...c, cwd: '/home/u/' }, '/home/u'), '~ · outside Herdr');
   assert.equal(M.placeName({ source: 'herdr', agent: 'codex' }), 'Codex');
-  // On (the default): the title, the place under it, details at the side.
-  assert.deepEqual(plain(M.rowText(h, { generated: true, details: det })), { name: 'Brand registry', line: 'Tracery · Dev 4', side: det });
-  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, { generated: true, details: det })), { name: 'Brand registry', line: 'Finished · Tracery · Dev 4', side: det });
-  assert.deepEqual(plain(M.rowText(c, { generated: true, home: '/home/u' })), { name: 'Quickshell SIGSEGV crash', line: 'Work · outside Herdr', side: '' });
-  // Off: the place on top, the details under it.
-  assert.deepEqual(plain(M.rowText(h, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: det, side: '' });
-  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: 'Finished · ' + det, side: '' });
-  assert.deepEqual(plain(M.rowText(h, { generated: false, details: '' })), { name: 'Tracery · Dev 4', line: 'Claude', side: '' });
-  assert.deepEqual(plain(M.rowText(c, { generated: false, home: '/home/u', details: det })), { name: 'Work · outside Herdr', line: det, side: '' });
+  // Off (the default): every agent by its own title, the place under it, details at the side.
+  assert.deepEqual(plain(M.rowText(h, { details: det })), { name: 'Brand registry', line: 'Tracery · Dev 4', side: det });
+  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, { details: det })), { name: 'Brand registry', line: 'Finished · Tracery · Dev 4', side: det });
+  assert.deepEqual(plain(M.rowText(c, { home: '/home/u' })), { name: 'Quickshell SIGSEGV crash', line: 'Work · outside Herdr', side: '' });
+  // Herdr names on: Herdr agents by workspace and tab, details under them...
+  const on = { herdrNames: true, details: det };
+  assert.deepEqual(plain(M.rowText(h, on)), { name: 'Tracery · Dev 4', line: det, side: '' });
+  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, on)), { name: 'Tracery · Dev 4', line: 'Finished · ' + det, side: '' });
+  assert.deepEqual(plain(M.rowText(h, { herdrNames: true, details: '' })), { name: 'Tracery · Dev 4', line: 'Claude', side: '' });
+  // ...and a Claude outside Herdr keeps its title (its place says little).
+  assert.deepEqual(plain(M.rowText(c, { ...on, home: '/home/u' })), { name: 'Quickshell SIGSEGV crash', line: 'Work · outside Herdr', side: det });
   // No title yet: named by its place either way.
-  assert.equal(M.rowText({ ...c, title: '' }, { generated: true, home: '/home/u' }).name, 'Work · outside Herdr');
+  assert.equal(M.rowText({ ...c, title: '' }, { home: '/home/u' }).name, 'Work · outside Herdr');
+  assert.equal(M.rowText({ ...h, title: '' }, {}).name, 'Tracery · Dev 4');
   // Blocked: what it waits on comes under the name, details at the side.
   const b = { ...h, status: 'blocked', request: 'Run: rm -rf build' };
-  assert.deepEqual(plain(M.rowText(b, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: 'Run: rm -rf build', side: det });
-  assert.equal(M.rowText({ ...b, request: '', waitingFor: 'permission prompt' }, { generated: true }).line, 'Permission prompt');
+  assert.deepEqual(plain(M.rowText(b, on)), { name: 'Tracery · Dev 4', line: 'Run: rm -rf build', side: det });
+  assert.equal(M.rowText({ ...b, request: '', waitingFor: 'permission prompt' }, {}).line, 'Permission prompt');
 });
 
 t('notification text follows the names', () => {
   const h = { source: 'herdr', agent: 'claude', workspace: 'Tracery', tab: 'Dev 4', title: 'Brand registry', status: 'blocked', request: 'Run: ls' };
-  assert.deepEqual(plain(M.notifyText(h, 'blocked', { generated: true })), { head: 'Brand registry needs you', body: 'Run: ls' });
-  assert.deepEqual(plain(M.notifyText(h, 'blocked', { generated: false })), { head: 'Tracery · Dev 4 needs you', body: 'Run: ls' });
-  assert.deepEqual(plain(M.notifyText({ ...h, request: '' }, 'blocked', { generated: true })), { head: 'Brand registry needs you', body: 'Tracery · Dev 4' });
-  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: true })), { head: 'Brand registry finished', body: 'Tracery · Dev 4' });
-  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: false, details: 'Opus 5.5' })), { head: 'Tracery · Dev 4 finished', body: 'Opus 5.5' });
-  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: false })), { head: 'Tracery · Dev 4 finished', body: 'Claude' });
+  const c = { source: 'claude', agent: 'claude', cwd: '/home/u/Work', title: 'Crash hunt', status: 'blocked', request: 'Run: ls' };
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', {})), { head: 'Brand registry needs you', body: 'Run: ls' });
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', { herdrNames: true })), { head: 'Tracery · Dev 4 needs you', body: 'Run: ls' });
+  assert.deepEqual(plain(M.notifyText(c, 'blocked', { herdrNames: true })), { head: 'Crash hunt needs you', body: 'Run: ls' }, 'outside Herdr keeps its title');
+  assert.deepEqual(plain(M.notifyText({ ...h, request: '' }, 'blocked', {})), { head: 'Brand registry needs you', body: 'Tracery · Dev 4' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', {})), { head: 'Brand registry finished', body: 'Tracery · Dev 4' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { herdrNames: true, details: 'Opus 5.5' })), { head: 'Tracery · Dev 4 finished', body: 'Opus 5.5' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { herdrNames: true })), { head: 'Tracery · Dev 4 finished', body: 'Claude' });
 });
 
 t('merge: a Claude outside Herdr takes its own title and folder', () => {

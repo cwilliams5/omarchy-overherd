@@ -230,10 +230,10 @@ Item {
     return t.indexOf(a.workspace) >= 0
   }
 
-  // How rows and notifications name an agent (the generatedNames and
-  // details settings).
+  // How rows and notifications name an agent (the herdrNames and details
+  // settings).
   function nameOptions(a) {
-    return { generated: settings.generatedNames === true, home: home,
+    return { herdrNames: settings.herdrNames === true, home: home,
              details: Model.detailsLine(a, settings.details, a && a.sessionId ? claude.details[a.sessionId] : null) }
   }
 
@@ -288,11 +288,11 @@ Item {
   function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
     if (!owner) return
     if (settings.details === "transcripts") claude.readDetails()   // titles come with them
-    else if (settings.generatedNames === true)                     // only the titles of sessions outside Herdr
+    else if (settingsRead)    // only the titles of sessions outside Herdr (none on a broken file's start-up defaults)
       claude.readTitlesFor(agents.filter(function(a) { return a.source === "claude" }).map(function(a) { return a.sessionId }))
   }
   // Switched on with a panel open: read what it needs now, not at the next open.
-  property string readMode: settings.details + "/" + (settings.generatedNames === true)
+  property string readMode: settings.details
   onReadModeChanged: if (panelsOpen > 0) refreshDetails()
   // Panels open on any screen. Transcripts are read for details only while
   // one is: once on opening, then per session as its state changes.

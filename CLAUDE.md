@@ -13,9 +13,10 @@ the maintainer's work setup.
 Phases A-C built and tested and installed on Cody's machine for live use
 (2026-12-02, in place of Omarchy's Agents widget on his bar). First round of
 his live feedback built (2026-12-03): Overherd's own mark on the bar and in
-the panel, the settings behind a gear, the brand tile on notifications, and
-a "Use generated names" setting (off: rows named by Herdr workspace and
-tab), with Claude's own title for sessions outside Herdr. Next:
+the panel, the settings behind a gear, the brand tile on notifications, a
+"Use Herdr names" setting (on: Herdr agents named by workspace and tab;
+agents outside Herdr always keep their own title), and Claude's own title
+for sessions outside Herdr. Next:
 docs/PLAN.md (E1 live use, D2 measure, D3 strict review, release prep).
 
 ## What Overherd is
@@ -207,15 +208,17 @@ Omarchy facts behind each answer.
   sessions Herdr doesn't know become their own rows, titled by Claude's own
   title from the transcript (never Claude's derived session name, like
   `work-e0`). Sorted by urgency, then by how long each has waited (`since`).
-- **Names** (`Model.rowText`, `Model.notifyText`; the `generatedNames`
-  setting): on, a row is the agent's own title with where it runs under it
-  (Herdr's workspace · tab, or the folder for a Claude outside Herdr); off,
-  the place is the name and the model / effort / context line goes under
-  it. Rows and notifications use the same rules. Titles for Claude outside
-  Herdr come from tails already read (details on panel open, the request on
-  a wait); in `earmark` / `off` details mode, opening the panel reads one
-  tail per outside-Herdr session for its title, and only while
-  `generatedNames` is on.
+- **Names** (`Model.rowText`, `Model.notifyText`; the `herdrNames`
+  setting, default off): a row is the agent's own title with where it runs
+  under it (Herdr's workspace · tab, or the folder for a Claude outside
+  Herdr). With `herdrNames` on, a Herdr agent is named by its workspace ·
+  tab instead and the model / effort / context line goes under it; a
+  Claude outside Herdr keeps its title, since its folder says little (Cody,
+  2026-12-03). Rows and notifications use the same rules. Titles for Claude
+  outside Herdr come from tails already read (details on panel open, the
+  request on a wait); in `earmark` / `off` details mode, opening the panel
+  reads one tail per outside-Herdr session for its title (not on a broken
+  settings file's start-up defaults).
 - **Notifications**: `Model.transitions` (an agent newly blocked or done);
   none for a new agent or one on screen (Herdr has it focused and the active
   window's title names its workspace). Each carries `--image <plugin>/icon.svg`

@@ -310,11 +310,18 @@ function placeName(a, home) {
   return [a.workspace, a.tab].filter(function(x) { return x }).join(" · ") || cap(a.agent)
 }
 
-// What a row shows. opts: { generated (the generatedNames setting), details
-// (the row's detailsLine), home }.
-//   name: the agent's generated title (Herdr's terminal title; Claude's own
-//         title for a session outside Herdr), or with generated names off
-//         (or no title yet) where it runs.
+// Is the agent named by its own title? Yes, unless it has none yet, or it
+// runs in Herdr and the herdrNames setting asks for Herdr's names (a Claude
+// outside Herdr has no better name than its title).
+function usesTitle(a, o) {
+  return !!(a && a.title) && !((o || {}).herdrNames === true && a.source === "herdr")
+}
+
+// What a row shows. opts: { herdrNames (the setting), details (the row's
+// detailsLine), home }.
+//   name: the agent's own title (Herdr's terminal title; Claude's own title
+//         for a session outside Herdr), or where it runs (Herdr's workspace
+//         and tab with herdrNames on; the place when there's no title yet).
 //   line: under the name. Blocked: what it's waiting on. Else the place when
 //         the name is a title, or the details when the name is the place.
 //   side: the details, when the line isn't already showing them.
@@ -322,7 +329,7 @@ function rowText(a, opts) {
   var o = opts || {}
   if (!a) return { name: "", line: "", side: "" }
   var place = placeName(a, o.home)
-  var titled = o.generated === true && !!a.title
+  var titled = usesTitle(a, o)
   var det = o.details || ""
   var done = a.status === "done" ? "Finished · " : ""
   if (a.status === "blocked")
@@ -332,12 +339,11 @@ function rowText(a, opts) {
 }
 
 // A notification's headline and text for an agent newly blocked or done.
-function notifyText(a, status, opts) {
+function notifyText(a, kind, opts) {
   var o = opts || {}
   var r = rowText(a, o)
-  var titled = o.generated === true && !!(a && a.title)
-  var other = titled ? placeName(a, o.home) : (o.details || cap(a && a.agent))
-  if (status === "blocked")
+  var other = usesTitle(a, o) ? placeName(a, o.home) : (o.details || cap(a && a.agent))
+  if (kind === "blocked")
     return { head: r.name + " needs you", body: (a && a.request) || (a && a.waitingFor ? cap(a.waitingFor) : "") || other }
   return { head: r.name + " finished", body: other }
 }

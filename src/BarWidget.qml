@@ -35,7 +35,7 @@ Panel {
   readonly property var since: service ? service.since : ({})
   readonly property var details: service ? service.details : ({})
   readonly property string detailsMode: service ? String(service.setting("details")) : "off"
-  readonly property bool generatedNames: service ? service.setting("generatedNames") === true : true
+  readonly property bool herdrNames: service ? service.setting("herdrNames") === true : false
   readonly property string home: service ? service.home : ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -57,7 +57,7 @@ Panel {
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor: the toggles, then the details choice.
-  readonly property var settingKeys: ["generatedNames", "details", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
   property int settingsCursor: -1
   function showView(v) {
     view = v
@@ -122,7 +122,7 @@ Panel {
   // A row's three texts (Model.rowText): its name, the line under it, and
   // the details at its side.
   function texts(a) {
-    return Model.rowText(a, { generated: generatedNames, home: home,
+    return Model.rowText(a, { herdrNames: herdrNames, home: home,
                               details: Model.detailsLine(a, detailsMode, a && a.sessionId ? details[a.sessionId] : null) })
   }
   function name(a) { return texts(a).name }
@@ -316,8 +316,8 @@ Panel {
 
             PanelSectionHeader { text: "ROWS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle {
-              key: "generatedNames"; label: "Use generated names"
-              description: "Each agent's own title for its work. Off: where it runs (Herdr's workspace and tab, or the folder)"
+              key: "herdrNames"; label: "Use Herdr names"
+              description: "Herdr agents named by workspace and tab instead of their own title; agents outside Herdr keep their title"
             }
             Text {
               width: parent.width

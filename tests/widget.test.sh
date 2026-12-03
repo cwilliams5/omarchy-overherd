@@ -182,11 +182,11 @@ rm -f "$H/.config/omarchy/overherd.json"
 
 name_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[1]+'|'+x.split('|')[2] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 5 "outside Herdr: the row takes Claude's own title from the transcript, its folder under it" '[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ]'
-ipc test toggle generatedNames >/dev/null
-eventually 3 "generated names off: the row is named by where it runs" '[ "$(name_of "touch hello")" = "proj · outside Herdr|Run: touch hello.txt" ]'
-case "$(name_of alpha)" in "alpha · "*"|Needs you"|"alpha|Needs you") pass "...and a Herdr agent by its workspace and tab" ;; *) fail "Herdr row name: $(name_of alpha)" ;; esac
-ipc test toggle generatedNames >/dev/null
-for ((i = 0; i < 30; i++)); do grep -q generatedNames "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done   # the write lands first
+ipc test toggle herdrNames >/dev/null
+eventually 3 "Herdr names on: a Herdr agent is named by its workspace and tab" 'case "$(name_of alpha)" in "alpha · "*"|Needs you"|"alpha|Needs you") true ;; *) false ;; esac'
+[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ] && pass "...and the Claude outside Herdr keeps its own title" || fail "outside Herdr with Herdr names: $(name_of "touch hello")"
+ipc test toggle herdrNames >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q herdrNames "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done   # the write lands first
 rm -f "$H/.config/omarchy/overherd.json"
 [ "$(ipc test pressKey g)" = settings ] && pass "g opens the settings view" || fail "g: $(ipc test view)"
 [ "$(ipc test pressEscape)" = "agents/true" ] && pass "Esc in settings goes back to the list, panel still open" || fail "Esc from settings"

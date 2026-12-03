@@ -145,11 +145,12 @@ service (teardown must be idempotent and cheap).
   for a few days, tuned. Round 1 of his feedback (2026-12-03), built: our
   mark on the bar (was a stock radar glyph) and in the panel header; the
   settings behind a gear (`g`) in their own view; the brand tile on
-  notifications; a "Use generated names" setting (default on; off names
-  rows "Workspace · Tab" with model / effort / context under them); Claude
-  sessions outside Herdr titled by Claude's own title (`ai-title` in the
-  transcript), not its derived name (`work-e0`). Waiting on his look at
-  them live.
+  notifications; Claude sessions outside Herdr titled by Claude's own
+  title (`ai-title` in the transcript), not its derived name (`work-e0`); a
+  "Use Herdr names" setting (default off; on names Herdr agents
+  "Workspace · Tab" with model / effort / context under them, while agents
+  outside Herdr keep their title). Cody confirmed the mark, the panel and
+  the names live; a toast with the tile is still to be seen.
 
 ### Known gaps (decide before release)
 
@@ -166,9 +167,6 @@ service (teardown must be idempotent and cheap).
   nothing reconciles. The same gap exists for real: a change in that window
   shows only at the agent's next change. Likely fix: a (debounced)
   snapshot once the subscription is acknowledged. Confirm first.
-- [ ] Two Claude sessions outside Herdr in the same folder read the same
-  with generated names off ("Work · outside Herdr"); the terminal or a
-  user-given name could tell them apart if that matters in use.
 
 ### Release prep (go-public)
 
@@ -219,4 +217,8 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   sessions he didn't recognise; a Claude outside Herdr titled `work-e0`.
   Offscreen renders checked (mark at 16-80 px, the bar beside the old
   glyph, both panel views). Widget save checks made to wait for
-  Quickshell's write (they read the file too early).
+  Quickshell's write (they read the file too early). Then, after his live
+  look: "Use generated names" (default on) became "Use Herdr names"
+  (default off), his call: turning titles off everywhere cost the sessions
+  outside Herdr their only useful name. The omarchy-plugin skill now makes
+  the QML mark a plan item (dotfiles 6d48f08).
