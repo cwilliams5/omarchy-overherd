@@ -1,0 +1,256 @@
+# CLAUDE.md: Overherd
+
+For an agent (or the maintainer, months later) picking this up with no memory
+of how it was built. Read this first. Then read `docs/PLAN.md` (what's left
+to build), `README.md` (what users see) and `branding/BRANDING.md` (the
+name, logo and palette). The reasons below matter as much as the rules.
+
+This file becomes public with the repo: no personal details, nothing about
+the maintainer's work setup.
+
+## Status (2026-12-02)
+
+Identity done, development starting. Nothing is built or installed yet. Next:
+phase A of `docs/PLAN.md` (spikes that prove the platform facts the design
+leans on), then the core. The README on disk may hold an uncommitted
+skeleton waiting on Cody's review in VS Code.
+
+## What Overherd is
+
+An Omarchy shell plugin: one top-bar icon and one panel that answer **which
+of my coding agents need me right now**, from anywhere on the desktop. The
+icon counts the agents that need you (blocked on a question or a permission,
+or finished and not yet seen) and shows the working ones dimly; a thin ring
+can show the tightest usage limit. The panel lists agents by urgency (title,
+where it runs, the question it's waiting on, model and context use when
+known) with compact usage bars underneath. One click lands you on the agent:
+it focuses the agent in Herdr and raises Herdr's window, or opens one if none
+is open; an agent in a plain terminal gets its window focused. Clickable
+notifications fire only when the agent isn't already on screen, and a
+command (for the user to bind) jumps to the most urgent agent.
+
+It watches two sources, both pushed to it rather than polled: **Herdr's
+socket API event stream** (every agent in every Herdr session, Codex and
+Grok included, with the Herdr window closed or open) and **Claude Code's own
+per-session state files** (Claude sessions anywhere, inside Herdr or not).
+Usage numbers come from **Omarchy's own usage records**, the ones the
+built-in Agents widget displays. It deliberately does not install agent
+hooks, edit any agent's settings, touch credentials, write to Herdr, or open
+a network listener. It is not a session manager and doesn't replace Herdr.
+
+## The people and the projects around it
+
+- **Maintainer: Cody** (GitHub `cwilliams5`). Came to Linux from Windows and
+  knows Windows deeply. Explain Linux things plainly, with Windows
+  comparisons where they help. Cody reviews anything outward-facing
+  (publishing, posting, filing upstream) before it happens, and writes any
+  upstream bug report in his own words.
+- **Sister projects:**
+  - **Earmark** (`cwilliams5/herdr-earmark`, a Herdr plugin): archives
+    closed agent sessions, suspends idle agents in place, and puts
+    model / effort / context % tokens on Herdr's agent rows with
+    `pane report-metadata`. Overherd may *read* those tokens for its rows;
+    it never writes them. A suspended agent has no live process: show it as
+    suspended (or not at all), never as "needs you". Overherd must not need
+    Earmark.
+  - **Herdr** itself (`herdrdev/herdr`): the terminal workspace manager the
+    agents run in. Overherd is a client of its public socket API only.
+  - **The built-in `omarchy.agents` widget**: usage and limits. Overherd's
+    compact bars read the same records; full detail (accounts, sign-in,
+    history) stays in the built-in.
+- **On Cody's laptop:** working copy at `~/Work/omarchy-overherd`. Not
+  installed yet; when it is, it goes in the dotfiles' plugin list
+  (`~/Work/dotfiles`, `home/.chezmoidata/plugins.yaml`).
+- **Origin:** a review of 67 Claude / Herdr / agent-status plugins
+  (2026-12-02, kept outside the repo at `~/Work/agent-review/REPORT.md`, with
+  per-plugin reviews in `reviews/` and read-only clones in `clones/`). No
+  plugin did the whole job; the closest was Herd (cgranier/omarchy-herd,
+  MIT), whose code may seed the event bridge and focus script. If any of its
+  code is copied, keep its MIT notice (see Credits).
+
+## Identity
+
+- Name: Overherd. Repo: `cwilliams5/omarchy-overherd` (private until
+  go-public).
+- Ids:
+  - plugin id `io.github.cwilliams5.overherd`
+  - settings file `~/.config/omarchy/overherd.json` (hand-editable, so
+    dotfile managers can track it)
+  - IPC target `io.github.cwilliams5.overherd.control` (the bare id is left
+    for the bar icon's panel, as Quiesce and Locus do)
+  - log prefix `overherd:`
+- Branding: `branding/` (`python3 branding/build.py` regenerates it). The
+  mark is "Herd on the scope" in the Signal palette. See BRANDING.md.
+
+## Layout
+
+```
+branding/      name, logo, palette (BRANDING.md, build.py)
+icon.svg       the repo icon (the tile)
+docs/PLAN.md   what's left to build
+```
+
+## Omarchy plugin design
+
+Decided at setup, with Cody. The `omarchy-plugin` skill
+(`~/.claude/skills/omarchy-plugin/`) has the reasons, the how-to and the
+Omarchy facts behind each answer.
+
+- **A top-bar widget? Yes, and it's the product.** The icon is Overherd;
+  removing it (or disabling the plugin) turns Overherd off, notifications
+  included. Its service still runs once, not once per monitor, so one
+  subscription and one notification sender serve every bar.
+- **Settings live in the plugin's own file**, `~/.config/omarchy/overherd.json`,
+  outside the plugin folder; the widget only views and edits it. Omarchy
+  keeps a widget's own settings in its bar entry in `shell.json`, and
+  dragging the widget off or `omarchy plugin disable` deletes that entry:
+  turned back on, the plugin would have forgotten everything. Follow the
+  skill's settings rules (never save over a file that couldn't be fully
+  read; re-read before saving; a broken file at start-up runs on safe
+  defaults and says so).
+
+## Rules that must not be broken (and why)
+
+1. **No agent hooks, ever, and never write `~/.claude/settings.json` (or
+   Codex's or Grok's config).** Why: the review found plugins whose hooks
+   point into their own folder; remove the plugin without its uninstall step
+   and `python3 <missing file>` exits 2, which in Claude Code erases prompts,
+   blocks stopping and auto-denies permissions, in every session. Hooks on
+   every tool call also tax every session. Many users track that file in
+   their dotfiles. Claude's own session files give the state without hooks.
+2. **Read Herdr; never write it.** Only reads, event subscriptions and
+   `agent.focus` / `pane.focus`. Never `pane report-agent`,
+   `release-agent`, `report-agent-session`, `report-metadata`, Herdr's
+   `config.toml` or `plugins.json`. Why: `report-agent` takes lifecycle
+   authority over a pane away from Herdr's own integrations, and metadata
+   belongs to whoever reported it (Earmark, for one).
+3. **Event-driven: no periodic polling of agent state.** Any safety re-read
+   is slow (tens of seconds) and runs only while connected. Reconnects back
+   off. Why: the field polls every 1.5-5 s forever, some spawning 45-60
+   processes a tick; one plugin respawns ~80 processes a second while
+   Herdr's server is down because its reconnect timer refires at once.
+4. **One service for all monitors.** Why: per-monitor copies double the
+   subscriptions and the notifications.
+5. **Untrusted text stays text.** Titles, workspace names, cwd paths,
+   `waitingFor` and anything an agent printed are attacker-influenced
+   (agents read web pages and repos): `Text.PlainText` everywhere, never in
+   a shell string, ids checked against a strict pattern before they reach
+   argv. Why: QML's default `AutoText` renders HTML, so an `<img>` in a title
+   fetches a remote URL.
+6. **Notifications: `omarchy-notification-send ... --exec <program> <args...>`,
+   with `--exec` last and the click command as separate argv words.** Why:
+   Omarchy 4.5 takes everything after `--exec` as the command and rejects a
+   single quoted string; two popular plugins pass one string and their
+   toasts never appear.
+7. **Never touch credentials.** Usage comes from Omarchy's records
+   (`omarchy-agent-usage-update` writes them; run it on the built-in's
+   cadence when it isn't running already). An unknown `schemaVersion` hides
+   the usage bars, never the agent list. Why: one usage plugin refreshes
+   Claude's OAuth token itself and rewrites `.credentials.json`, racing
+   every live session.
+8. **Bounded reads.** Cap total bytes and per-message size, but no small
+   fixed line limit. Why: a full Herdr snapshot is already ~40 KB with 15
+   agents; one plugin's 64 KiB line cap silently drops Herdr past that.
+9. **No network listeners.** Why: Tailscale traffic bypasses ufw; a phone
+   pairing plugin in the review exposed agent control on the tailnet.
+
+## How it works, in one screen
+
+(Development fills this in.)
+
+## Platform facts this depends on (re-check after updates)
+
+Found during the review on Omarchy 4.5.0-3, Hyprland 0.56.2 (Lua config),
+Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
+2.1.334, Codex 0.173, Grok 1.0.98.
+
+- **Herdr socket API:** `events.subscribe` keeps a connection open and pushes
+  events (`pane.agent_status_changed`, `pane.*`, `tab.*`, `workspace.*`);
+  on `events_lost` resubscribe and reconcile from a snapshot. Effective
+  agent status: `idle`, `working`, `blocked`, `done` (finished while not
+  viewed), `unknown`. `herdr session list --json` gives each session's
+  socket path (XDG settings can move it; don't hard-code). `agent.focus`
+  marks a `done` agent as seen, even with no client attached.
+- **Herdr's own notifications and sounds are client-side:** with no client
+  attached the server drops them (`src/server/headless.rs`
+  `send_to_foreground_client`). `delivery = "system"` is a plain
+  `notify-send` with no click action on Linux. Herdr plugin event hooks, by
+  contrast, run on the server with no client.
+- **Herdr's jump key exists but is unbound:** `focus_agent =
+  "prefix+alt+1..9"` with `agent_panel_sort = "priority"` jumps to the most
+  urgent agent (client open only).
+- **Herdr's client window:** a terminal window, its class set by whatever
+  launched it (Omarchy's TUI launcher, or a terminal's `--class`). Find it
+  through the process tree (a `herdr` client process's ancestor window), not
+  by class. Not yet verified: whether a client attached fresh lands on the
+  pane `agent.focus` selected while none was attached.
+- **Claude Code's session files:** `~/.claude/sessions/<pid>.json` (under
+  `CLAUDE_CONFIG_DIR` when set), one per live process, rewritten when its
+  state changes. Keys include `pid`, `procStart`, `sessionId`, `cwd`,
+  `name`, `kind`, `status` (`busy`, `waiting`, `idle`, also `shell`) and
+  `waitingFor`. Undocumented; `waiting`/`waitingFor` confirmed in the 2.1.334
+  binary, not yet seen live. Stale files: check the pid and `procStart`.
+  No done-vs-idle distinction (Herdr has that).
+- **Terminal titles:** Claude shows `✳` both when idle and when waiting on
+  you, so titles can't tell "blocked". Codex and Grok put "Action Required"
+  in the title when blocked (Herdr's detection manifests).
+- **Omarchy usage records:** `$XDG_STATE_HOME/omarchy/agents/usage/<agent>.json`,
+  `schemaVersion: 1`, limits as `{label, percent, resetsAt}`. The built-in
+  widget runs `omarchy-agent-usage-update` every 900 s (180 s with
+  `--limits-only` near a limit) from its own Main.qml; nothing refreshes
+  them if it isn't on the bar.
+- **`omarchy-notification-send`:** `--exec` consumes the rest of the line
+  as argv; a single argument containing a space is rejected.
+- **Quickshell.Io:** Omarchy's shell already uses `SocketServer`
+  (`shell.qml`); a QML `Socket` client to Herdr's socket would avoid a
+  helper process. Untested against Herdr's framing: phase A spikes it.
+- **Qt 6.12:** bare `Color.x` in plugin QML can resolve to Qt's new `Color`
+  type (black text, blank UI). Use `import qs.Commons as Commons` and
+  `Commons.Color`.
+- **Upstream to watch:** Omarchy draft PR #20757 (2026-11-29) adds a built-in
+  "Active Agents" panel fed by hooks it merges into agents' settings on
+  update. If it lands in a good form, Overherd should be able to step aside.
+
+## Working on it
+
+(Development fills this in: build, run, offscreen tests per the
+`omarchy-plugin` skill's `testing.md`, logs via
+`journalctl --user -t omarchy-shell`.)
+
+## Credits
+
+Everything Overherd builds on or borrows from. Add each one when it lands,
+not at release. The README's "Built on" section is made from this list.
+
+- Herdr: the socket API and event stream Overherd reads (herdrdev/herdr,
+  Apache-2.0).
+- Omarchy's built-in Agents widget: the usage records and their updater.
+- Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; candidate
+  base for the event bridge, id checks and focus script.
+- Ideas, no code (yet): njpatel/omaherdr (an event-driven Herdr helper,
+  Apache-2.0); Majkelll/omarchy-herdr (finding Herdr's window through the
+  process tree); drewdunne/omarchy-herdr-dot (an agent counts as seen after
+  a second in view); stappmus/Udder (notify only when Herdr isn't showing
+  it); TammyX44/Signpost (the alert recipe); Edward-Kulyk/omarchy-claude-sessions
+  PR #1 (watching Claude's session files without polling);
+  iammhador/omarchy-claude-pulse and cybercivizen/omarchy-clawdius (reading
+  Claude's session registry); brianblakely/omarchy-everything (the jump
+  chain); 5d0tal1gat0r/omarchy-agent-watcher (its waiting/done/seen model).
+
+## Distribution
+
+The Omarchy plugin marketplace: it's a shell plugin (a bar widget with a
+panel and a service), which is what the marketplace ships. No Hyprland
+config to install, so no `install.sh`.
+
+## Releasing
+
+1. CLAUDE.md current (status, rules, platform facts, Credits).
+2. The `go-public` skill: README and media, independent reviews, the privacy
+   scan last, then publish and distribute.
+
+## Voice and conventions
+
+Plain, practical, Windows terms where they help, no hype, no emoji. Call
+things by Herdr's names (workspace, tab, pane, agent) and Claude's
+(session). "Overherd" in sentences; the lowercase wordmark only as a logo.

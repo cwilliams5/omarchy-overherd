@@ -1,0 +1,12 @@
+# Session handoff notes (never committed)
+handoff.md
+
+# Python / Node leftovers from tests
+__pycache__/
+*.pyc
+node_modules/
+
+# Scratch output from tests and media runs
+/tmp/
+/out/
+*.log

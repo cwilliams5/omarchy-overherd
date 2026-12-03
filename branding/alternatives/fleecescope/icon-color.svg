@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" style="color:#F2EFE8;--accent:#4FD1C5">
+  <path d="M50.56 41.37 A6.63 6.63 0 0 1 46.92 49.76 A6.63 6.63 0 0 1 40.18 55.95 A6.63 6.63 0 0 1 31.51 58.86 A6.63 6.63 0 0 1 22.40 57.99 A6.63 6.63 0 0 1 14.43 53.49 A6.63 6.63 0 0 1 8.99 46.14 A6.63 6.63 0 0 1 7.00 37.21 A6.63 6.63 0 0 1 8.82 28.24 A6.63 6.63 0 0 1 14.13 20.79 A6.63 6.63 0 0 1 22.00 16.14 A6.63 6.63 0 0 1 31.09 15.10 A6.63 6.63 0 0 1 39.82 17.84 A6.63 6.63 0 0 1 46.68 23.90 A6.63 6.63 0 0 1 50.48 32.22 A6.63 6.63 0 0 1 50.56 41.37 Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+  <g transform="rotate(-42 52 12)"><ellipse cx="52" cy="12" rx="4.6" ry="6.6" fill="currentColor"/>
+  <ellipse cx="46" cy="11" rx="3.2" ry="1.7" fill="currentColor"/><ellipse cx="58" cy="11" rx="3.2" ry="1.7" fill="currentColor"/></g>
+  <path d="M29 37 L27.52 20.06 A17 17 0 0 1 42.02 26.07 Z" fill="#4FD1C5" fill-opacity="0.28"/><path d="M29 37 L42.02 26.07" stroke="#4FD1C5" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="29" cy="37" r="9" fill="none" stroke="currentColor" stroke-width="2.6"/>
+  <circle cx="18" cy="42" r="2.8" fill="currentColor"/><circle cx="34" cy="50" r="2.8" fill="currentColor"/>
+  <circle cx="31" cy="24" r="3.6" fill="#4FD1C5"/>
+</svg>
