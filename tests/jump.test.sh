@@ -1,0 +1,108 @@
+#!/bin/bash
+# bin/overherd-jump with stand-in hyprctl / herdr / launchers (each logs its
+# argv). Fake Herdr clients are real processes named "herdr" (a copy of cat
+# reading a pipe that never closes) under a scratch HOME, so the /proc walk
+# is real and the user's own Herdr client (another HOME) is never matched.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+D=$(mktemp -d -t ovh-jump.XXXXXX)
+mkdir -p "$D/bin" "$D/fake" "$D/home"
+CALLS=$D/calls.log
+FIX=$D/clients.json
+FAILS=0
+PIDS=()
+cleanup() {
+  for p in "${PIDS[@]}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
+  wait 2>/dev/null
+  if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
+}
+trap cleanup EXIT
+
+cat > "$D/bin/hyprctl" <<'EOF'
+#!/bin/bash
+if [ "$1" = clients ]; then cat "$OVH_FIX"; exit 0; fi
+echo "hyprctl $*" >> "$OVH_CALLS"
+if [ "$1" = dispatch ] && [ "${OVH_OLD_HYPR:-}" = 1 ] && [[ "$2" == hl.dsp* ]]; then echo "error: unknown"; exit 0; fi
+echo ok
+EOF
+cat > "$D/bin/herdr" <<'EOF'
+#!/bin/bash
+echo "herdr $* SOCK=${HERDR_SOCKET_PATH:-}" >> "$OVH_CALLS"
+echo '{"result":{}}'
+EOF
+for l in omarchy-launch-terminal-herdr omarchy-launch-tui myterm; do
+  printf '#!/bin/bash\necho "%s $*" >> "$OVH_CALLS"\n' "$l" > "$D/bin/$l"
+done
+chmod +x "$D/bin/"*
+cp /usr/bin/cat "$D/fake/herdr"
+
+# A "terminal" (bash) whose child is a fake Herdr client; prints the terminal's pid.
+term_with_client() { # term_with_client <HERDR_SESSION value or "">
+  # No inherited HERDR_SOCKET_PATH (this test may run inside Herdr): Herdr
+  # ranks it above HERDR_SESSION, so a leaked one makes every fake a
+  # default-session client.
+  env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID \
+    HOME=$D/home HERDR_SESSION="$1" bash -c "sleep 600 | '$D/fake/herdr'" > /dev/null 2>&1 &
+  TERM_PID=$!; PIDS+=("$TERM_PID")
+  for ((i = 0; i < 50; i++)); do pgrep -P "$TERM_PID" -x herdr > /dev/null && return; sleep 0.05; done
+}
+J() { env -u HERDR_SOCKET_PATH -u HERDR_SESSION -u HERDR_PANE_ID HOME="$D/home" PATH="$D/bin:$PATH" OVH_CALLS="$CALLS" OVH_FIX="$FIX" "$@" "$ROOT/bin/overherd-jump" "${ARGS[@]}"; }
+check() { # check <description> <python condition on r (result) and c (calls)>
+  if python3 -I -c "import json,sys; r=json.loads(sys.argv[1] or '{}'); c=open(sys.argv[2]).read().splitlines() if sys.argv[2] else []; sys.exit(0 if ($2) else 1)" "$RESULT" "$CALLS"; then
+    echo "PASS $1"; else echo "FAIL $1 (result: $RESULT; calls: $(tr '\n' '|' < "$CALLS"))"; FAILS=$((FAILS + 1)); fi
+}
+go() { : > "$CALLS"; RESULT=$(J "$@" 2>/dev/null | tail -1); }
+
+SOCK=$D/home/.config/herdr/herdr.sock
+WORK=$D/home/.config/herdr/sessions/work/herdr.sock
+term_with_client ""; T1=$TERM_PID
+bash -c "sleep 600; :" > /dev/null 2>&1 & T2=$!; PIDS+=("$T2")   # "; :" keeps bash as the parent
+for ((i = 0; i < 50; i++)); do S2=$(pgrep -P "$T2" -x sleep) && break; sleep 0.05; done
+
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ work-65\",\"focusHistoryID\":7},
+ {\"address\":\"0xZZ; rm -rf x\",\"pid\":$T2,\"title\":\"evil\",\"focusHistoryID\":0}]" > "$FIX"
+
+ARGS=(herdr "$SOCK" w1:p1 alpha); go
+check "default session: agent focus on that socket, then its client window" \
+  "r.get('action')=='focused' and r.get('window')=='0xa1' and 'herdr agent focus w1:p1 SOCK=$SOCK' in c and any('address:0xa1' in x for x in c)"
+
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xa2\",\"pid\":$T1,\"title\":\"notes\",\"focusHistoryID\":1}]" > "$FIX"
+ARGS=(herdr "$SOCK" w1:p1 alpha); go
+check "single-instance terminal: the window naming the workspace" "r.get('window')=='0xa1'"
+ARGS=(herdr "$SOCK" w1:p1); go
+check "single-instance terminal, no label: the most recently used window" "r.get('window')=='0xa2'"
+
+ARGS=(herdr "$WORK" w3:p1 beta); go
+check "named session without a client: launch one for that session" \
+  "r.get('action')=='launched' and 'herdr agent focus w3:p1 SOCK=$WORK' in c and any(x=='omarchy-launch-tui herdr --session work' for x in c)"
+
+term_with_client "work"; TW=$TERM_PID
+echo "[{\"address\":\"0xc1\",\"pid\":$TW,\"title\":\"x: beta\",\"focusHistoryID\":2},{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5}]" > "$FIX"
+ARGS=(herdr "$WORK" w3:p1 beta); go
+check "named session with a client: that session's window, not the default's" "r.get('window')=='0xc1'"
+
+pkill -P "$T1"; kill "$T1"; wait "$T1" 2>/dev/null
+ARGS=(herdr "$SOCK" w1:p1); go
+check "no client open: Omarchy's own Herdr launcher" "r.get('action')=='launched' and any(x=='omarchy-launch-terminal-herdr ' or x=='omarchy-launch-terminal-herdr' for x in c)"
+go OVERHERD_LAUNCH='["myterm","-e","herdr","--session","{session}"]'
+check "a custom launch command; --session dropped for the default session" "any(x.strip()=='myterm -e herdr' for x in c)"
+
+ARGS=(herdr "$SOCK" 'w1:p1;rm'); go
+check "a bad pane id is refused and nothing runs" "r.get('ok') is False and c==[]"
+ARGS=(herdr "relative/herdr.sock" w1:p1); go
+check "a relative socket path is refused" "r.get('ok') is False and c==[]"
+
+echo "[{\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ work-65\",\"focusHistoryID\":7},{\"address\":\"0xZZ; rm -rf x\",\"pid\":$T2,\"title\":\"evil\",\"focusHistoryID\":0}]" > "$FIX"
+ARGS=(pid "$S2"); go
+check "Claude outside Herdr: its terminal's window; a malformed address is ignored" \
+  "r.get('window')=='0xb1' and not any('rm -rf' in x for x in c)"
+ARGS=(pid "1; reboot"); go
+check "a bad pid is refused" "r.get('ok') is False and c==[]"
+
+ARGS=(pid "$S2"); go OVH_OLD_HYPR=1
+check "an older Hyprland: falls back to focuswindow" "r.get('ok') is True and any(x=='hyprctl dispatch focuswindow address:0xb1' for x in c)"
+
+echo "jump: $FAILS failed"
+exit $FAILS
