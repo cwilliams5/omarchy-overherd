@@ -10,9 +10,12 @@ the maintainer's work setup.
 
 ## Status (2026-12-02)
 
-Identity done; phase A (spikes) under way. A1 passed: QML talks to Herdr's
-socket directly, zero activity at idle. Next: A2 (Claude's session files
-live). Nothing is built or installed yet. The README on disk may hold an uncommitted
+Identity done; phase A (spikes) under way. A1 passed (QML talks to Herdr's
+socket directly, zero activity at idle); A2 passed (Claude's session file
+gives busy / waiting with a category / idle, written only on change). Open
+spec question for Cody: show the actual waiting question by reading the
+transcript's tail on demand? Next: A3 (the jump chain). Nothing is built or
+installed yet. The README on disk may hold an uncommitted
 skeleton waiting on Cody's review in VS Code.
 
 ## What Overherd is
@@ -188,9 +191,15 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   `CLAUDE_CONFIG_DIR` when set), one per live process, rewritten when its
   state changes. Keys include `pid`, `procStart`, `sessionId`, `cwd`,
   `name`, `kind`, `status` (`busy`, `waiting`, `idle`, also `shell`) and
-  `waitingFor`. Undocumented; `waiting`/`waitingFor` confirmed in the 2.1.334
-  binary, not yet seen live. Stale files: check the pid and `procStart`.
-  No done-vs-idle distinction (Herdr has that).
+  `waitingFor`. Undocumented. Seen live (spike A2,
+  `spikes/a2-claude-sessions/RESULTS.md`): `busy` mid-turn, `waiting` with
+  `waitingFor: "permission prompt"` or `"input needed"` (AskUserQuestion),
+  `idle` otherwise; rewritten only on change; deleted on exit. `waitingFor`
+  is a category, not the question (that's only in the transcript's last
+  `tool_use`). Stale files: check the pid and `procStart`. No done-vs-idle
+  distinction (Herdr has that). Auto permission mode is now Claude's
+  default, so permission waits come only for what its classifier holds
+  back.
 - **Terminal titles:** Claude shows `✳` both when idle and when waiting on
   you, so titles can't tell "blocked". Codex and Grok put "Action Required"
   in the title when blocked (Herdr's detection manifests).

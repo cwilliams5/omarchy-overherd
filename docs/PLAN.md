@@ -39,10 +39,14 @@ the built-in widget; the strict review is clean.
   zero lines and no measurable CPU. Protocol facts and the B1 design
   consequences are in `spikes/a1-socket/RESULTS.md`. Not reproduced:
   `events_lost` (handle per Herdr's docs).
-- [ ] A2 Claude's session files live: start a scratch Claude session, trigger
-  a permission prompt and a question; record the `status` / `waitingFor`
-  values and when the file is rewritten. Stale-file detection by pid +
-  `procStart`. Where `CLAUDE_CONFIG_DIR` moves it.
+- [x] A2 Claude's session files live: `busy` / `waiting` (`permission
+  prompt` or `input needed`) / `idle`, written only on change, deleted on
+  exit; `waitingFor` is a category, not the question
+  (`spikes/a2-claude-sessions/RESULTS.md`). Still to check in B2:
+  stale-file detection by pid + `procStart`; `CLAUDE_CONFIG_DIR`.
+- [ ] A2b Ask Cody: show the waiting question itself (read the tail of that
+  session's transcript, on demand, only while it waits)? Default if no
+  answer: category only.
 - [ ] A3 Jump chain: `agent.focus` + raising the client window found
   through the process tree; with no client, launching one (does it land on
   the focused pane?); a non-Herdr Claude window found from its pid.
@@ -114,4 +118,6 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   (`~/Work/agent-review/REPORT.md`).
 - 2026-12-02: A1 done: Herdr's socket from QML directly works; one request
   or one subscription per connection; agent status needs per-pane
-  subscriptions; idle cost zero. Next: A2.
+  subscriptions; idle cost zero.
+- 2026-12-02: A2 done: Claude's session file states seen live; waitingFor is
+  only a category. Next: A3 (jump chain).
