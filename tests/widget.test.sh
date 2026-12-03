@@ -1,0 +1,197 @@
+#!/bin/bash
+# The real Service.qml and BarWidget.qml together, offscreen, against a
+# THROWAWAY Herdr server and a scratch Claude folder. Nothing reaches the
+# desktop or the user's files:
+# - Qt's offscreen platform; Omarchy's KeyboardPanel (a layer-shell window)
+#   swapped for a stub that builds the panel's content in place; every other
+#   Ui component is Omarchy's own.
+# - HOME and every XDG folder point into a scratch folder; every HERDR_*
+#   variable is unset (this may run inside Herdr), so the real `herdr` only
+#   ever sees the scratch server.
+# - Logging stand-ins first on PATH for hyprctl, notifications, launchers and
+#   Omarchy's usage updater.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+D=$(mktemp -d -t ovh-w.XXXXXX)
+H=$D/home
+mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
+cp -r "$ROOT/src" "$ROOT/bin" "$D/repo/"
+CALLS=$D/calls.txt; : > "$CALLS"
+LOG=$D/qs.log
+SOCK=$H/.config/herdr/herdr.sock
+FAILS=0
+PIDS=() SPID="" QPID=""
+
+cleanup() {
+  [ -n "$QPID" ] && kill "$QPID" 2>/dev/null
+  [ -S "$SOCK" ] && E herdr server stop >/dev/null 2>&1
+  [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+  wait 2>/dev/null
+  if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
+}
+trap cleanup EXIT
+
+E() { # run with the scratch environment
+  local a=() v
+  for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR)$'); do a+=(-u "$v"); done
+  env "${a[@]}" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share" \
+    XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH" "$@"
+}
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
+ipc() { E QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" call -- "$@" 2>/dev/null; }
+eventually() { # eventually <seconds> <description> <shell condition>
+  local i
+  for ((i = 0; i < $1 * 10; i++)); do eval "$3" && { pass "$2"; return 0; }; sleep 0.1; done
+  fail "$2"; return 1
+}
+
+# ---- Omarchy's UI kit, with the layer-shell panel stubbed
+ln -s /usr/share/omarchy/shell/Commons "$D/cfg/Commons"
+for f in /usr/share/omarchy/shell/Ui/*; do [ "$(basename "$f")" = KeyboardPanel.qml ] || ln -s "$f" "$D/cfg/Ui/"; done
+[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/current" ] && ln -s "$(readlink -f "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/current")" "$H/.config/omarchy/current"
+cat > "$D/cfg/Ui/KeyboardPanel.qml" <<'EOF'
+import QtQuick
+// Test stand-in for Omarchy's KeyboardPanel: its content built at once, never a window.
+Item {
+  id: root
+  required property Item anchorItem
+  property var owner: null
+  property QtObject bar: null
+  property bool open: false
+  property Item focusTarget: null
+  property int contentWidth: 400
+  property int contentHeight: 700
+  property Component content: null
+  readonly property Item loadedContent: loader.item
+  readonly property real loadedContentHeight: loader.item ? loader.item.implicitHeight : 0
+  function fittedContentWidth(w) { return w }
+  function fittedContentHeight(h, max) { return Math.min(h, max) }
+  width: contentWidth
+  height: 2000
+  Loader { id: loader; sourceComponent: root.content; width: root.contentWidth; height: 2000 }
+}
+EOF
+
+# ---- stand-ins
+for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui; do
+  printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$CALLS" > "$D/bin/$c"
+done
+printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$CALLS" > "$D/bin/hyprctl"
+chmod +x "$D/bin/"*
+
+# ---- Omarchy's bar without its Agents widget, and a usage record
+echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[]}' > "$H/.config/omarchy/shell.json"
+echo '{"schemaVersion":1,"ready":true,"name":"Claude","limitsStale":false,"limits":[{"label":"Weekly (7-day)","percent":0.42,"resetsAt":"2099-01-01T00:00:00Z"},{"label":"Fable Weekly","percent":0.2,"resetsAt":"2099-01-01T00:00:00Z"}]}' \
+  > "$H/.local/state/omarchy/agents/usage/claude.json"
+
+# ---- a throwaway Herdr server with one agent, blocked
+E herdr server >> "$D/server.log" 2>&1 &
+SPID=$!
+for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && break; sleep 0.1; done
+E herdr workspace create --cwd "$H" --label alpha >/dev/null
+P1=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][0]["pane_id"])')
+E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
+E herdr workspace create --cwd "$H" --label bravo >/dev/null
+P2=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][1]["pane_id"])')
+E herdr pane report-agent --source test --agent codex --state working "$P2" >/dev/null
+
+# ---- a Claude session outside Herdr, waiting on a permission prompt
+sleep 600 > /dev/null 2>&1 < /dev/null & CPID=$!; PIDS+=("$CPID")
+SID=$(cat /proc/sys/kernel/random/uuid)
+PS=$(awk '{sub(/.*\) /, ""); print $20}' /proc/$CPID/stat)
+printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
+echo "{\"pid\":$CPID,\"sessionId\":\"$SID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-1\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$PS\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$CPID.json"
+
+# ---- the shell: the real service and widget, a fake bar, a test IPC target
+cat > "$D/cfg/shell.qml" <<EOF
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import "file://$D/repo/src" as O
+ShellRoot {
+  O.Service { id: svc }
+  QtObject { id: fakeShell; function serviceFor(id) { return id === "io.github.cwilliams5.overherd" ? svc : null } }
+  QtObject {
+    id: fakeBar
+    property color foreground: "white"
+    property color barForeground: "white"
+    property color background: "black"
+    property color urgent: "red"
+    property bool foregroundAnimationEnabled: false
+    property string fontFamily: "sans"
+    property bool vertical: false
+    property string position: "top"
+    property int barSize: 26
+    property var shell: fakeShell
+    function hideTooltip(item) {}
+    function showTooltip(item, text) {}
+  }
+  Loader { id: wl; sourceComponent: Component { O.BarWidget { bar: fakeBar } } }
+  IpcHandler {
+    target: "test"
+    function label(): string { return wl.item ? wl.item.barLabel : "(no widget)" }
+    function open(): string { wl.item.open(); return "ok" }
+    function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + (r.title || r.workspace) + "|" + wl.item.subtitle(r) })) }
+    function tapRow(i: int): string { wl.item.jumpTo(wl.item.rows[i].key); return "ok" }
+    function toggle(key: string): string { return svc.saveSetting(key, svc.setting(key) !== true) ? "saved" : "refused" }
+    function usage(): string { return JSON.stringify(svc.usage) }
+    function settingsError(): string { return svc.settingsError }
+  }
+}
+EOF
+
+E QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+QPID=$!
+
+state() { ipc io.github.cwilliams5.overherd.control state; }
+eventually 15 "the service sees the Herdr agents and the outside Claude session" \
+  '[ "$(state | python3 -I -c "import json,sys; c=json.load(sys.stdin)[\"counts\"]; print(c[\"needs\"], c[\"working\"])" 2>/dev/null)" = "2 1" ]'
+eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
+
+ipc test open >/dev/null
+ROWS=$(ipc test rows)
+if python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); s=[x.split('|')[0] for x in r]; sys.exit(0 if s[:2]==['blocked','blocked'] and s[2]=='working' and any('Run: touch hello.txt' in x for x in r) else 1)" "$ROWS"; then
+  pass "the panel lists NEEDS YOU first, with the waiting request"; else fail "panel rows: $ROWS"; fi
+
+eventually 5 "usage bars come from Omarchy's record (fraction, tick on the same clock)" \
+  '[ "$(ipc test usage | python3 -I -c "import json,sys; u=json.load(sys.stdin); b=u[0][\"bars\"][0]; print(u[0][\"agent\"], b[\"percent\"], len(b[\"ticks\"]))" 2>/dev/null)" = "claude 0.42 1" ]'
+eventually 5 "Omarchy's usage updater runs (its widget isn't on the bar)" 'grep -q "^omarchy-agent-usage-update" "$CALLS"'
+
+# Which row is the outside Claude session? Jump to it: its terminal window (none here) via the real helper.
+IDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'touch hello' in x][0])" "$ROWS")
+HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.startswith('blocked') and 'touch hello' not in x][0])" "$ROWS")
+ipc test tapRow "$HIDX" >/dev/null
+eventually 5 "jumping to a Herdr agent with no client open launches Omarchy's Herdr" 'grep -q "^omarchy-launch-terminal-herdr" "$CALLS"'
+FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["snapshot"]["focused_pane_id"])')
+[ "$FOCUSED" = "$P1" ] && pass "...after focusing that agent in its Herdr session" || fail "Herdr focus is $FOCUSED, wanted $P1"
+
+: > "$CALLS"
+E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
+eventually 5 "a newly blocked agent sends one clickable notification" \
+  'grep -q "^omarchy-notification-send .*needs you.*--exec .*overherd-jump herdr $SOCK $P2" "$CALLS"'
+[ "$(grep -c '^omarchy-notification-send' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^omarchy-notification-send' "$CALLS")"
+
+[ "$(ipc test toggle notifyDone)" = saved ] && grep -q '"notifyDone": false' "$H/.config/omarchy/overherd.json" \
+  && pass "a toggle saves to ~/.config/omarchy/overherd.json" || fail "toggle save ($(cat "$H/.config/omarchy/overherd.json" 2>/dev/null))"
+echo '{"notifyDone": false, "myNote": "kept"}' > "$H/.config/omarchy/overherd.json"
+sleep 1
+[ "$(ipc test toggle notifyBlocked)" = saved ] && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('myNote')=='kept' and d.get('notifyBlocked') is False else 1)" "$H/.config/omarchy/overherd.json" \
+  && pass "a hand edit is picked up and unknown keys survive a save" || fail "hand edit / unknown keys ($(cat "$H/.config/omarchy/overherd.json"))"
+: > "$CALLS"
+echo '{broken' > "$H/.config/omarchy/overherd.json"
+eventually 5 "a broken settings file pauses saving" '[ -n "$(ipc test settingsError)" ]'
+[ "$(ipc test toggle notifyDone)" = refused ] && grep -q '{broken' "$H/.config/omarchy/overherd.json" && pass "...a click saves nothing over it" || fail "saved over a broken file"
+eventually 3 "...and says so once" '[ "$(grep -c "settings not saved" "$CALLS")" = 1 ]'
+
+L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
+L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
+[ $((C1 - C0)) -le 3 ] && pass "idle: $((C1 - C0)) cpu ticks in 10 s" || fail "idle: $((C1 - C0)) cpu ticks in 10 s"
+
+if grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable|Required property|Cannot read' "$LOG" | grep -v 'IPC call' | head -5 | grep -q .; then
+  fail "QML errors:"; grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable|Required property|Cannot read' "$LOG" | head -5
+else pass "no QML errors"; fi
+echo "widget: $FAILS failed"
+exit $FAILS

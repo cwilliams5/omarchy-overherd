@@ -169,14 +169,14 @@ t('transitions worth a notification', () => {
 
 t('usage bars', () => {
   const claude = { schemaVersion: 1, ready: true, limitsStale: false, limits: [
-    { label: 'Weekly (7-day)', percent: 61.5, resetsAt: '2026-12-05T10:00:00Z' },
-    { label: 'Fable Weekly', percent: 30, resetsAt: '2026-12-05T10:00:00Z' },
-    { label: 'Session', percent: 140, resetsAt: '2026-12-02T23:00:00Z' }] };
+    { label: 'Weekly (7-day)', percent: 0.615, resetsAt: '2026-12-05T10:00:00Z' },
+    { label: 'Fable Weekly', percent: 0.3, resetsAt: '2026-12-05T10:00:00Z' },
+    { label: 'Session', percent: 1.4, resetsAt: '2026-12-02T23:00:00Z' }] };
   assert.deepEqual(plain(M.usageBars(claude)), [
-    { label: 'Weekly (7-day)', percent: 61.5, resetsAt: '2026-12-05T10:00:00Z', ticks: [{ label: 'Fable Weekly', percent: 30 }], stale: false },
-    { label: 'Session', percent: 100, resetsAt: '2026-12-02T23:00:00Z', ticks: [], stale: false }]);
-  const grok = { schemaVersion: 1, ready: true, limitsStale: true, limits: [{ label: 'Weekly', percent: 12 }] };
-  assert.deepEqual(plain(M.usageBars(grok)), [{ label: 'Weekly', percent: 12, resetsAt: '', ticks: [], stale: true }]);
+    { label: 'Weekly (7-day)', percent: 0.615, resetsAt: '2026-12-05T10:00:00Z', ticks: [{ label: 'Fable Weekly', percent: 0.3 }], stale: false },
+    { label: 'Session', percent: 1, resetsAt: '2026-12-02T23:00:00Z', ticks: [], stale: false }], 'percent is a fraction, capped at 1');
+  const grok = { schemaVersion: 1, ready: true, limitsStale: true, limits: [{ label: 'Weekly', percent: 0.12 }] };
+  assert.deepEqual(plain(M.usageBars(grok)), [{ label: 'Weekly', percent: 0.12, resetsAt: '', ticks: [], stale: true }]);
   assert.deepEqual(plain(M.usageBars({ ...claude, schemaVersion: 2 })), [], 'an unknown schema shows nothing');
   assert.deepEqual(plain(M.usageBars({ ...claude, ready: false })), []);
   assert.deepEqual(plain(M.usageBars({ schemaVersion: 1, ready: true, limits: [{ label: 'x', percent: NaN }, { label: 'y' }] })), []);

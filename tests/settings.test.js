@@ -1,0 +1,55 @@
+// src/Settings.js in node. Run: node tests/settings.test.js
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const S = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'Settings.js'), 'utf8'), S);
+const plain = v => JSON.parse(JSON.stringify(v));
+let n = 0;
+const t = (name, fn) => { fn(); n++; };
+
+t('no file: defaults, no problem', () => {
+  const r = plain(S.parse(null));
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.settings.notifyBlocked, true);
+  assert.equal(r.settings.refreshUsage, 'auto');
+});
+t('broken files are problems, never silent', () => {
+  assert.deepEqual(plain(S.parse('')).problems, ['the file is empty']);
+  assert.deepEqual(plain(S.parse('{oops')).problems, ['not valid JSON']);
+  assert.deepEqual(plain(S.parse('[1]')).problems, ['not a JSON object']);
+});
+t('good values read; bad ones default and are reported', () => {
+  const r = plain(S.parse(JSON.stringify({ notifyDone: false, refreshUsage: 'never', usageAgents: ['claude', 'codex'], launchCommand: ['myterm', '-e', 'herdr'] })));
+  assert.deepEqual(r.problems, []);
+  assert.equal(r.settings.notifyDone, false);
+  assert.deepEqual(r.settings.usageAgents, ['claude', 'codex']);
+  const bad = plain(S.parse(JSON.stringify({ notifyDone: 'no', refreshUsage: 'sometimes', usageAgents: ['../x'], launchCommand: [''] })));
+  assert.equal(bad.problems.length, 4);
+  assert.equal(bad.settings.notifyDone, true);
+  assert.equal(bad.settings.refreshUsage, 'auto');
+});
+t('unknown keys are kept through a save', () => {
+  const r = plain(S.parse(JSON.stringify({ notifyDone: false, myNote: { a: 1 }, futureKey: 3 })));
+  assert.deepEqual(r.extra, { myNote: { a: 1 }, futureKey: 3 });
+  const out = JSON.parse(S.serialize(r.settings, r.extra));
+  assert.deepEqual(out, { notifyDone: false, futureKey: 3, myNote: { a: 1 } }, 'only changed settings plus the unknown keys');
+  assert.ok(S.serialize(r.settings, r.extra).endsWith('\n'));
+});
+t('a change is checked like a read', () => {
+  const s = plain(S.defaults());
+  assert.equal(plain(S.withChange(s, 'notifyDone', false)).notifyDone, false);
+  assert.equal(S.withChange(s, 'notifyDone', 'false'), null);
+  assert.equal(S.withChange(s, 'noSuchKey', 1), null);
+  assert.equal(s.notifyDone, true, 'the original is untouched');
+});
+t('safe start-up values switch nothing on', () => {
+  const safe = plain(S.safe());
+  assert.equal(safe.notifyBlocked, false);
+  assert.equal(safe.notifyDone, false);
+  assert.equal(safe.showRequests, false, 'no transcript reading on a broken file');
+  assert.equal(safe.refreshUsage, 'never');
+  assert.deepEqual(Object.keys(safe).sort(), Object.keys(plain(S.defaults())).sort());
+});
+console.log(`settings: ${n} groups passed`);

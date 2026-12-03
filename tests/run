@@ -1,0 +1,12 @@
+#!/bin/bash
+# Every test: node unit tests, then the offscreen QML and helper tests (each
+# uses throwaway Herdr servers, scratch folders and stand-in commands; none
+# touches the desktop or the user's Herdr). Exit status = failures.
+cd "$(dirname "$0")/.."
+fails=0
+for t in tests/model.test.js tests/settings.test.js; do node "$t" || fails=$((fails + 1)); done
+for t in tests/jump.test.sh tests/herdr-session.test.sh tests/claude-sessions.test.sh tests/widget.test.sh; do
+  timeout 240 "$t" | grep -E '^(FAIL|kept:|[a-z-]+: [0-9]+ failed)' ; [ "${PIPESTATUS[0]}" = 0 ] || fails=$((fails + 1))
+done
+echo "all suites: $fails failed"
+exit $fails

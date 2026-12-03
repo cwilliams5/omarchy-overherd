@@ -1,0 +1,376 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import Quickshell.Hyprland
+import Qt.labs.folderlistmodel
+import qs.Commons
+import "Model.js" as Model
+import "Settings.js" as Settings
+import "Registry.js" as Registry
+
+// Overherd's one working copy per shell: Herdr's sessions and Claude's own
+// session files, merged into one list; notifications; usage bars; the jump;
+// IPC. Everything here is event-driven: sockets push, files are watched.
+// The only timer that runs on its own is Omarchy's usage updater, and only
+// when Omarchy's own Agents widget isn't on the bar to run it.
+Item {
+  id: root
+  visible: false
+
+  readonly property int apiVersion: 1
+  readonly property string pluginId: "io.github.cwilliams5.overherd"
+  readonly property bool owner: Registry.claim(root)
+  Component.onDestruction: Registry.release(root)
+
+  readonly property string home: Quickshell.env("HOME") || ""
+  readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (home + "/.config")
+  readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || (home + "/.local/state")
+  readonly property string claudeDir: Quickshell.env("CLAUDE_CONFIG_DIR") || (home + "/.claude")
+  readonly property string settingsPath: configHome + "/omarchy/overherd.json"
+  readonly property string usageDir: stateHome + "/omarchy/agents/usage"
+  readonly property string jumpPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-jump").toString().replace(/^file:\/\//, ""))
+
+  // What the widget and panel show.
+  property var agents: []                   // merged, sorted (Model records)
+  property var counts: Model.counts([])
+  property var usage: []                    // [{ agent, name, bars }]
+  property bool herdrLive: false            // at least one Herdr session connected
+  signal updated()
+
+  // ============================================================ settings
+  property var settings: Settings.defaults()
+  property var settingsExtra: ({})
+  property string settingsError: ""         // non-empty: saving paused, menus say why
+  property string diskText: ""              // what was last read or saved
+  property bool settingsRead: false
+
+  function setting(key) { return settings[key] }
+
+  function applySettingsText(text, fromStartup) {
+    var r = Settings.parse(text)
+    if (r.problems.length) {
+      settingsError = r.problems.join("; ")
+      if (!settingsRead) settings = Settings.safe()   // nothing good read yet: switch nothing on
+      settingsProblem.restart()
+    } else {
+      settingsError = ""
+      settingsProblem.stop()
+      settings = r.settings
+      settingsExtra = r.extra
+    }
+    diskText = text === null ? "" : text
+    settingsRead = settingsRead || r.problems.length === 0
+  }
+
+  FileView {
+    id: settingsFile
+    path: root.settingsPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.applySettingsText(text(), false)
+    onLoadFailed: function(err) {
+      if (err === FileViewError.FileNotFound) { root.applySettingsText(null, false); root.settingsRead = true }
+      else root.applySettingsText("", false)
+    }
+  }
+  FileView { id: settingsCheck; path: root.settingsPath; blockAllReads: true; printErrors: false }
+
+  // A problem that lasts half a second gets one notification (an editor
+  // saving in place empties the file for a moment).
+  Timer {
+    id: settingsProblem
+    interval: 500
+    onTriggered: if (root.settingsError !== "" && root.owner)
+      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "-u", "normal",
+                     "Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError])
+  }
+
+  // Save one setting (a user's click only). Returns false when refused.
+  function saveSetting(key, value) {
+    if (settingsError !== "") return false
+    settingsCheck.reload()
+    var now = settingsCheck.text()
+    if (now !== diskText) {                    // changed behind our back (or a replaced symlink)
+      applySettingsText(now === "" ? null : now, false)
+      settingsFile.path = ""
+      settingsFile.path = root.settingsPath
+      if (settingsError !== "") return false
+    }
+    var next = Settings.withChange(settings, key, value)
+    if (!next) return false
+    var text = Settings.serialize(next, settingsExtra)
+    settings = next
+    diskText = text
+    saver.setText(text)
+    return true
+  }
+  FileView {
+    id: saver
+    path: root.settingsPath
+    atomicWrites: true
+    printErrors: false
+    onSaveFailed: function(err) {
+      settingsCheck.reload()
+      root.applySettingsText(settingsCheck.text() || null, false)   // roll back to what's on disk
+      root.settingsError = "could not write " + root.settingsPath
+    }
+  }
+
+  // ======================================================= Herdr sessions
+  property var herdrSessions: []            // [{ name, socket }], running sessions only
+  property string herdrSessionsDir: ""
+
+  Process {
+    id: listSessions
+    command: ["herdr", "session", "list", "--json"]
+    stdout: StdioCollector { onStreamFinished: root.readSessions(text) }
+  }
+  Component.onCompleted: listSessions.running = true
+
+  function readSessions(text) {
+    var d = null
+    try { d = JSON.parse(text) } catch (e) { return }
+    var list = []
+    ;((d && d.sessions) || []).forEach(function(s) {
+      if (!s || s.running !== true || typeof s.socket_path !== "string" || s.socket_path.charAt(0) !== "/") return
+      var name = s.default === true ? "" : String(s.name || "")
+      if (name !== "" && !Model.isSessionName(name)) return
+      list.push({ name: name, socket: s.socket_path })
+      if (s.default === true && typeof s.session_dir === "string") herdrSessionsDir = s.session_dir + "/sessions"
+    })
+    list.sort(function(a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0) })
+    if (JSON.stringify(list) !== JSON.stringify(herdrSessions)) herdrSessions = list
+  }
+  function relistSessions() { if (!listSessions.running) listSessions.running = true }
+
+  // Named sessions come and go as folders: list again when that folder changes.
+  FolderListModel {
+    id: namedSessions
+    folder: root.herdrSessionsDir !== "" ? "file://" + root.herdrSessionsDir : ""
+    showFiles: false
+    showDirs: true
+    showDotAndDotDot: false
+    onCountChanged: relistSoon.restart()
+  }
+  Timer { id: relistSoon; interval: 1000; onTriggered: root.relistSessions() }
+
+  function socketOf(session) {
+    for (var i = 0; i < herdrSessions.length; i++) if (herdrSessions[i].name === session) return herdrSessions[i].socket
+    return ""
+  }
+
+  Instantiator {
+    id: herdr
+    model: root.owner ? root.herdrSessions : []
+    delegate: HerdrSession {
+      required property var modelData
+      socketPath: modelData.socket
+      sessionName: modelData.name
+      onAgentsUpdated: mergeSoon.restart()
+      onLiveChanged: mergeSoon.restart()
+    }
+    onObjectRemoved: mergeSoon.restart()
+  }
+
+  // ======================================================= Claude sessions
+  ClaudeSessions {
+    id: claude
+    claudeDir: root.owner ? root.claudeDir : ""
+    readRequests: root.settings.showRequests === true
+    onSessionsUpdated: mergeSoon.restart()
+  }
+
+  // ================================================================ merge
+  property var since: ({})                  // key -> when it entered its status (ms)
+  property var lastStatus: ({})             // key -> status, for notifications
+
+  Timer { id: mergeSoon; interval: 60; onTriggered: root.merge() }
+
+  function merge() {
+    var herdrAgents = [], live = false
+    for (var i = 0; i < herdr.count; i++) {
+      var s = herdr.objectAt(i)
+      if (!s) continue
+      herdrAgents = herdrAgents.concat(s.agents)
+      live = live || s.live
+    }
+    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests)
+    var now = Date.now(), status = {}, nextSince = {}
+    merged.forEach(function(a) {
+      status[a.key] = a.status
+      nextSince[a.key] = lastStatus[a.key] === a.status && since[a.key] ? since[a.key] : now
+    })
+    var news = Model.transitions(lastStatus, status)
+    since = nextSince
+    lastStatus = status
+    agents = Model.sortAgents(merged, nextSince)
+    counts = Model.counts(merged)
+    herdrLive = live
+    news.forEach(function(t) { root.notify(t) })
+    updated()
+  }
+
+  function find(key) {
+    for (var i = 0; i < agents.length; i++) if (agents[i].key === key) return agents[i]
+    return null
+  }
+
+  // ========================================================= notifications
+  // Not when the agent is already in front of the user: Herdr has it focused
+  // and the active window's title names its workspace (Herdr's window title
+  // follows the focused workspace).
+  function onScreen(a) {
+    if (!a || a.source !== "herdr" || !a.focused || a.workspace === "") return false
+    var t = Hyprland.activeToplevel ? String(Hyprland.activeToplevel.title || "") : ""
+    return t.indexOf(a.workspace) >= 0
+  }
+
+  function label(a) { return a.title || (a.workspace ? a.workspace : a.agent) }
+
+  function notify(t) {
+    if (!owner) return
+    var a = find(t.key)
+    if (!a || onScreen(a)) return
+    if (t.status === "blocked" && settings.notifyBlocked !== true) return
+    if (t.status === "done" && settings.notifyDone !== true) return
+    var head = t.status === "blocked" ? label(a) + " needs you" : label(a) + " finished"
+    var body = a.request || (a.waitingFor ? cap(a.waitingFor) : "") || [a.agent, a.workspace].filter(function(x) { return x }).join(" · ")
+    var args = jumpArgs(a)
+    if (!args) return
+    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "-u", "normal", head, body, "--exec"].concat(args))
+  }
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : "" }
+
+  // ================================================================= jump
+  function jumpArgs(a) {
+    var base = launchEnv().concat([jumpPath])
+    if (a.source === "herdr") {
+      var sock = socketOf(a.session)
+      if (sock === "" || !Model.isPaneId(a.paneId)) return null
+      return base.concat(["herdr", sock, a.paneId, a.workspace || ""])
+    }
+    if (a.source === "claude" && Model.isPid(a.pid)) return base.concat(["pid", String(a.pid)])
+    return null
+  }
+  function launchEnv() {
+    var c = settings.launchCommand
+    return Array.isArray(c) && c.length ? ["env", "OVERHERD_LAUNCH=" + JSON.stringify(c)] : []
+  }
+
+  function jump(key) {
+    var a = find(key)
+    var args = a ? jumpArgs(a) : null
+    if (!args) return false
+    Util.execArgv(args)
+    return true
+  }
+  function jumpUrgent() {
+    var a = Model.mostUrgent(agents, since)
+    return a ? jump(a.key) : false
+  }
+
+  function recheck() {                      // the panel opened: catch anything a crash left behind
+    claude.recheck()
+    relistSessions()
+  }
+
+  // ================================================================ usage
+  // Omarchy's own usage records (the ones its Agents widget draws), read as
+  // they change. Omarchy's updater runs from that widget; with it off the bar,
+  // Overherd runs it on the same cadence (refreshUsage "auto").
+  property var usageRecords: ({})           // agent id -> record
+  FolderListModel {
+    id: usageFiles
+    folder: root.owner && root.settings.showUsage === true ? "file://" + root.usageDir : ""
+    nameFilters: ["*.json"]
+    showDirs: false
+  }
+  Instantiator {
+    model: usageFiles
+    delegate: QtObject {
+      required property string fileName
+      required property string filePath
+      readonly property string agentId: fileName.replace(/\.json$/, "")
+      property FileView file: FileView {
+        path: /^[a-z0-9_-]{1,32}\.json$/.test(fileName) ? filePath : ""
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+          var rec = null
+          var t = text()
+          if (t.length <= 262144) { try { rec = JSON.parse(t) } catch (e) { rec = null } }
+          root.setUsage(agentId, rec)
+        }
+      }
+    }
+  }
+  function setUsage(id, rec) {
+    var r = {}
+    for (var k in usageRecords) r[k] = usageRecords[k]
+    if (rec) r[id] = rec
+    else delete r[id]
+    usageRecords = r
+    usageSoon.restart()
+  }
+  Timer {
+    id: usageSoon
+    interval: 200
+    onTriggered: {
+      var wanted = root.settings.usageAgents
+      var list = []
+      Object.keys(root.usageRecords).sort().forEach(function(id) {
+        if (Array.isArray(wanted) && wanted.length && wanted.indexOf(id) < 0) return
+        var rec = root.usageRecords[id]
+        var bars = Model.usageBars(rec)
+        if (bars.length) list.push({ agent: id, name: Model.clean(rec.name || id, 30), bars: bars })
+      })
+      root.usage = list
+    }
+  }
+
+  // Is Omarchy's Agents widget on the bar (so its updater runs)?
+  property bool builtinAgentsOnBar: false
+  FileView {
+    path: root.home + "/.config/omarchy/shell.json"    // Omarchy reads it from HOME, whatever XDG says
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var t = text()
+      root.builtinAgentsOnBar = t.length < 2097152 && /"omarchy\.agents"/.test(t)
+    }
+  }
+  readonly property bool runUpdater: owner && settings.showUsage === true
+    && (settings.refreshUsage === "always" || (settings.refreshUsage === "auto" && !builtinAgentsOnBar))
+  readonly property bool nearLimit: usage.some(function(u) { return u.bars.some(function(b) { return b.percent >= 0.8 }) })
+  Timer {
+    interval: root.nearLimit ? 180000 : 900000
+    repeat: true
+    running: root.runUpdater
+    triggeredOnStart: true
+    onTriggered: if (!updater.running) {
+      updater.command = root.nearLimit ? ["omarchy-agent-usage-update", "--limits-only"] : ["omarchy-agent-usage-update"]
+      updater.running = true
+    }
+  }
+  Process { id: updater }
+
+  // ================================================================== IPC
+  Loader {
+    active: root.owner
+    sourceComponent: Component {
+      ShellIpc {
+        target: "io.github.cwilliams5.overherd.control"
+        function focusUrgent(): string { return root.jumpUrgent() ? "ok" : "nobody needs you" }
+        function jump(key: string): string { return root.jump(key) ? "ok" : "no such agent" }
+        function refresh(): string { root.recheck(); return "ok" }
+        function state(): string {
+          return JSON.stringify({ counts: root.counts, herdrLive: root.herdrLive, settingsError: root.settingsError,
+                                  agents: root.agents.map(function(a) { return { key: a.key, status: a.status, title: a.title, workspace: a.workspace, request: a.request || "" } }) })
+        }
+      }
+    }
+  }
+}

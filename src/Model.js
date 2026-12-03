@@ -301,7 +301,9 @@ function transitions(before, after) {
 
 // ------------------------------------------------------------------ usage
 
-// One Omarchy usage record -> compact bars. Limits sharing a reset time are
+// One Omarchy usage record -> compact bars. `percent` in a record is a
+// fraction of the allowance used (0..1), as Omarchy's own panel reads it.
+// Limits sharing a reset time are
 // one bar; the first is the bar, the rest (a model-scoped allowance on the
 // same clock) are ticks on it, as Omarchy's own Agents panel draws them.
 function usageBars(record) {
@@ -310,7 +312,7 @@ function usageBars(record) {
   var byReset = {}
   record.limits.slice(0, 8).forEach(function(l) {
     if (!l || typeof l.percent !== "number" || !isFinite(l.percent)) return
-    var pct = Math.max(0, Math.min(100, l.percent))
+    var pct = Math.max(0, Math.min(1, l.percent))
     var reset = typeof l.resetsAt === "string" ? l.resetsAt : ""
     var slot = reset !== "" ? byReset[reset] : undefined
     if (slot !== undefined) {

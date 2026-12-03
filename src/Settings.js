@@ -1,0 +1,81 @@
+// Overherd's settings file (~/.config/omarchy/overherd.json): pure functions,
+// tested in node (tests/settings.test.js). The rules (omarchy-plugin skill,
+// settings.md): keys we don't know are kept so a save never drops them; a bad
+// value falls back to that key's default and is reported; any problem pauses
+// saving; broken at start-up, run on safe defaults that switch nothing on.
+
+var DEFAULTS = {
+  notifyBlocked: true,       // a toast when an agent starts waiting on you
+  notifyDone: true,          // a toast when an agent finishes while you're elsewhere
+  showRequests: true,        // read the waiting request from the session's transcript
+  showUsage: true,           // compact usage bars in the panel
+  usageAgents: [],           // which agents' usage to show; [] = every one with limits
+  refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
+  showWorking: true,         // the dim working count beside the needs-you count
+  launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own
+}
+
+// Broken at start-up: nothing good read yet. Run without anything that acts
+// on the user's behalf or reads more than the bare state.
+var SAFE = {
+  notifyBlocked: false,
+  notifyDone: false,
+  showRequests: false,
+  showUsage: true,
+  usageAgents: [],
+  refreshUsage: "never",
+  showWorking: true,
+  launchCommand: []
+}
+
+var REFRESH = ["auto", "always", "never"]
+
+function copy(o) { return JSON.parse(JSON.stringify(o)) }
+
+function defaults() { return copy(DEFAULTS) }
+function safe() { return copy(SAFE) }
+
+// text -> { settings, extra (unknown keys, kept), problems }. An absent file
+// (text === null) is the defaults with no problem.
+function parse(text) {
+  var out = { settings: defaults(), extra: {}, problems: [] }
+  if (text === null || text === undefined) return out
+  if (String(text).trim() === "") { out.problems.push("the file is empty"); return out }
+  var data
+  try { data = JSON.parse(text) } catch (e) { out.problems.push("not valid JSON"); return out }
+  if (!data || typeof data !== "object" || Array.isArray(data)) { out.problems.push("not a JSON object"); return out }
+  for (var k in data) {
+    if (!(k in DEFAULTS)) { out.extra[k] = data[k]; continue }
+    var v = data[k], ok = false
+    if (typeof DEFAULTS[k] === "boolean") ok = typeof v === "boolean"
+    else if (k === "refreshUsage") ok = REFRESH.indexOf(v) >= 0
+    else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9_-]{1,32}$/.test(s) })
+    else if (k === "launchCommand") ok = Array.isArray(v) && v.length <= 32 && v.every(function(s) { return typeof s === "string" && s !== "" && s.length <= 400 })
+    if (ok) out.settings[k] = copy(v)
+    else out.problems.push(k + ": not a valid value (using " + JSON.stringify(DEFAULTS[k]) + ")")
+  }
+  return out
+}
+
+// What a save writes: the settings that differ from the defaults, plus the
+// unknown keys as they were, in a stable order.
+function serialize(settings, extra) {
+  var o = {}
+  Object.keys(DEFAULTS).forEach(function(k) {
+    if (JSON.stringify(settings[k]) !== JSON.stringify(DEFAULTS[k])) o[k] = settings[k]
+  })
+  Object.keys(extra || {}).sort().forEach(function(k) { if (!(k in o)) o[k] = extra[k] })
+  return JSON.stringify(o, null, 2) + "\n"
+}
+
+// Apply one change; refuse keys and values parse() wouldn't accept.
+function withChange(settings, key, value) {
+  if (!(key in DEFAULTS)) return null
+  var trial = {}
+  trial[key] = value
+  var r = parse(JSON.stringify(trial))
+  if (r.problems.length) return null
+  var s = copy(settings)
+  s[key] = r.settings[key]
+  return s
+}
