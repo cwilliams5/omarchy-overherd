@@ -14,7 +14,9 @@ Identity done; phase A (spikes) under way. A1 passed (QML talks to Herdr's
 socket directly, zero activity at idle); A2 passed (Claude's session file
 gives busy / waiting with a category / idle, written only on change). Open
 spec question for Cody: show the actual waiting question by reading the
-transcript's tail on demand? Next: A3 (the jump chain). Nothing is built or
+transcript's tail on demand? A3's Herdr half and A4 passed. Still to test:
+the window dispatch and launch (A3) and a real notification click (A5),
+both on a compositor: nested Hyprland or live with Cody. Nothing is built or
 installed yet. The README on disk may hold an uncommitted
 skeleton waiting on Cody's review in VS Code.
 
@@ -185,8 +187,10 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Herdr's client window:** a terminal window, its class set by whatever
   launched it (Omarchy's TUI launcher, or a terminal's `--class`). Find it
   through the process tree (a `herdr` client process's ancestor window), not
-  by class. Not yet verified: whether a client attached fresh lands on the
-  pane `agent.focus` selected while none was attached.
+  by class; a single-instance terminal can own several windows with one pid,
+  so prefer the one titled `Herdr: ...`. Verified (spike A3): `agent focus`
+  works with no client attached, marks a `done` agent seen, and a client
+  attaching afterwards lands on that agent; `done` arises with no client.
 - **Claude Code's session files:** `~/.claude/sessions/<pid>.json` (under
   `CLAUDE_CONFIG_DIR` when set), one per live process, rewritten when its
   state changes. Keys include `pid`, `procStart`, `sessionId`, `cwd`,
@@ -204,7 +208,9 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   you, so titles can't tell "blocked". Codex and Grok put "Action Required"
   in the title when blocked (Herdr's detection manifests).
 - **Omarchy usage records:** `$XDG_STATE_HOME/omarchy/agents/usage/<agent>.json`,
-  `schemaVersion: 1`, limits as `{label, percent, resetsAt}`. The built-in
+  `schemaVersion: 1`, limits as `{label, percent, resetsAt}` with varying
+  labels (Claude: `Weekly (7-day)` + `Fable Weekly`, no 5-hour window at
+  the time of A4); stale limits flagged. The built-in
   widget runs `omarchy-agent-usage-update` every 900 s (180 s with
   `--limits-only` near a limit) from its own Main.qml; nothing refreshes
   them if it isn't on the bar.

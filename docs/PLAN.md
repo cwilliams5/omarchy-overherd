@@ -47,13 +47,17 @@ the built-in widget; the strict review is clean.
 - [ ] A2b Ask Cody: show the waiting question itself (read the tail of that
   session's transcript, on demand, only while it waits)? Default if no
   answer: category only.
-- [ ] A3 Jump chain: `agent.focus` + raising the client window found
-  through the process tree; with no client, launching one (does it land on
-  the focused pane?); a non-Herdr Claude window found from its pid.
-- [ ] A4 Usage: read the records; who runs `omarchy-agent-usage-update`
-  when the built-in widget isn't on the bar; cadence and cost.
-- [ ] A5 Notifications: `omarchy-notification-send` with `--exec` last, the
-  click runs the jump; suppressed when the agent is on screen.
+- [x] A3 (Herdr half) `agent.focus` with no client works, marks `done`
+  seen, and a client attaching later lands on it; the window lookup through
+  the process tree verified read-only (`spikes/a3-jump/RESULTS.md`).
+- [ ] A3b Window half, on a compositor (nested Hyprland or live with Cody):
+  focus the Herdr window (workspace switch), launch a client when none is
+  open, focus a plain terminal from a Claude pid.
+- [x] A4 Usage records: format, varying labels, cadence; nothing runs the
+  updater without the built-in widget (`spikes/a4-usage/RESULTS.md`).
+- [ ] A5 Notifications: the `--exec`-last argv rule is verified from
+  Omarchy's script source; a real toast and click is a live test (it shows
+  on the desktop): do it with Cody, together with A3b.
 - [ ] A6 Decide what (if anything) to take from Herd, now that A1-A5 show
   what's needed. Record it in Credits.
 
@@ -82,8 +86,9 @@ the built-in widget; the strict review is clean.
 - [ ] C1 Notifications: on blocked / done transitions after a start-up
   baseline; only when not on screen; one sender; click jumps; settings to
   turn each kind off.
-- [ ] C2 Usage bars: Claude 5 h / week with pace; other agents' rows when
-  their records have limits; hide on unknown `schemaVersion`.
+- [ ] C2 Usage bars: whatever limits each record lists (labels vary; a
+  model-scoped allowance on the same clock is a tick), pace, stale marked;
+  only `ready` records with limits; hide on unknown `schemaVersion`.
 
 ### D. Quality
 
@@ -120,4 +125,9 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   or one subscription per connection; agent status needs per-pane
   subscriptions; idle cost zero.
 - 2026-12-02: A2 done: Claude's session file states seen live; waitingFor is
-  only a category. Next: A3 (jump chain).
+  only a category.
+- 2026-12-02: A3 Herdr half and A4 done (focus without a client sticks;
+  usage labels vary). Waiting on Cody: A2b (show the question?), and a
+  joint compositor test for A3b + A5. A6 recommendation: write fresh (QML
+  sockets need no helper, so Herd's bridge isn't needed); borrow ideas, not
+  code.
