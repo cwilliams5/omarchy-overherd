@@ -20,7 +20,9 @@ Item {
 
   property var sessions: []                // Model.claudeSession records
   property var requests: ({})              // session id -> request text
+  property var details: ({})               // session id -> { model, effort, tokens }, only when asked
   signal sessionsUpdated()
+  signal detailsUpdated()
 
   readonly property int maxFileBytes: 65536
   readonly property int tailBytes: 524288
@@ -41,9 +43,13 @@ Item {
     list.sort(function(a, b) { return a.pid - b.pid })
     if (JSON.stringify(list) === JSON.stringify(sessions)) return
     sessions = list
-    var keep = {}
-    list.forEach(function(s) { if (s.status === "waiting" && requests[s.sessionId]) keep[s.sessionId] = requests[s.sessionId] })
+    var keep = {}, keepDetails = {}
+    list.forEach(function(s) {
+      if (s.status === "waiting" && requests[s.sessionId]) keep[s.sessionId] = requests[s.sessionId]
+      if (details[s.sessionId]) keepDetails[s.sessionId] = details[s.sessionId]
+    })
     requests = keep
+    details = keepDetails
     sessionsUpdated()
   }
   Timer { id: collectSoon; interval: 50; onTriggered: root.collect() }
@@ -55,6 +61,41 @@ Item {
     else delete r[sid]
     requests = r
     sessionsUpdated()
+  }
+
+  // Model, effort and tokens in use for every session, from the end of each
+  // transcript: only when asked (the panel open, in "transcripts" mode), one
+  // bounded read at a time.
+  property var detailQueue: []
+  function readDetails() {
+    if (detailQueue.length || detailProc.running) return
+    detailQueue = sessions.map(function(s) { return { sid: s.sessionId, path: Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId) } })
+      .filter(function(q) { return q.path !== "" })
+    nextDetail()
+  }
+  function nextDetail() {
+    if (detailProc.running || detailQueue.length === 0) return
+    var q = detailQueue[0]
+    detailQueue = detailQueue.slice(1)
+    detailProc.sid = q.sid
+    detailProc.command = ["tail", "-c", "131072", "--", q.path]
+    detailProc.running = true
+  }
+  Process {
+    id: detailProc
+    property string sid: ""
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var d = Model.transcriptDetails(text)
+        var m = {}
+        for (var k in root.details) m[k] = root.details[k]
+        if (d) m[detailProc.sid] = d
+        else delete m[detailProc.sid]
+        root.details = m
+        root.detailsUpdated()
+      }
+    }
+    onExited: Qt.callLater(root.nextDetail)
   }
 
   FolderListModel {

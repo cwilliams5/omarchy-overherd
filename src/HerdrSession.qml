@@ -9,8 +9,10 @@ import "Model.js" as Model
 //   agents : one long-lived connection subscribed to each agent pane's status
 //            (Herdr requires a pane id per subscription); rebuilt whenever the
 //            set of agent panes changes
-//   snap   : a fresh connection per snapshot (Herdr answers one request per
-//            connection, then closes it)
+//   snapshot: `herdr api snapshot` (one short process per lifecycle burst).
+//            Not a socket: Herdr answers one request per connection and then
+//            closes it, and Quickshell logs every such close as a warning
+//            (a journal line per Herdr event).
 // Herdr closes a connection that sends anything after subscribing, so each
 // role keeps to its own connection. Retries back off (0.5 s doubling to 8 s)
 // and the backoff resets only after a connection has stayed up for 10 s.
@@ -50,10 +52,13 @@ Item {
     lifeRetry.restart()
   }
 
+  Component.onCompleted: if (wanted) life.connected = true
+  onSocketPathChanged: if (wanted && !life.connected) Qt.callLater(function() { life.connected = true })
+
   Socket {
     id: life
     path: root.socketPath
-    connected: root.wanted
+    connected: false
     parser: SplitParser {
       onRead: function(data) {
         var m = null
@@ -81,57 +86,49 @@ Item {
   Timer { id: snapDebounce; interval: 150; onTriggered: root.requestSnapshot() }
 
   // ------------------------------------------------------------ snapshots
-  property bool snapBusy: false
   property bool snapAgain: false
-  property bool snapReplied: false
   Backoff { id: snapBackoff }
-  Timer { id: snapRetry; onTriggered: { root.snapBusy = true; snap.connected = true } }
+  Timer { id: snapRetry; onTriggered: root.requestSnapshot() }
 
   function requestSnapshot() {
     if (!wanted) return
-    if (snapBusy || snap.connected || snapRetry.running) { snapAgain = true; return }
-    snapBusy = true
-    snap.connected = true
+    if (snapProc.running || snapRetry.running) { snapAgain = true; return }
+    snapProc.running = true
   }
 
-  Socket {
-    id: snap
-    path: root.socketPath
-    connected: false
-    parser: SplitParser {
-      onRead: function(data) {
-        root.snapReplied = true
-        var m = null
-        try { m = JSON.parse(data) } catch (e) { return }
-        var s = m && m.result && m.result.snapshot
-        if (!s) return
-        snapBackoff.delay = 500
-        root.agents = Model.herdrAgents(s, root.sessionName)
-        root.snapshots++
-        root.live = life.connected
-        root.lastError = ""
-        root.setPanes(root.agents.map(function(a) { return a.paneId }))
-        root.agentsUpdated()
-      }
+  function snapFailed() { snapRetry.interval = snapBackoff.next(); snapRetry.restart() }
+
+  function takeSnapshot(text) {
+    var m = null
+    try { m = JSON.parse(text) } catch (e) { return false }
+    var s = m && m.result && m.result.snapshot
+    if (!s) return false
+    snapBackoff.delay = 500
+    agents = Model.herdrAgents(s, sessionName)
+    snapshots++
+    live = life.connected
+    lastError = ""
+    setPanes(agents.map(function(a) { return a.paneId }))
+    agentsUpdated()
+    return true
+  }
+
+  Process {
+    id: snapProc
+    command: ["timeout", "5", "herdr", "api", "snapshot"]
+    environment: ({ HERDR_SOCKET_PATH: root.socketPath, HERDR_SESSION: null, HERDR_PANE_ID: null })
+    property bool ok: false
+    stdout: StdioCollector {
+      onStreamFinished: snapProc.ok = root.takeSnapshot(text)
     }
-    onConnectedChanged: {
-      if (connected) {
-        root.snapReplied = false
-        write(JSON.stringify({ id: "snap", method: "session.snapshot", params: {} }) + "\n")
-        flush()
-        return
-      }
-      root.snapBusy = false
-      if (!root.snapReplied) { snapRetry.interval = snapBackoff.next(); snapRetry.restart(); return }
-      if (root.snapAgain) { root.snapAgain = false; Qt.callLater(root.requestSnapshot) }
-    }
-    onError: function(err) {
-      // 1 = Herdr closed after replying (normal). A refused connect: retry.
-      if (err !== 1 && !snap.connected) Qt.callLater(function() {
-        if (snap.connected || snapRetry.running) return
-        root.snapBusy = false
-        snapRetry.interval = snapBackoff.next()
-        snapRetry.restart()
+    onRunningChanged: if (running) ok = false
+    // The exit can be reported before the output has been read: judge a
+    // clean exit a tick later.
+    onExited: function(code, status) {
+      if (code !== 0) { root.snapFailed(); return }
+      Qt.callLater(function() {
+        if (!snapProc.ok) { root.snapFailed(); return }
+        if (root.snapAgain) { root.snapAgain = false; root.requestSnapshot() }
       })
     }
   }

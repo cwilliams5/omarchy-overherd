@@ -97,11 +97,13 @@ E herdr workspace create --cwd "$H" --label bravo >/dev/null
 P2=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][1]["pane_id"])')
 E herdr pane report-agent --source test --agent codex --state working "$P2" >/dev/null
 
+E herdr pane report-metadata "$P1" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_effort=xh --token earmark_ctx_1=43% >/dev/null   # ids before options (Herdr 0.9.5)
+
 # ---- a Claude session outside Herdr, waiting on a permission prompt
 sleep 600 > /dev/null 2>&1 < /dev/null & CPID=$!; PIDS+=("$CPID")
 SID=$(cat /proc/sys/kernel/random/uuid)
 PS=$(awk '{sub(/.*\) /, ""); print $20}' /proc/$CPID/stat)
-printf '%s\n' "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
+printf '%s\n' "{\"type\":\"assistant\",\"effort\":\"xhigh\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":12000},\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
 echo "{\"pid\":$CPID,\"sessionId\":\"$SID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-1\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$PS\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$CPID.json"
 
 # ---- the shell: the real service and widget, a fake bar, a test IPC target
@@ -134,7 +136,8 @@ ShellRoot {
     target: "test"
     function label(): string { return wl.item ? wl.item.barLabel : "(no widget)" }
     function open(): string { wl.item.open(); return "ok" }
-    function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + (r.title || r.workspace) + "|" + wl.item.subtitle(r) })) }
+    function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + (r.title || r.workspace) + "|" + wl.item.subtitle(r) + "|" + wl.item.trailing(r) + "|" + r.workspace })) }
+    function setDetails(v: string): string { return svc.saveSetting("details", v) ? "saved" : "refused" }
     function tapRow(i: int): string { wl.item.jumpTo(wl.item.rows[i].key); return "ok" }
     function toggle(key: string): string { return svc.saveSetting(key, svc.setting(key) !== true) ? "saved" : "refused" }
     function usage(): string { return JSON.stringify(svc.usage) }
@@ -155,6 +158,16 @@ ipc test open >/dev/null
 ROWS=$(ipc test rows)
 if python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); s=[x.split('|')[0] for x in r]; sys.exit(0 if s[:2]==['blocked','blocked'] and s[2]=='working' and any('Run: touch hello.txt' in x for x in r) else 1)" "$ROWS"; then
   pass "the panel lists NEEDS YOU first, with the waiting request"; else fail "panel rows: $ROWS"; fi
+
+detail_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[3] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
+eventually 5 "row details: Earmark's tokens on the Herdr agent" '[ "$(detail_of alpha)" = "Opus 5.5 · xh · 43%" ]'
+eventually 5 "row details: read from the transcript for the Claude outside Herdr (tokens, not %)" '[ "$(detail_of "touch hello")" = "Opus 5.5 · xhigh · 12k" ]'
+ipc test setDetails earmark >/dev/null
+eventually 3 "earmark mode: Earmark's still shown, no transcript details" '[ "$(detail_of alpha)" = "Opus 5.5 · xh · 43%" ] && [ "$(detail_of "touch hello")" = "" ]'
+ipc test setDetails off >/dev/null
+eventually 3 "off: no details at all" '[ "$(detail_of alpha)" = "" ]'
+ipc test setDetails transcripts >/dev/null
+rm -f "$H/.config/omarchy/overherd.json"
 
 eventually 5 "usage bars come from Omarchy's record (fraction, tick on the same clock)" \
   '[ "$(ipc test usage | python3 -I -c "import json,sys; u=json.load(sys.stdin); b=u[0][\"bars\"][0]; print(u[0][\"agent\"], b[\"percent\"], len(b[\"ticks\"]))" 2>/dev/null)" = "claude 0.42 1" ]'

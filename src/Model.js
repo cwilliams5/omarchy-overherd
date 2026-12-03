@@ -44,8 +44,10 @@ function eventName(raw) {
 
 // Events after which the set of agent panes (or their places) may differ:
 // take a snapshot.
+// Not workspace.updated: Herdr sends it as a workspace's state rolls up from
+// its agents, so it would take a snapshot on nearly every status change.
 var SNAPSHOT_EVENTS = ["pane.created", "pane.closed", "pane.exited", "pane.agent_detected", "pane.moved",
-                       "workspace.created", "workspace.closed", "workspace.renamed", "workspace.updated",
+                       "workspace.created", "workspace.closed", "workspace.renamed",
                        "tab.created", "tab.closed", "tab.renamed", "tab.moved"]
 function needsSnapshot(name) { return SNAPSHOT_EVENTS.indexOf(eventName(name)) >= 0 }
 
@@ -84,7 +86,8 @@ function herdrAgents(snapshot, session) {
       title: clean(a.terminal_title_stripped || a.terminal_title, MAX_TEXT),
       sessionId: sid,
       tokens: plainTokens(a.tokens),
-      focused: a.focused === true
+      focused: a.focused === true,
+      cwd: typeof a.cwd === "string" ? a.cwd : ""
     })
   }
   return out
@@ -201,6 +204,67 @@ function baseName(p) {
   var s = String(p || "")
   var i = s.lastIndexOf("/")
   return i >= 0 ? s.slice(i + 1) : s
+}
+
+// ------------------------------------------------------- row details
+
+// "claude-opus-5-5" -> "Opus 5.5" (a date suffix is dropped); anything else
+// as it came, cleaned.
+function prettyModel(id) {
+  var m = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(\[1m\])?$/.exec(String(id || ""))
+  if (!m) return clean(String(id || "").replace(/^claude-/, ""), 30)
+  return m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + "." + m[3]
+}
+
+// What Earmark (a Herdr plugin) reports on a pane: model, effort, and the
+// context in use as a percentage (earmark_ctx_<colour level>).
+function earmarkDetails(tokens) {
+  var t = tokens || {}
+  var ctx = ""
+  Object.keys(t).sort().forEach(function(k) { if (ctx === "" && /^earmark_ctx_\d+$/.test(k) && /^\d{1,3}%$/.test(String(t[k]))) ctx = String(t[k]) })
+  var r = { model: clean(t.earmark_model, 30), effort: clean(t.earmark_effort, 12), context: ctx }
+  return r.model || r.context ? r : null
+}
+
+// From the end of a Claude transcript: the last reply's model, effort and
+// tokens in use (input + cache). Claude doesn't record its context window
+// there (only its status line gets the exact percentage), so this gives the
+// tokens, not a percentage.
+function transcriptDetails(tail) {
+  if (typeof tail !== "string" || tail === "") return null
+  var lines = tail.split("\n")
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var o
+    try { o = JSON.parse(lines[i]) } catch (e) { continue }
+    var m = o && o.type === "assistant" && o.message
+    if (!m || !m.usage || typeof m.usage !== "object") continue
+    var u = m.usage
+    var used = 0
+    ;["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].forEach(function(k) {
+      var v = Number(u[k]); if (isFinite(v) && v > 0) used += v
+    })
+    return { model: prettyModel(m.model), effort: clean(o.effort, 12), tokens: used }
+  }
+  return null
+}
+
+function shortTokens(n) {
+  if (!(n > 0)) return ""
+  if (n >= 999500) return (Math.round(n / 100000) / 10) + "M"
+  if (n >= 1000) return Math.round(n / 1000) + "k"
+  return String(n)
+}
+
+// The detail line on a row, per the `details` setting: "off", "earmark"
+// (only what Earmark reports) or "transcripts" (Earmark's exact percentage
+// when it's there, else the transcript's model, effort and tokens).
+function detailsLine(agent, mode, fromTranscript) {
+  if (mode === "off" || !agent) return ""
+  var e = earmarkDetails(agent.tokens)
+  if (e) return [e.model, e.effort, e.context].filter(function(x) { return x }).join(" · ")
+  if (mode !== "transcripts" || !fromTranscript) return ""
+  var t = fromTranscript
+  return [t.model, t.effort, shortTokens(t.tokens)].filter(function(x) { return x }).join(" · ")
 }
 
 // ------------------------------------------------------------- the merge

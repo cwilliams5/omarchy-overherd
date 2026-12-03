@@ -32,6 +32,8 @@ Panel {
   readonly property var counts: service ? service.counts : Model.counts([])
   readonly property var usage: service && service.setting("showUsage") === true ? service.usage : []
   readonly property var since: service ? service.since : ({})
+  readonly property var details: service ? service.details : ({})
+  readonly property string detailsMode: service ? String(service.setting("details")) : "off"
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -59,7 +61,10 @@ Panel {
   }
   onRowsChanged: if (cursor >= rows.length) cursor = rows.length - 1
 
-  Timer { interval: 30000; repeat: true; running: root.opened; onTriggered: root.nowMs = Date.now() }
+  Timer {
+    interval: 30000; repeat: true; running: root.opened
+    onTriggered: { root.nowMs = Date.now(); if (root.service) root.service.refreshDetails() }
+  }
 
   function jumpTo(key) {
     if (!service || !service.jump(key)) return
@@ -98,12 +103,7 @@ Panel {
   }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : "" }
   function trailing(a) {
-    var t = a.tokens || {}
-    var parts = []
-    if (t.model) parts.push(t.model)
-    if (t.context !== undefined) parts.push(t.context + "%")
-    else if (t.ctx !== undefined) parts.push(t.ctx + "%")
-    return parts.join(" · ")
+    return Model.detailsLine(a, detailsMode, a.sessionId ? details[a.sessionId] : null)
   }
 
   // The count beside the icon: who needs you; with nobody, who's working.
@@ -235,6 +235,26 @@ Panel {
             SettingToggle { key: "notifyDone"; label: "Notify when an agent finishes" }
             SettingToggle { key: "showRequests"; label: "Show what a waiting Claude asks"; description: "Reads the end of that session's transcript, only while it waits" }
             SettingToggle { key: "showUsage"; label: "Usage bars" }
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              wrapMode: Text.Wrap
+              text: "Model and context on rows: from Earmark only, or read from each Claude session's transcript while this panel is open"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            ButtonGroup {
+              options: [{ value: "off", label: "Off" }, { value: "earmark", label: "Earmark" }, { value: "transcripts", label: "Transcripts" }]
+              value: root.detailsMode
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onChanged: function(v) {
+                if (root.service) root.service.saveSetting("details", v)
+                value = Qt.binding(function() { return root.detailsMode })
+              }
+            }
           }
         }
       }

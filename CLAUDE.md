@@ -182,10 +182,18 @@ Omarchy facts behind each answer.
 - **`HerdrSession`**: a long-lived socket subscribed to lifecycle events
   (any of them triggers a debounced snapshot), a long-lived socket
   subscribed to each agent pane's status (rebuilt when the set changes), and
-  a fresh socket per snapshot. Backoff 0.5 s doubling to 8 s.
+  `herdr api snapshot` per snapshot (a short process: a socket Herdr closes
+  after its reply makes Quickshell log a warning each time). Backoff 0.5 s
+  doubling to 8 s. Opening the panel takes a fresh snapshot too (titles and
+  Earmark's tokens change without a lifecycle event).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
   watched `FileView` per file, `/proc/<pid>/stat` read on each change; for a
   waiting session, `tail -c 512K` of its transcript, once per wait.
+- **Row details** (`details` setting): `off`, `earmark` (Earmark's
+  `earmark_model` / `earmark_effort` / `earmark_ctx_<level>` tokens on the
+  pane, nothing else) or `transcripts` (Earmark's exact % when present,
+  else each Claude transcript's last reply: model, effort, tokens in use;
+  read only while the panel is open, one 128 KB tail at a time).
 - **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
   joined by session id (its wait category and request added); Claude
   sessions Herdr doesn't know become their own rows. Sorted by urgency, then
@@ -274,7 +282,15 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   changed. Pushed lifecycle event names use underscores (`tab_created`,
   `pane_agent_detected`); status events keep the dot. The status event and
   every API response lack the `report-agent --message` text. A failed
-  connect fires `error` without a `connected` change.
+  connect fires `error` without a `connected` change. Quickshell logs every
+  socket error as a warning (a Herdr close after a reply too), hence the
+  CLI for snapshots. `workspace.updated` rolls up agent states, so it isn't
+  a snapshot cue. Herdr's CLI takes ids before options (`pane
+  report-metadata <pane> --source ...`); `--opt=value` isn't accepted.
+- **Claude transcripts' replies** carry `message.model`
+  (`claude-opus-5-5`), `effort` and `message.usage` (tokens), but not the
+  context window: only Claude's status line gets the exact percentage
+  (Earmark's source).
 - **Qt 6.12:** bare `Color.x` in plugin QML can resolve to Qt's new `Color`
   type (black text, blank UI). Use `import qs.Commons as Commons` and
   `Commons.Color`.

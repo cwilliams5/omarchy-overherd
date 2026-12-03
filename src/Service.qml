@@ -34,6 +34,7 @@ Item {
   property var agents: []                   // merged, sorted (Model records)
   property var counts: Model.counts([])
   property var usage: []                    // [{ agent, name, bars }]
+  readonly property var details: claude.details   // session id -> transcript details (when asked)
   property bool herdrLive: false            // at least one Herdr session connected
   signal updated()
 
@@ -270,9 +271,16 @@ Item {
     return a ? jump(a.key) : false
   }
 
-  function recheck() {                      // the panel opened: catch anything a crash left behind
+  // The panel opened: catch anything a crash left behind, and refresh what
+  // only snapshots carry (titles, Earmark's tokens).
+  function recheck() {
     claude.recheck()
     relistSessions()
+    for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h) h.requestSnapshot() }
+    refreshDetails()
+  }
+  function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
+    if (owner && settings.details === "transcripts") claude.readDetails()
   }
 
   // ================================================================ usage

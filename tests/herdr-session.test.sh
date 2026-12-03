@@ -70,6 +70,9 @@ sleep 15
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
 if [ "$L0" = "$L1" ] && [ $((C1 - C0)) -le 2 ]; then echo "PASS idle: no lines and $((C1 - C0)) cpu ticks in 15 s"; else echo "FAIL idle: $((L1 - L0)) lines, $((C1 - C0)) cpu ticks in 15 s"; FAILS=$((FAILS + 1)); fi
 
+NOISE=$(grep -c "Socket error" "$LOG")
+if [ "$NOISE" = 0 ]; then echo "PASS no socket warnings in normal operation (journal stays quiet)"; else echo "FAIL $NOISE socket warnings in normal operation"; FAILS=$((FAILS + 1)); fi
+
 H server stop >/dev/null 2>&1; wait "$SPID" 2>/dev/null; SPID=""
 sleep 3
 if grep -q 'LIVE false' "$LOG"; then echo "PASS server gone: live false"; else echo "FAIL server gone: still live"; FAILS=$((FAILS + 1)); fi

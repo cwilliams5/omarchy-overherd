@@ -42,6 +42,8 @@ t('a change is checked like a read', () => {
   assert.equal(plain(S.withChange(s, 'notifyDone', false)).notifyDone, false);
   assert.equal(S.withChange(s, 'notifyDone', 'false'), null);
   assert.equal(S.withChange(s, 'noSuchKey', 1), null);
+  assert.equal(plain(S.withChange(s, 'details', 'off')).details, 'off');
+  assert.equal(S.withChange(s, 'details', 'all'), null);
   assert.equal(s.notifyDone, true, 'the original is untouched');
 });
 t('safe start-up values switch nothing on', () => {
@@ -50,6 +52,7 @@ t('safe start-up values switch nothing on', () => {
   assert.equal(safe.notifyDone, false);
   assert.equal(safe.showRequests, false, 'no transcript reading on a broken file');
   assert.equal(safe.refreshUsage, 'never');
+  assert.equal(safe.details, 'earmark', 'no transcript reading for row details either');
   assert.deepEqual(Object.keys(safe).sort(), Object.keys(plain(S.defaults())).sort());
 });
 console.log(`settings: ${n} groups passed`);

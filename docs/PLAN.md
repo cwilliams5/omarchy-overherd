@@ -174,6 +174,11 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   across Herdr spaces/sessions, toast click all pass. Phase A done.
 - 2026-12-02: phases B, C and D1 built: Model.js, Settings.js, HerdrSession,
   ClaudeSessions, Service, BarWidget, bin/overherd-jump, manifest; 6 suites
-  pass (tests/run), zero CPU at idle in every offscreen suite. Next: show
-  Cody the features (which stay), then D2/D3 (measure, strict review), then
-  E1 (install, live use).
+  pass (tests/run), zero CPU at idle in every offscreen suite.
+- 2026-12-02: installed on Cody's machine for his live test (in place of
+  Omarchy's Agents widget, which is only off the bar). First fixes from the
+  live machine: snapshots through `herdr api snapshot` (no journal warning
+  per Herdr event), no snapshot on workspace.updated, no start-up connect
+  before the path is set, and a `details` setting (off / earmark /
+  transcripts, Cody's call) so model and context work without Earmark.
+  Next: Cody's live feedback, then D2/D3, then go-public.

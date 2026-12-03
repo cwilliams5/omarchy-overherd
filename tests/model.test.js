@@ -42,6 +42,7 @@ t('event names: underscores and dots', () => {
   assert.ok(M.needsSnapshot('pane.closed'));
   assert.ok(!M.needsSnapshot('pane.agent_status_changed'), 'status changes come with their own data');
   assert.ok(!M.needsSnapshot('pane.focused'));
+  assert.ok(!M.needsSnapshot('workspace_updated'), 'workspace.updated rolls up every status change: no snapshot');
 });
 
 t('subscriptions', () => {
@@ -70,7 +71,7 @@ t('snapshot -> agents', () => {
   assert.deepEqual(a[0], {
     key: 'default/w2:p2K', source: 'herdr', session: '', paneId: 'w2:p2K', workspace: 'Scratch space', tab: 'ai plugins',
     agent: 'claude', status: 'blocked', title: 'Overherd', sessionId: '7fbba09e-995c-4c80-87f0-54c74961ba6e',
-    tokens: { model: 'Opus 5.5', ctx: '41' }, focused: false });
+    tokens: { model: 'Opus 5.5', ctx: '41' }, focused: false, cwd: '' });
   assert.equal(a[1].status, 'unknown', 'an unknown status is "unknown"');
   assert.equal(a[1].sessionId, '');
   assert.equal(plain(M.herdrAgents(SNAP, 'work'))[0].key, 'work/w2:p2K');
@@ -180,6 +181,44 @@ t('usage bars', () => {
   assert.deepEqual(plain(M.usageBars({ ...claude, schemaVersion: 2 })), [], 'an unknown schema shows nothing');
   assert.deepEqual(plain(M.usageBars({ ...claude, ready: false })), []);
   assert.deepEqual(plain(M.usageBars({ schemaVersion: 1, ready: true, limits: [{ label: 'x', percent: NaN }, { label: 'y' }] })), []);
+});
+
+t('row details: model names', () => {
+  assert.equal(M.prettyModel('claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(M.prettyModel('claude-sonnet-4-5-20250929'), 'Sonnet 4.5');
+  assert.equal(M.prettyModel('claude-fable-5-2[1m]'), 'Fable 5.2');
+  assert.equal(M.prettyModel('gpt-5.5-codex'), 'gpt-5.5-codex');
+  assert.equal(M.prettyModel(''), '');
+});
+
+t('row details: Earmark tokens', () => {
+  assert.deepEqual(plain(M.earmarkDetails({ earmark_model: 'Opus 5.5', earmark_effort: 'xh', earmark_ctx_2: '84%' })),
+    { model: 'Opus 5.5', effort: 'xh', context: '84%' });
+  assert.equal(M.earmarkDetails({}), null);
+  assert.equal(plain(M.earmarkDetails({ earmark_model: 'Opus 5.5', earmark_ctx_1: 'lots' })).context, '', 'only a plain percentage');
+});
+
+t('row details: from a transcript tail', () => {
+  const reply = (model, effort, u) => JSON.stringify({ type: 'assistant', effort, message: { model, usage: u } });
+  const tail = ['{"half', reply('claude-opus-5-5', 'xhigh', { input_tokens: 3, cache_creation_input_tokens: 1000, cache_read_input_tokens: 332042, output_tokens: 500 }),
+    JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x' }] } })].join('\n');
+  assert.deepEqual(plain(M.transcriptDetails(tail)), { model: 'Opus 5.5', effort: 'xhigh', tokens: 333045 }, 'the last reply, output not counted');
+  assert.equal(M.transcriptDetails('nothing\n{"type":"user"}'), null);
+  assert.equal(M.shortTokens(333045), '333k');
+  assert.equal(M.shortTokens(1200000), '1.2M');
+  assert.equal(M.shortTokens(0), '');
+});
+
+t('row details: per mode', () => {
+  const withEarmark = { tokens: { earmark_model: 'Opus 5.5', earmark_effort: 'xh', earmark_ctx_1: '43%' } };
+  const plainAgent = { tokens: {} };
+  const tr = { model: 'Opus 5.5', effort: 'xhigh', tokens: 333045 };
+  assert.equal(M.detailsLine(withEarmark, 'off', tr), '');
+  assert.equal(M.detailsLine(withEarmark, 'earmark', null), 'Opus 5.5 · xh · 43%');
+  assert.equal(M.detailsLine(withEarmark, 'transcripts', tr), 'Opus 5.5 · xh · 43%', "Earmark's exact percentage wins");
+  assert.equal(M.detailsLine(plainAgent, 'earmark', tr), '', 'earmark mode never uses a transcript');
+  assert.equal(M.detailsLine(plainAgent, 'transcripts', tr), 'Opus 5.5 · xhigh · 333k');
+  assert.equal(M.detailsLine(plainAgent, 'transcripts', null), '');
 });
 
 console.log(`model: ${n} groups passed`);

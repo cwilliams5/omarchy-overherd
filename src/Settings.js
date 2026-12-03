@@ -12,6 +12,7 @@ var DEFAULTS = {
   usageAgents: [],           // which agents' usage to show; [] = every one with limits
   refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
   showWorking: true,         // the dim working count beside the needs-you count
+  details: "transcripts",    // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
   launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own
 }
 
@@ -25,9 +26,11 @@ var SAFE = {
   usageAgents: [],
   refreshUsage: "never",
   showWorking: true,
+  details: "earmark",
   launchCommand: []
 }
 
+var DETAILS = ["off", "earmark", "transcripts"]
 var REFRESH = ["auto", "always", "never"]
 
 function copy(o) { return JSON.parse(JSON.stringify(o)) }
@@ -49,6 +52,7 @@ function parse(text) {
     var v = data[k], ok = false
     if (typeof DEFAULTS[k] === "boolean") ok = typeof v === "boolean"
     else if (k === "refreshUsage") ok = REFRESH.indexOf(v) >= 0
+    else if (k === "details") ok = DETAILS.indexOf(v) >= 0
     else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9_-]{1,32}$/.test(s) })
     else if (k === "launchCommand") ok = Array.isArray(v) && v.length <= 32 && v.every(function(s) { return typeof s === "string" && s !== "" && s.length <= 400 })
     if (ok) out.settings[k] = copy(v)
