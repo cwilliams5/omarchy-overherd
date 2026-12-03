@@ -534,11 +534,13 @@ def lockup_svg(option, text, accent):
 
 
 def tile_svg(option, background, text, accent):
-    """The icon on a rounded tile: an app icon that reads on any background."""
-    body = resolve_accent(ICONS[option["icon"]], accent)
+    """The icon on a rounded tile: an app icon that reads on any background.
+    Colours written out (no currentColor): Qt's SVG renderer, which draws the
+    plugin's notification picture from this file, paints currentColor black."""
+    body = resolve_accent(ICONS[option["icon"]], accent).replace("currentColor", text)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">'
             f'<rect width="64" height="64" rx="14" fill="{background}"/>'
-            f'<g transform="translate(9 9) scale(0.72)" style="color:{text}">{body}</g></svg>\n')
+            f'<g transform="translate(9 9) scale(0.72)">{body}</g></svg>\n')
 
 
 def luminance(hexv):

@@ -10,7 +10,8 @@ import "Model.js" as Model
 // going, each file for changes. A file counts only while /proc/<pid>/stat
 // shows the same process start time it recorded (crashed sessions leave
 // stale files). For a waiting session, the request it waits on is read from
-// the end of its transcript (bounded, only then).
+// the end of its transcript (bounded, only then). Every transcript tail read
+// also gives the session's own title (Claude's "ai-title" record).
 Item {
   id: root
   visible: false
@@ -22,6 +23,7 @@ Item {
   property var sessions: []                // Model.claudeSession records
   property var requests: ({})              // session id -> request text
   property var details: ({})               // session id -> { model, effort, tokens }, only when asked
+  property var titles: ({})                // session id -> Claude's own title, from any tail read
   signal sessionsUpdated()
   signal detailsUpdated()
 
@@ -44,13 +46,15 @@ Item {
     list.sort(function(a, b) { return a.pid - b.pid })
     if (JSON.stringify(list) === JSON.stringify(sessions)) return
     sessions = list
-    var keep = {}, keepDetails = {}
+    var keep = {}, keepDetails = {}, keepTitles = {}
     list.forEach(function(s) {
       if (s.status === "waiting" && requests[s.sessionId]) keep[s.sessionId] = requests[s.sessionId]
       if (details[s.sessionId]) keepDetails[s.sessionId] = details[s.sessionId]
+      if (titles[s.sessionId]) keepTitles[s.sessionId] = titles[s.sessionId]
     })
     requests = keep
     details = keepDetails
+    titles = keepTitles
     sessionsUpdated()
   }
   Timer { id: collectSoon; interval: 50; onTriggered: root.collect() }
@@ -64,14 +68,34 @@ Item {
     sessionsUpdated()
   }
 
-  // Model, effort and tokens in use for every session, from the end of each
-  // transcript: only when asked (the panel open, in "transcripts" mode), one
-  // bounded read at a time.
+  // A title kept only while it says something; a tail without one keeps
+  // the last (the record is written again each turn, so it's usually there).
+  function setTitle(sid, title) {
+    if (!sid || !title || titles[sid] === title) return
+    var t = {}
+    for (var k in titles) t[k] = titles[k]
+    t[sid] = title
+    titles = t
+    sessionsUpdated()
+  }
+
+  // Model, effort and tokens in use (and the title), from the end of each
+  // transcript: only when asked (the panel open: every session in
+  // "transcripts" mode, else only the titles of sessions outside Herdr),
+  // one bounded read at a time.
   property var detailQueue: []
-  function readDetails() {
-    if (detailQueue.length || detailProc.running) return
-    detailQueue = sessions.map(function(s) { return { sid: s.sessionId, path: Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId) } })
-      .filter(function(q) { return q.path !== "" })
+  function readDetails() { readTails(sessions) }
+  function readTitlesFor(sids) {
+    readTails(sessions.filter(function(s) { return (sids || []).indexOf(s.sessionId) >= 0 }))
+  }
+  function readTails(list) {
+    var add = (list || []).map(function(s) { return { sid: s.sessionId, path: Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId) } })
+      .filter(function(q) {
+        return q.path !== "" && !detailQueue.some(function(o) { return o.sid === q.sid })
+          && !(detailProc.running && detailProc.sid === q.sid)
+      })
+    if (add.length === 0) return
+    detailQueue = detailQueue.concat(add)
     nextDetail()
   }
   function readDetailsFor(s) {               // one session whose state just changed
@@ -94,6 +118,7 @@ Item {
     property string sid: ""
     stdout: StdioCollector {
       onStreamFinished: {
+        root.setTitle(detailProc.sid, Model.transcriptTitle(text))
         var d = Model.transcriptDetails(text)
         var m = {}
         for (var k in root.details) m[k] = root.details[k]
@@ -172,6 +197,7 @@ Item {
         stdout: StdioCollector {
           onStreamFinished: {
             var req = Model.pendingRequest(text)
+            if (tail.sid !== "") root.setTitle(tail.sid, Model.transcriptTitle(text))
             if (tail.sid !== "") root.setRequest(tail.sid, req)
           }
         }

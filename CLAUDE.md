@@ -8,18 +8,15 @@ name, logo and palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-02)
+## Status (2026-12-03)
 
-Phases B-C built and tested (`tests/run`: all suites pass) and installed on
-Cody's machine for live use (2026-12-02, at 3f0796f; Omarchy's Agents widget
-taken off his bar in its place). Next: his feedback, D2/D3 (docs/PLAN.md). Earlier: identity done; phase A (spikes) done. A1 passed (QML talks to Herdr's
-socket directly, zero activity at idle); A2 passed (Claude's session file
-gives busy / waiting with a category / idle, written only on change). Open
-spec question for Cody: show the actual waiting question by reading the
-transcript's tail on demand? Cody: yes. A3, A3b (live, with Cody), A4 and
-A5 passed. Decided: write fresh (no Herd code). Phase A is done; next is
-phase B (the core). Nothing is built or installed yet. The README on disk may hold an uncommitted
-skeleton waiting on Cody's review in VS Code.
+Phases A-C built and tested and installed on Cody's machine for live use
+(2026-12-02, in place of Omarchy's Agents widget on his bar). First round of
+his live feedback built (2026-12-03): Overherd's own mark on the bar and in
+the panel, the settings behind a gear, the brand tile on notifications, and
+a "Use generated names" setting (off: rows named by Herdr workspace and
+tab), with Claude's own title for sessions outside Herdr. Next:
+docs/PLAN.md (E1 live use, D2 measure, D3 strict review, release prep).
 
 ## What Overherd is
 
@@ -64,9 +61,10 @@ a network listener. It is not a session manager and doesn't replace Herdr.
   - **The built-in `omarchy.agents` widget**: usage and limits. Overherd's
     compact bars read the same records; full detail (accounts, sign-in,
     history) stays in the built-in.
-- **On Cody's laptop:** working copy at `~/Work/omarchy-overherd`. Not
-  installed yet; when it is, it goes in the dotfiles' plugin list
-  (`~/Work/dotfiles`, `home/.chezmoidata/plugins.yaml`).
+- **On Cody's laptop:** working copy at `~/Work/omarchy-overherd`;
+  installed from GitHub and listed in the dotfiles' plugin list
+  (`~/Work/dotfiles`, `home/.chezmoidata/plugins.yaml`). See "Live" under
+  Working on it.
 - **Origin:** a review of 67 Claude / Herdr / agent-status plugins
   (2026-12-02, kept outside the repo at `~/Work/agent-review/REPORT.md`, with
   per-plugin reviews in `reviews/` and read-only clones in `clones/`). No
@@ -97,7 +95,9 @@ src/Service.qml        the one working copy: settings, Herdr sessions, Claude
 src/HerdrSession.qml   one Herdr session: life / per-pane status / snapshot sockets
 src/ClaudeSessions.qml Claude's sessions folder, one watched file each, /proc check,
                        the waiting request from the transcript's tail
-src/BarWidget.qml      the bar icon (count) and its panel (rows, usage, toggles)
+src/BarWidget.qml      the bar icon (count) and its panel: the agents view and,
+                       behind the gear, the settings view
+src/OverherdMark.qml   the logo drawn as QML shapes (bar icon, panel header)
 src/Model.js           pure logic (tests/model.test.js)
 src/Settings.js        the settings file's rules (tests/settings.test.js)
 src/Registry.js        which copy of the service does the work (one per shell)
@@ -106,7 +106,7 @@ bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
 tests/run              every suite; see Working on it
 spikes/                phase A's experiments and their RESULTS.md
 branding/              name, logo, palette (BRANDING.md, build.py)
-icon.svg               the repo icon (the tile)
+icon.svg               the repo icon (the tile), also the notifications' picture
 docs/PLAN.md           what's left to build
 ```
 
@@ -189,7 +189,9 @@ Omarchy facts behind each answer.
   Earmark's tokens change without a lifecycle event).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
   watched `FileView` per file, `/proc/<pid>/stat` read on each change; for a
-  waiting session, `tail -c 512K` of its transcript, once per wait.
+  waiting session, `tail -c 256K` of its transcript, once per wait. Every
+  tail it reads also gives the session's own title (Claude's `ai-title`
+  record, rewritten each turn; a user's `custom-title` wins).
 - **Row details** (`details` setting): `off`, `earmark` (Earmark's
   `earmark_model` / `earmark_effort` / `earmark_ctx_<level>` tokens on the
   pane, nothing else) or `transcripts` (Earmark's exact % when present,
@@ -202,11 +204,24 @@ Omarchy facts behind each answer.
   256 KB tail when a session starts waiting (its request).
 - **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
   joined by session id (its wait category and request added); Claude
-  sessions Herdr doesn't know become their own rows. Sorted by urgency, then
-  by how long each has waited (`since`).
+  sessions Herdr doesn't know become their own rows, titled by Claude's own
+  title from the transcript (never Claude's derived session name, like
+  `work-e0`). Sorted by urgency, then by how long each has waited (`since`).
+- **Names** (`Model.rowText`, `Model.notifyText`; the `generatedNames`
+  setting): on, a row is the agent's own title with where it runs under it
+  (Herdr's workspace · tab, or the folder for a Claude outside Herdr); off,
+  the place is the name and the model / effort / context line goes under
+  it. Rows and notifications use the same rules. Titles for Claude outside
+  Herdr come from tails already read (details on panel open, the request on
+  a wait); in `earmark` / `off` details mode, opening the panel reads one
+  tail per outside-Herdr session for its title, and only while
+  `generatedNames` is on.
 - **Notifications**: `Model.transitions` (an agent newly blocked or done);
   none for a new agent or one on screen (Herdr has it focused and the active
-  window's title names its workspace).
+  window's title names its workspace). Each carries `--image <plugin>/icon.svg`
+  (the tile): Omarchy's card shows a sender's picture only from the
+  `image-path` hint, and Qt paints an SVG's `currentColor` black, so
+  `build.py` writes the tile's colours out.
 - **Jump**: `bin/overherd-jump` through Omarchy's `bash -lc 'exec "$@"'`
   pattern (`Util.execArgv`); the custom launch command passes as
   `env OVERHERD_LAUNCH=<json>`.
@@ -214,8 +229,11 @@ Omarchy facts behind each answer.
   updater runs from here only when `shell.json` doesn't hold `omarchy.agents`
   (`refreshUsage: auto`).
 - **The widget** (`BarWidget.qml`, root `Panel` like Omarchy's own Agents
-  widget): `BarIconButton` with the count as its label, `KeyboardPanel` with
-  sections built from `ScriptModel`s.
+  widget): `BarIconButton` with `OverherdMark` as its `iconComponent` (the
+  sweep and lit sheep turn urgent with the count) and the count as its
+  label; `KeyboardPanel` with two views: agents (sections from
+  `ScriptModel`s) and settings (the gear, or `g`; Esc or the back arrow
+  returns; arrows move through the settings, Enter toggles).
 
 ## Platform facts this depends on (re-check after updates)
 
@@ -317,7 +335,9 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   `HERDR_SOCKET_PATH` (unset every `HERDR_*` for anything a test starts);
   `$(...)` around a background process waits on its output; the Write tool
   can turn `\u2028`-style escapes in a regex into real characters (keep
-  such regexes ASCII-escaped).
+  such regexes ASCII-escaped); a FileView save lands after the call that
+  made it returns (wait for the file, don't read it at once); `escape` is a
+  JavaScript global, not a usable QML method name.
 - **Logs:** `journalctl --user -t omarchy-shell`.
 - **Live:** installed from GitHub on the maintainer's machine (a plain clone
   in `~/.config/omarchy/plugins/io.github.cwilliams5.overherd`, listed in his

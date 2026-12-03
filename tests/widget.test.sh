@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 D=$(mktemp -d -t ovh-w.XXXXXX)
 H=$D/home
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
-cp -r "$ROOT/src" "$ROOT/bin" "$D/repo/"
+cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
 CALLS=$D/calls.txt; : > "$CALLS"
 LOG=$D/qs.log
 SOCK=$H/.config/herdr/herdr.sock
@@ -106,7 +106,7 @@ E herdr pane report-metadata "$P1" --source earmark-test --token "earmark_model=
 sleep 600 > /dev/null 2>&1 < /dev/null & CPID=$!; PIDS+=("$CPID")
 SID=$(cat /proc/sys/kernel/random/uuid)
 PS=$(awk '{sub(/.*\) /, ""); print $20}' /proc/$CPID/stat)
-printf '%s\n' "{\"type\":\"assistant\",\"effort\":\"xhigh\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":12000},\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
+printf '%s\n' '{"type":"ai-title","aiTitle":"Fix the hello file","sessionId":"x"}' "{\"type\":\"assistant\",\"effort\":\"xhigh\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":12000},\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
 echo "{\"pid\":$CPID,\"sessionId\":\"$SID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-1\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$PS\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$CPID.json"
 
 # ---- the shell: the real service and widget, a fake bar, a test IPC target
@@ -140,7 +140,10 @@ ShellRoot {
     function label(): string { return wl.item ? wl.item.barLabel : "(no widget)" }
     function open(): string { wl.item.open(); return "ok" }
     function close(): string { wl.item.close(); return "ok" }
-    function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + (r.title || r.workspace) + "|" + wl.item.subtitle(r) + "|" + wl.item.trailing(r) + "|" + r.workspace })) }
+    function rows(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.status + "|" + wl.item.name(r) + "|" + wl.item.subtitle(r) + "|" + wl.item.trailing(r) + "|" + r.workspace })) }
+    function view(): string { return wl.item.view }
+    function pressKey(t: string): string { wl.item.panelKeys.textKey(t, 0); return wl.item.view }
+    function pressEscape(): string { wl.item.panelKeys.closeRequested(); return wl.item.view + "/" + wl.item.opened }
     function setDetails(v: string): string { return svc.saveSetting("details", v) ? "saved" : "refused" }
     function tapRow(i: int): string { wl.item.jumpTo(wl.item.rows[i].key); return "ok" }
     function toggle(key: string): string { return svc.saveSetting(key, svc.setting(key) !== true) ? "saved" : "refused" }
@@ -176,6 +179,17 @@ ipc test setDetails off >/dev/null
 eventually 3 "off: no details at all" '[ "$(detail_of alpha)" = "" ]'
 ipc test setDetails transcripts >/dev/null
 rm -f "$H/.config/omarchy/overherd.json"
+
+name_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[1]+'|'+x.split('|')[2] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
+eventually 5 "outside Herdr: the row takes Claude's own title from the transcript, its folder under it" '[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ]'
+ipc test toggle generatedNames >/dev/null
+eventually 3 "generated names off: the row is named by where it runs" '[ "$(name_of "touch hello")" = "proj · outside Herdr|Run: touch hello.txt" ]'
+case "$(name_of alpha)" in "alpha · "*"|Needs you"|"alpha|Needs you") pass "...and a Herdr agent by its workspace and tab" ;; *) fail "Herdr row name: $(name_of alpha)" ;; esac
+ipc test toggle generatedNames >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q generatedNames "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done   # the write lands first
+rm -f "$H/.config/omarchy/overherd.json"
+[ "$(ipc test pressKey g)" = settings ] && pass "g opens the settings view" || fail "g: $(ipc test view)"
+[ "$(ipc test pressEscape)" = "agents/true" ] && pass "Esc in settings goes back to the list, panel still open" || fail "Esc from settings"
 set_status() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]=sys.argv[2]; d.pop("waitingFor",None); d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json" "$1"; }
 ipc test close >/dev/null; sleep 0.5
 N0=$(details_reads); set_status busy; sleep 2
@@ -203,14 +217,17 @@ FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
 eventually 5 "a newly blocked agent sends one clickable notification" \
   'grep -q "^omarchy-notification-send .*needs you.*--exec .*overherd-jump herdr $SOCK $P2" "$CALLS"'
+grep -q "^omarchy-notification-send --app-name Overherd --image $D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep notification-send "$CALLS")"
 [ "$(grep -c '^omarchy-notification-send' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^omarchy-notification-send' "$CALLS")"
 
-[ "$(ipc test toggle notifyDone)" = saved ] && grep -q '"notifyDone": false' "$H/.config/omarchy/overherd.json" \
-  && pass "a toggle saves to ~/.config/omarchy/overherd.json" || fail "toggle save ($(cat "$H/.config/omarchy/overherd.json" 2>/dev/null))"
+# (Quickshell writes the file after the call returns: wait for it.)
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 3 "a toggle saves to ~/.config/omarchy/overherd.json" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 echo '{"notifyDone": false, "myNote": "kept"}' > "$H/.config/omarchy/overherd.json"
 sleep 1
-[ "$(ipc test toggle notifyBlocked)" = saved ] && python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('myNote')=='kept' and d.get('notifyBlocked') is False else 1)" "$H/.config/omarchy/overherd.json" \
-  && pass "a hand edit is picked up and unknown keys survive a save" || fail "hand edit / unknown keys ($(cat "$H/.config/omarchy/overherd.json"))"
+[ "$(ipc test toggle notifyBlocked)" = saved ] || fail "toggle notifyBlocked refused"
+eventually 3 "a hand edit is picked up and unknown keys survive a save" \
+  'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"myNote\")==\"kept\" and d.get(\"notifyBlocked\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 : > "$CALLS"
 echo '{broken' > "$H/.config/omarchy/overherd.json"
 eventually 5 "a broken settings file pauses saving" '[ -n "$(ipc test settingsError)" ]'

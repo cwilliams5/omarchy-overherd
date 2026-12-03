@@ -94,7 +94,7 @@ const FILE = JSON.stringify({ pid: 107743, sessionId: 'B49BE858-AD2B-4E42-ADBD-2
 t('claude session files', () => {
   assert.equal(M.procStartOf(STAT), '541788', 'field 22, even with ")" and spaces in the command name');
   const s = plain(M.claudeSession(FILE, STAT));
-  assert.deepEqual(s, { pid: 107743, sessionId: 'b49be858-ad2b-4e42-adbd-2736ea6e0760', cwd: '/home/u/Work/x.y', name: 'work-65',
+  assert.deepEqual(s, { pid: 107743, sessionId: 'b49be858-ad2b-4e42-adbd-2736ea6e0760', cwd: '/home/u/Work/x.y', name: 'work-65', givenName: '',
     status: 'waiting', waitingFor: 'permission prompt', kind: 'interactive', statusUpdatedAt: 1796270969950 });
   assert.equal(M.claudeSession(FILE, STAT.replace('541788', '541789')), null, 'a reused pid (other start time) is stale');
   assert.equal(M.claudeSession(FILE, ''), null, 'no /proc entry: the process is gone');
@@ -219,6 +219,73 @@ t('row details: per mode', () => {
   assert.equal(M.detailsLine(plainAgent, 'earmark', tr), '', 'earmark mode never uses a transcript');
   assert.equal(M.detailsLine(plainAgent, 'transcripts', tr), 'Opus 5.5 · xhigh · 333k');
   assert.equal(M.detailsLine(plainAgent, 'transcripts', null), '');
+});
+
+t("transcript title: Claude's own, a user's wins", () => {
+  const ai = (x) => JSON.stringify({ type: 'ai-title', aiTitle: x, sessionId: 's' });
+  const custom = (x) => JSON.stringify({ type: 'custom-title', customTitle: x, sessionId: 's' });
+  const reply = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '"ai-title" in a reply is not a record' }] } });
+  assert.equal(M.transcriptTitle(['cut off line', ai('Old'), reply, ai('Quickshell SIGSEGV crash'), reply].join('\n')), 'Quickshell SIGSEGV crash', 'the latest');
+  assert.equal(M.transcriptTitle([custom('Mine'), ai('Generated')].join('\n')), 'Mine', "a title the user gave wins");
+  assert.equal(M.transcriptTitle(ai('a\nb <img src=x>')), 'a b <img src=x>', 'one line, kept as text (shown plain)');
+  assert.equal(M.transcriptTitle(reply), '');
+  assert.equal(M.transcriptTitle(''), '');
+  assert.equal(M.transcriptTitle(custom('') + '\n' + ai('Gen')), 'Gen', 'an empty custom title is no title');
+});
+
+t('session names: only one someone gave', () => {
+  const base = { pid: 2, sessionId: 'b7eaecf5-78c5-4bf2-96be-9b830d3e8219', procStart: '9', status: 'idle', cwd: '/h/Work' };
+  const stat = '2 (claude) S ' + '1 '.repeat(18) + '9 0';
+  assert.equal(M.claudeSession(JSON.stringify({ ...base, name: 'work-e0', nameSource: 'derived' }), stat).givenName, '', "Claude's derived names aren't titles");
+  assert.equal(M.claudeSession(JSON.stringify({ ...base, name: 'Crash hunt', nameSource: 'user' }), stat).givenName, 'Crash hunt');
+  assert.equal(M.claudeSession(JSON.stringify({ ...base, name: 'old' }), stat).givenName, '', 'no source: not given');
+});
+
+t('names: generated title or where it runs', () => {
+  const h = { source: 'herdr', agent: 'claude', workspace: 'Tracery', tab: 'Dev 4', title: 'Brand registry', status: 'idle' };
+  const c = { source: 'claude', agent: 'claude', cwd: '/home/u/Work', title: 'Quickshell SIGSEGV crash', status: 'idle' };
+  const det = 'Opus 5.5 · xhigh · 52%';
+  assert.equal(M.placeName(h), 'Tracery · Dev 4');
+  assert.equal(M.placeName(c, '/home/u'), 'Work · outside Herdr');
+  assert.equal(M.placeName({ ...c, cwd: '/home/u/' }, '/home/u'), '~ · outside Herdr');
+  assert.equal(M.placeName({ source: 'herdr', agent: 'codex' }), 'Codex');
+  // On (the default): the title, the place under it, details at the side.
+  assert.deepEqual(plain(M.rowText(h, { generated: true, details: det })), { name: 'Brand registry', line: 'Tracery · Dev 4', side: det });
+  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, { generated: true, details: det })), { name: 'Brand registry', line: 'Finished · Tracery · Dev 4', side: det });
+  assert.deepEqual(plain(M.rowText(c, { generated: true, home: '/home/u' })), { name: 'Quickshell SIGSEGV crash', line: 'Work · outside Herdr', side: '' });
+  // Off: the place on top, the details under it.
+  assert.deepEqual(plain(M.rowText(h, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: det, side: '' });
+  assert.deepEqual(plain(M.rowText({ ...h, status: 'done' }, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: 'Finished · ' + det, side: '' });
+  assert.deepEqual(plain(M.rowText(h, { generated: false, details: '' })), { name: 'Tracery · Dev 4', line: 'Claude', side: '' });
+  assert.deepEqual(plain(M.rowText(c, { generated: false, home: '/home/u', details: det })), { name: 'Work · outside Herdr', line: det, side: '' });
+  // No title yet: named by its place either way.
+  assert.equal(M.rowText({ ...c, title: '' }, { generated: true, home: '/home/u' }).name, 'Work · outside Herdr');
+  // Blocked: what it waits on comes under the name, details at the side.
+  const b = { ...h, status: 'blocked', request: 'Run: rm -rf build' };
+  assert.deepEqual(plain(M.rowText(b, { generated: false, details: det })), { name: 'Tracery · Dev 4', line: 'Run: rm -rf build', side: det });
+  assert.equal(M.rowText({ ...b, request: '', waitingFor: 'permission prompt' }, { generated: true }).line, 'Permission prompt');
+});
+
+t('notification text follows the names', () => {
+  const h = { source: 'herdr', agent: 'claude', workspace: 'Tracery', tab: 'Dev 4', title: 'Brand registry', status: 'blocked', request: 'Run: ls' };
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', { generated: true })), { head: 'Brand registry needs you', body: 'Run: ls' });
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', { generated: false })), { head: 'Tracery · Dev 4 needs you', body: 'Run: ls' });
+  assert.deepEqual(plain(M.notifyText({ ...h, request: '' }, 'blocked', { generated: true })), { head: 'Brand registry needs you', body: 'Tracery · Dev 4' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: true })), { head: 'Brand registry finished', body: 'Tracery · Dev 4' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: false, details: 'Opus 5.5' })), { head: 'Tracery · Dev 4 finished', body: 'Opus 5.5' });
+  assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { generated: false })), { head: 'Tracery · Dev 4 finished', body: 'Claude' });
+});
+
+t('merge: a Claude outside Herdr takes its own title and folder', () => {
+  const sid = 'b49be858-ad2b-4e42-adbd-2736ea6e0760';
+  const outside = { pid: 12, sessionId: sid, name: 'work-65', givenName: '', cwd: '/home/u/Work', status: 'idle' };
+  let m = plain(M.mergeAgents([], [outside], {}, { [sid]: 'Crash hunt' }));
+  assert.equal(m[0].title, 'Crash hunt');
+  assert.equal(m[0].cwd, '/home/u/Work');
+  m = plain(M.mergeAgents([], [outside], {}, {}));
+  assert.equal(m[0].title, '', "no title read yet: not Claude's derived name");
+  m = plain(M.mergeAgents([], [{ ...outside, givenName: 'Mine' }], {}, {}));
+  assert.equal(m[0].title, 'Mine');
 });
 
 console.log(`model: ${n} groups passed`);

@@ -134,6 +134,9 @@ function claudeSession(fileText, statText) {
     sessionId: d.sessionId.toLowerCase(),
     cwd: typeof d.cwd === "string" ? d.cwd : "",
     name: clean(d.name, 60),
+    // A name someone gave the session; Claude's own ("derived") are the
+    // folder plus a few letters (work-e0), no use as a title.
+    givenName: typeof d.nameSource === "string" && d.nameSource !== "derived" ? clean(d.name, 60) : "",
     status: status,
     waitingFor: status === "waiting" ? clean(d.waitingFor, 40) : "",
     kind: clean(d.kind, 20),
@@ -183,6 +186,26 @@ function pendingRequest(tail) {
     if (pending) break
   }
   return pending ? describeTool(pending.name, pending.input) : ""
+}
+
+// Claude's own title for a session, from the end of its transcript: a title
+// the user gave it (a "custom-title" record) wins over the one Claude
+// generated ("ai-title", written again every turn), the latest of each.
+// "" when the tail holds neither.
+function transcriptTitle(tail) {
+  if (typeof tail !== "string" || tail === "") return ""
+  var lines = tail.split("\n")
+  var ai = ""
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var ln = lines[i]
+    if (ln.indexOf("\"custom-title\"") < 0 && ln.indexOf("\"ai-title\"") < 0) continue
+    var o
+    try { o = JSON.parse(ln) } catch (e) { continue }
+    if (!o || typeof o !== "object") continue
+    if (o.type === "custom-title" && typeof o.customTitle === "string" && clean(o.customTitle) !== "") return clean(o.customTitle)
+    if (o.type === "ai-title" && ai === "" && typeof o.aiTitle === "string") ai = clean(o.aiTitle)
+  }
+  return ai
 }
 
 function describeTool(name, input) {
@@ -267,13 +290,66 @@ function detailsLine(agent, mode, fromTranscript) {
   return [t.model, t.effort, shortTokens(t.tokens)].filter(function(x) { return x }).join(" · ")
 }
 
+// ------------------------------------------------------------------ names
+
+function cap(s) { s = String(s || ""); return s ? s.charAt(0).toUpperCase() + s.slice(1) : "" }
+
+// The folder a session runs in, short: its last part, "~" for home.
+function folderName(cwd, home) {
+  var s = String(cwd || "").replace(/\/+$/, "")
+  if (s === "") return ""
+  if (home && s === String(home).replace(/\/+$/, "")) return "~"
+  return clean(baseName(s), 60)
+}
+
+// Where an agent runs: Herdr's workspace and tab ("Tracery · Dev 4"); for a
+// Claude session outside Herdr, its folder.
+function placeName(a, home) {
+  if (!a) return ""
+  if (a.source === "claude") return (folderName(a.cwd, home) || "Claude") + " · outside Herdr"
+  return [a.workspace, a.tab].filter(function(x) { return x }).join(" · ") || cap(a.agent)
+}
+
+// What a row shows. opts: { generated (the generatedNames setting), details
+// (the row's detailsLine), home }.
+//   name: the agent's generated title (Herdr's terminal title; Claude's own
+//         title for a session outside Herdr), or with generated names off
+//         (or no title yet) where it runs.
+//   line: under the name. Blocked: what it's waiting on. Else the place when
+//         the name is a title, or the details when the name is the place.
+//   side: the details, when the line isn't already showing them.
+function rowText(a, opts) {
+  var o = opts || {}
+  if (!a) return { name: "", line: "", side: "" }
+  var place = placeName(a, o.home)
+  var titled = o.generated === true && !!a.title
+  var det = o.details || ""
+  var done = a.status === "done" ? "Finished · " : ""
+  if (a.status === "blocked")
+    return { name: titled ? a.title : place, line: a.request || (a.waitingFor ? cap(a.waitingFor) : "Needs you"), side: det }
+  if (titled) return { name: a.title, line: done + place, side: det }
+  return { name: place, line: done + (det || cap(a.agent)), side: "" }
+}
+
+// A notification's headline and text for an agent newly blocked or done.
+function notifyText(a, status, opts) {
+  var o = opts || {}
+  var r = rowText(a, o)
+  var titled = o.generated === true && !!(a && a.title)
+  var other = titled ? placeName(a, o.home) : (o.details || cap(a && a.agent))
+  if (status === "blocked")
+    return { head: r.name + " needs you", body: (a && a.request) || (a && a.waitingFor ? cap(a.waitingFor) : "") || other }
+  return { head: r.name + " finished", body: other }
+}
+
 // ------------------------------------------------------------- the merge
 
 // Herdr's agents plus Claude's sessions -> one list. A Claude session Herdr
 // already reports (same session id) adds its wait details to that agent;
 // the rest are Claude sessions outside Herdr. `requests` maps session id ->
-// the pending request text.
-function mergeAgents(herdr, claude, requests) {
+// the pending request text; `titles` session id -> Claude's own title (read
+// from the transcript; Herdr's agents have their terminal title instead).
+function mergeAgents(herdr, claude, requests, titles) {
   var bySid = {}
   ;(claude || []).forEach(function(s) { if (s && s.sessionId) bySid[s.sessionId] = s })
   var used = {}
@@ -302,8 +378,9 @@ function mergeAgents(herdr, claude, requests) {
       tab: "",
       agent: "claude",
       status: s.status === "waiting" ? "blocked" : (s.status === "busy" ? "working" : "idle"),
-      title: s.name,
+      title: (titles && titles[s.sessionId]) || s.givenName,
       sessionId: s.sessionId,
+      cwd: s.cwd,
       tokens: {},
       focused: false,
       pid: s.pid,

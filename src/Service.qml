@@ -29,6 +29,8 @@ Item {
   readonly property string settingsPath: configHome + "/omarchy/overherd.json"
   readonly property string usageDir: stateHome + "/omarchy/agents/usage"
   readonly property string jumpPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-jump").toString().replace(/^file:\/\//, ""))
+  // Overherd's tile (the repo icon): the picture on its notifications.
+  readonly property string imagePath: decodeURIComponent(Qt.resolvedUrl("../icon.svg").toString().replace(/^file:\/\//, ""))
 
   // What the widget and panel show.
   property var agents: []                   // merged, sorted (Model records)
@@ -83,7 +85,7 @@ Item {
     id: settingsProblem
     interval: 500
     onTriggered: if (root.settingsError !== "" && root.owner)
-      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "-u", "normal",
+      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
                      "Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError])
   }
 
@@ -197,7 +199,7 @@ Item {
       herdrAgents = herdrAgents.concat(s.agents)
       live = live || s.live
     }
-    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests)
+    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles)
     var now = Date.now(), status = {}, nextSince = {}
     merged.forEach(function(a) {
       status[a.key] = a.status
@@ -228,7 +230,12 @@ Item {
     return t.indexOf(a.workspace) >= 0
   }
 
-  function label(a) { return a.title || (a.workspace ? a.workspace : a.agent) }
+  // How rows and notifications name an agent (the generatedNames and
+  // details settings).
+  function nameOptions(a) {
+    return { generated: settings.generatedNames === true, home: home,
+             details: Model.detailsLine(a, settings.details, a && a.sessionId ? claude.details[a.sessionId] : null) }
+  }
 
   function notify(t) {
     if (!owner) return
@@ -236,13 +243,11 @@ Item {
     if (!a || onScreen(a)) return
     if (t.status === "blocked" && settings.notifyBlocked !== true) return
     if (t.status === "done" && settings.notifyDone !== true) return
-    var head = t.status === "blocked" ? label(a) + " needs you" : label(a) + " finished"
-    var body = a.request || (a.waitingFor ? cap(a.waitingFor) : "") || [a.agent, a.workspace].filter(function(x) { return x }).join(" · ")
+    var n = Model.notifyText(a, t.status, nameOptions(a))
     var args = jumpArgs(a)
     if (!args) return
-    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "-u", "normal", head, body, "--exec"].concat(args))
+    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", imagePath, "-u", "normal", n.head, n.body, "--exec"].concat(args))
   }
-  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : "" }
 
   // ================================================================= jump
   function jumpArgs(a) {
@@ -281,8 +286,14 @@ Item {
     refreshDetails()
   }
   function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
-    if (owner && settings.details === "transcripts") claude.readDetails()
+    if (!owner) return
+    if (settings.details === "transcripts") claude.readDetails()   // titles come with them
+    else if (settings.generatedNames === true)                     // only the titles of sessions outside Herdr
+      claude.readTitlesFor(agents.filter(function(a) { return a.source === "claude" }).map(function(a) { return a.sessionId }))
   }
+  // Switched on with a panel open: read what it needs now, not at the next open.
+  property string readMode: settings.details + "/" + (settings.generatedNames === true)
+  onReadModeChanged: if (panelsOpen > 0) refreshDetails()
   // Panels open on any screen. Transcripts are read for details only while
   // one is: once on opening, then per session as its state changes.
   property int panelsOpen: 0
@@ -381,7 +392,7 @@ Item {
         function refresh(): string { root.recheck(); return "ok" }
         function state(): string {
           return JSON.stringify({ counts: root.counts, herdrLive: root.herdrLive, settingsError: root.settingsError,
-                                  agents: root.agents.map(function(a) { return { key: a.key, status: a.status, title: a.title, workspace: a.workspace, request: a.request || "" } }) })
+                                  agents: root.agents.map(function(a) { return { key: a.key, status: a.status, name: Model.rowText(a, root.nameOptions(a)).name, title: a.title, workspace: a.workspace, request: a.request || "" } }) })
         }
       }
     }

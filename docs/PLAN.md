@@ -141,8 +141,15 @@ service (teardown must be idempotent and cheap).
 
 ### E. Live use
 
-- [ ] E1 (installed 2026-12-02 at 3f0796f, dotfiles 14c43f8; Cody testing) Installed on Cody's machine (dotfiles plugin list), used for a
-  few days, tuned.
+- [ ] E1 Installed on Cody's machine (2026-12-02, dotfiles 14c43f8), used
+  for a few days, tuned. Round 1 of his feedback (2026-12-03), built: our
+  mark on the bar (was a stock radar glyph) and in the panel header; the
+  settings behind a gear (`g`) in their own view; the brand tile on
+  notifications; a "Use generated names" setting (default on; off names
+  rows "Workspace · Tab" with model / effort / context under them); Claude
+  sessions outside Herdr titled by Claude's own title (`ai-title` in the
+  transcript), not its derived name (`work-e0`). Waiting on his look at
+  them live.
 
 ### Known gaps (decide before release)
 
@@ -153,6 +160,15 @@ service (teardown must be idempotent and cheap).
   done; could be derived: busy -> idle while its window isn't focused).
 - [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
   model).
+- [ ] For D3: `tests/herdr-session.test.sh` "a status change arrives as an
+  event" fails about one run in two, on the 2026-12-02 code too. Likely
+  the status change lands before the `agents` subscription is live, and
+  nothing reconciles. The same gap exists for real: a change in that window
+  shows only at the agent's next change. Likely fix: a (debounced)
+  snapshot once the subscription is acknowledged. Confirm first.
+- [ ] Two Claude sessions outside Herdr in the same folder read the same
+  with generated names off ("Work · outside Herdr"); the terminal or a
+  user-given name could tell them apart if that matters in use.
 
 ### Release prep (go-public)
 
@@ -197,3 +213,10 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   Measured tail -c on an 86 MB transcript: 4.6 ms (seeks). Shell restarted
   22:34, live at 3f0796f, 6 agents seen. Next: Cody's live feedback, then
   D2/D3, then go-public.
+- 2026-12-03: Cody's first live feedback built (E1 round 1). His
+  feedback: the bar showed a generic icon; our mark was missing from the
+  panel; settings crowded the panel; toasts had no icon; generated titles of
+  sessions he didn't recognise; a Claude outside Herdr titled `work-e0`.
+  Offscreen renders checked (mark at 16-80 px, the bar beside the old
+  glyph, both panel views). Widget save checks made to wait for
+  Quickshell's write (they read the file too early).

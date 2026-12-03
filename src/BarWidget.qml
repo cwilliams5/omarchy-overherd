@@ -10,8 +10,9 @@ import "Registry.js" as Registry
 // Overherd's bar icon and panel. The icon counts the agents that need you
 // (blocked, or finished and not yet seen); with nobody waiting it shows how
 // many are working. The panel lists agents by urgency; a click (or Enter)
-// lands you on the agent. All data comes from the service; nothing here
-// polls (the clock that ages "waiting 4m" runs only while the panel is open).
+// lands you on the agent. The gear (or g) turns the panel to its settings.
+// All data comes from the service; nothing here polls (the clock that ages
+// "waiting 4m" runs only while the panel is open).
 Panel {
   id: root
   moduleName: "io.github.cwilliams5.overherd"
@@ -34,6 +35,8 @@ Panel {
   readonly property var since: service ? service.since : ({})
   readonly property var details: service ? service.details : ({})
   readonly property string detailsMode: service ? String(service.setting("details")) : "off"
+  readonly property bool generatedNames: service ? service.setting("generatedNames") === true : true
+  readonly property string home: service ? service.home : ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -50,6 +53,29 @@ Panel {
   property int cursor: -1
   property double nowMs: Date.now()
 
+  readonly property var panelKeys: panel.loadedContent   // the panel's key catcher, once built (tests)
+  // "agents" (the list) or "settings" (behind the gear).
+  property string view: "agents"
+  // The settings view's keyboard cursor: the toggles, then the details choice.
+  readonly property var settingKeys: ["generatedNames", "details", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  property int settingsCursor: -1
+  function showView(v) {
+    view = v
+    settingsCursor = -1
+    if (v === "agents") cursor = rows.length ? 0 : -1
+  }
+  function activateSetting() {
+    var k = settingKeys[settingsCursor]
+    if (!k || !service) return
+    if (k === "details") stepDetails(1)
+    else service.saveSetting(k, service.setting(k) !== true)
+  }
+  function stepDetails(d) {
+    var modes = ["off", "earmark", "transcripts"]
+    var i = Math.max(0, Math.min(modes.length - 1, modes.indexOf(detailsMode) + d))
+    if (service && modes[i] !== detailsMode) service.saveSetting("details", modes[i])
+  }
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -57,7 +83,7 @@ Panel {
     if (service) service.panelOpen(opened)
     if (!opened) return
     nowMs = Date.now()
-    cursor = rows.length ? 0 : -1
+    showView("agents")
     if (service) service.recheck()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
@@ -93,19 +119,15 @@ Panel {
     if (s === "working") return foreground
     return dim
   }
-  function subtitle(a) {
-    if (a.status === "blocked") return a.request || (a.waitingFor ? cap(a.waitingFor) : "Needs you")
-    if (a.status === "done") return "Finished · " + place(a)
-    return place(a)
+  // A row's three texts (Model.rowText): its name, the line under it, and
+  // the details at its side.
+  function texts(a) {
+    return Model.rowText(a, { generated: generatedNames, home: home,
+                              details: Model.detailsLine(a, detailsMode, a && a.sessionId ? details[a.sessionId] : null) })
   }
-  function place(a) {
-    if (a.source === "claude") return "Claude · outside Herdr"
-    return [a.workspace, a.tab].filter(function(x) { return x }).join(" · ") || a.agent
-  }
-  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : "" }
-  function trailing(a) {
-    return Model.detailsLine(a, detailsMode, a.sessionId ? details[a.sessionId] : null)
-  }
+  function name(a) { return texts(a).name }
+  function subtitle(a) { return texts(a).line }
+  function trailing(a) { return texts(a).side }
 
   // The count beside the icon: who needs you; with nobody, who's working.
   readonly property string barLabel: counts.needs > 0 ? String(counts.needs)
@@ -125,7 +147,16 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "\u{F0437}"            // md-radar
+    // Overherd's mark in the bar's colour; the sweep and the lit sheep turn
+    // urgent with the count when someone needs you.
+    iconComponent: Component {
+      OverherdMark {
+        weight: 1.5
+        legs: false
+        color: button.foreground
+        accentColor: button.active && button.useActiveColor ? button.activeColor : button.foreground
+      }
+    }
     labelText: root.barLabel
     active: root.counts.needs > 0
     tooltipText: root.summary
@@ -150,13 +181,24 @@ Panel {
       implicitHeight: column.implicitHeight
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
+        if (root.view === "settings") {
+          if (dy !== 0) root.settingsCursor = Math.max(0, Math.min(root.settingKeys.length - 1, root.settingsCursor + dy))
+          else if (root.settingKeys[root.settingsCursor] === "details") root.stepDetails(dx)
+          return
+        }
         if (dy === 0 || root.rows.length === 0) return
         root.cursor = Math.max(0, Math.min(root.rows.length - 1, root.cursor + dy))
       }
-      onActivateRequested: if (root.cursor >= 0 && root.cursor < root.rows.length) root.jumpTo(root.rows[root.cursor].key)
-      onCloseRequested: root.close()
+      onActivateRequested: {
+        if (root.view === "settings") root.activateSetting()
+        else if (root.cursor >= 0 && root.cursor < root.rows.length) root.jumpTo(root.rows[root.cursor].key)
+      }
+      onCloseRequested: if (root.view === "settings") root.showView("agents"); else root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(t) { if (t === "i" || t === "I") root.idleOpen = !root.idleOpen }
+      onTextKey: function(t) {
+        if (t === "g" || t === "G") root.showView(root.view === "settings" ? "agents" : "settings")
+        else if ((t === "i" || t === "I") && root.view === "agents") root.idleOpen = !root.idleOpen
+      }
 
       Flickable {
         id: flick
@@ -173,19 +215,42 @@ Panel {
           width: flick.width
           spacing: Style.space(14)
 
+          // ---- the agents view: the mark, the summary, the gear
           PanelHero {
+            visible: root.view === "agents"
             width: parent.width
             title: "Overherd"
             meta: root.summary
             foreground: root.foreground
             fontFamily: root.fontFamily
+            iconComponent: Component {
+              OverherdMark {
+                size: Style.font.display
+                weight: 1.2
+                color: root.foreground
+                accentColor: root.counts.needs > 0 ? root.urgent : root.accent
+              }
+            }
+            trailingControl: Component {
+              PanelActionButton {
+                iconText: String.fromCodePoint(0xF0493)    // md-cog
+                tooltipText: "Settings (g)"
+                bordered: true
+                size: Style.space(30)
+                foreground: root.service && root.service.settingsError !== "" ? root.urgent : root.foreground
+                fontFamily: root.fontFamily
+                onClicked: root.showView("settings")
+              }
+            }
           }
 
-          Section { width: column.width; title: "NEEDS YOU"; list: root.needing; offset: 0 }
-          Section { width: column.width; title: "WORKING"; list: root.working; offset: root.needing.length }
+          SettingsProblem { visible: root.view === "agents" && root.service && root.service.settingsError !== "" }
+
+          Section { width: column.width; shown: root.view === "agents"; title: "NEEDS YOU"; list: root.needing; offset: 0 }
+          Section { width: column.width; shown: root.view === "agents"; title: "WORKING"; list: root.working; offset: root.needing.length }
 
           Item {
-            visible: root.idle.length > 0
+            visible: root.view === "agents" && root.idle.length > 0
             width: parent.width
             implicitHeight: idleHeader.implicitHeight
             PanelSectionHeader {
@@ -196,10 +261,10 @@ Panel {
             }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.idleOpen = !root.idleOpen }
           }
-          Section { width: column.width; shown: root.idleOpen; title: ""; list: root.idle; offset: root.needing.length + root.working.length }
+          Section { width: column.width; shown: root.view === "agents" && root.idleOpen; title: ""; list: root.idle; offset: root.needing.length + root.working.length }
 
           Column {
-            visible: root.usage.length > 0
+            visible: root.view === "agents" && root.usage.length > 0
             width: parent.width
             spacing: Style.space(6)
             PanelSectionHeader { text: "USAGE"; foreground: root.foreground; fontFamily: root.fontFamily }
@@ -218,26 +283,45 @@ Panel {
             }
           }
 
+          // ---- the settings view: the way back, then the settings
+          Row {
+            visible: root.view === "settings"
+            spacing: Style.space(10)
+            PanelActionButton {
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: String.fromCodePoint(0xF0141)      // md-chevron-left
+              tooltipText: "Back (Esc)"
+              bordered: true
+              size: Style.space(30)
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.showView("agents")
+            }
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "Settings"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+            }
+          }
+
           Column {
+            visible: root.view === "settings"
             width: parent.width
             spacing: Style.space(4)
-            PanelSectionHeader { text: "SETTINGS"; foreground: root.foreground; fontFamily: root.fontFamily }
-            Text {
-              visible: root.service && root.service.settingsError !== ""
-              width: parent.width
-              wrapMode: Text.Wrap
-              textFormat: Text.PlainText
-              color: root.urgent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              text: root.service ? "Settings file has a problem (" + root.service.settingsError + "); changes aren't saved until it's fixed." : ""
+            SettingsProblem { visible: root.service && root.service.settingsError !== "" }
+
+            PanelSectionHeader { text: "ROWS"; foreground: root.foreground; fontFamily: root.fontFamily }
+            SettingToggle {
+              key: "generatedNames"; label: "Use generated names"
+              description: "Each agent's own title for its work. Off: where it runs (Herdr's workspace and tab, or the folder)"
             }
-            SettingToggle { key: "notifyBlocked"; label: "Notify when an agent needs you" }
-            SettingToggle { key: "notifyDone"; label: "Notify when an agent finishes" }
-            SettingToggle { key: "showRequests"; label: "Show what a waiting Claude asks"; description: "Reads the end of that session's transcript, only while it waits" }
-            SettingToggle { key: "showUsage"; label: "Usage bars" }
             Text {
               width: parent.width
+              topPadding: Style.space(4)
               textFormat: Text.PlainText
               wrapMode: Text.Wrap
               text: "Model and context on rows: from Earmark only, or read from each Claude session's transcript while this panel is open"
@@ -248,6 +332,7 @@ Panel {
             ButtonGroup {
               options: [{ value: "off", label: "Off" }, { value: "earmark", label: "Earmark" }, { value: "transcripts", label: "Transcripts" }]
               value: root.detailsMode
+              cursorIndex: root.settingKeys[root.settingsCursor] === "details" ? ["off", "earmark", "transcripts"].indexOf(root.detailsMode) : -1
               foreground: root.foreground
               fontFamily: root.fontFamily
               fontSize: Style.font.bodySmall
@@ -256,6 +341,14 @@ Panel {
                 value = Qt.binding(function() { return root.detailsMode })
               }
             }
+            SettingToggle { key: "showRequests"; label: "Show what a waiting Claude asks"; description: "Reads the end of that session's transcript, only while it waits" }
+
+            PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
+            SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
+            SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
+
+            PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
+            SettingToggle { key: "showUsage"; label: "Usage bars" }
           }
         }
       }
@@ -283,6 +376,7 @@ Panel {
     property var agent: null
     property int row: -1
     readonly property bool lit: root.cursor === row || hover.hovered
+    readonly property var texts: root.texts(agent)
     implicitHeight: textCol.implicitHeight + Style.space(10)
     radius: Style.cornerRadius
     color: lit ? Style.selectedFillFor(root.foreground, root.accent) : "transparent"
@@ -306,7 +400,7 @@ Panel {
         width: parent.width
         textFormat: Text.PlainText
         elide: Text.ElideRight
-        text: rowItem.agent ? (rowItem.agent.title || rowItem.agent.workspace || rowItem.agent.agent) : ""
+        text: rowItem.texts.name
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
@@ -315,7 +409,7 @@ Panel {
         width: parent.width
         textFormat: Text.PlainText
         elide: Text.ElideRight
-        text: rowItem.agent ? root.subtitle(rowItem.agent) : ""
+        text: rowItem.texts.line
         color: rowItem.agent && rowItem.agent.status === "blocked" ? root.foreground : root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
@@ -337,7 +431,7 @@ Panel {
       Text {
         anchors.right: parent.right
         textFormat: Text.PlainText
-        text: rowItem.agent ? root.trailing(rowItem.agent) : ""
+        text: rowItem.texts.side
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -398,9 +492,21 @@ Panel {
     }
   }
 
+  component SettingsProblem: Text {
+    width: parent ? parent.width : 0
+    wrapMode: Text.Wrap
+    textFormat: Text.PlainText
+    color: root.urgent
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    text: root.service ? "Settings file has a problem (" + root.service.settingsError + "); changes aren't saved until it's fixed." : ""
+  }
+
   component SettingToggle: Toggle {
     property string key: ""
     width: parent ? parent.width : 0
+    hasCursor: root.settingKeys[root.settingsCursor] === key
+    onHovered: function(h) { if (h) root.settingsCursor = root.settingKeys.indexOf(key) }
     checked: root.service ? root.service.setting(key) === true : false
     foreground: root.foreground
     fontFamily: root.fontFamily
