@@ -10,8 +10,9 @@ the maintainer's work setup.
 
 ## Status (2026-12-02)
 
-Phase B built and tested (`tests/run`: all suites pass); see docs/PLAN.md
-for what's next. Earlier: identity done; phase A (spikes) done. A1 passed (QML talks to Herdr's
+Phases B-C built and tested (`tests/run`: all suites pass) and installed on
+Cody's machine for live use (2026-12-02, at 3f0796f; Omarchy's Agents widget
+taken off his bar in its place). Next: his feedback, D2/D3 (docs/PLAN.md). Earlier: identity done; phase A (spikes) done. A1 passed (QML talks to Herdr's
 socket directly, zero activity at idle); A2 passed (Claude's session file
 gives busy / waiting with a category / idle, written only on change). Open
 spec question for Cody: show the actual waiting question by reading the
@@ -318,8 +319,12 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   can turn `\u2028`-style escapes in a regex into real characters (keep
   such regexes ASCII-escaped).
 - **Logs:** `journalctl --user -t omarchy-shell`.
-- **Live:** not installed yet (phase E). A plugin update needs
-  `omarchy restart shell` to take effect.
+- **Live:** installed from GitHub on the maintainer's machine (a plain clone
+  in `~/.config/omarchy/plugins/io.github.cwilliams5.overherd`, listed in his
+  dotfiles' plugins.yaml). Deploy: push, `omarchy plugin update
+  io.github.cwilliams5.overherd`, then `omarchy restart shell` (QML stays
+  cached until then). Live state: `omarchy-shell
+  io.github.cwilliams5.overherd.control state`.
 
 ## Credits
 

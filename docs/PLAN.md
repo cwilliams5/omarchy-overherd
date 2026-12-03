@@ -141,8 +141,18 @@ service (teardown must be idempotent and cheap).
 
 ### E. Live use
 
-- [ ] E1 Installed on Cody's machine (dotfiles plugin list), used for a
+- [ ] E1 (installed 2026-12-02 at 3f0796f, dotfiles 14c43f8; Cody testing) Installed on Cody's machine (dotfiles plugin list), used for a
   few days, tuned.
+
+### Known gaps (decide before release)
+
+- [ ] Codex and Grok outside Herdr aren't covered (only through Herdr).
+- [ ] Codex / Grok row details from their own files (Earmark's readers are
+  the reference; their files have tokens used and window, so an exact %).
+- [ ] "Finished, unseen" for Claude outside Herdr (Claude's file has no
+  done; could be derived: busy -> idle while its window isn't focused).
+- [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
+  model).
 
 ### Release prep (go-public)
 
@@ -181,4 +191,9 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   per Herdr event), no snapshot on workspace.updated, no start-up connect
   before the path is set, and a `details` setting (off / earmark /
   transcripts, Cody's call) so model and context work without Earmark.
-  Next: Cody's live feedback, then D2/D3, then go-public.
+  Then (Cody: "are we going nuts reading transcripts?"): details are read
+  only while a panel is open, once on opening and per state change, never on
+  a timer; the request tail is 256 KB; widget.test.sh logs every tail.
+  Measured tail -c on an 86 MB transcript: 4.6 ms (seeks). Shell restarted
+  22:34, live at 3f0796f, 6 agents seen. Next: Cody's live feedback, then
+  D2/D3, then go-public.
