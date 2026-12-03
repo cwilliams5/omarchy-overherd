@@ -1,0 +1,185 @@
+// src/Model.js, in node. Shapes come from the phase A spikes (Herdr 0.9.5
+// snapshots and events, Claude Code 2.1.334 session files and transcripts,
+// Omarchy 4.5 usage records). Run: node tests/model.test.js
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const M = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'Model.js'), 'utf8'), M);
+const plain = v => JSON.parse(JSON.stringify(v));
+let n = 0;
+const t = (name, fn) => { fn(); n++; };
+
+t('ids', () => {
+  for (const ok of ['w1:p1', 'wH:p6', 'w2:p2K', 'w1M:p1']) assert.ok(M.isPaneId(ok), ok);
+  for (const bad of ['', ':p1', 'w1 p1', 'w1;p1', 'w1:p1\n', '-w1', 'a'.repeat(65), 42, null]) assert.ok(!M.isPaneId(bad), String(bad));
+  assert.ok(M.isUuid('9a5b204e-c328-4e3f-9258-3a8b8cc26723'));
+  assert.ok(!M.isUuid('9a5b204e-c328-4e3f-9258-3a8b8cc2672'));
+  assert.ok(!M.isUuid('../../etc/passwd'));
+  assert.ok(M.isSessionName('work') && M.isSessionName('my.session-2'));
+  assert.ok(!M.isSessionName('../x') && !M.isSessionName('.hidden') && !M.isSessionName('a b'));
+  assert.ok(M.isPid(107743) && !M.isPid(1) && !M.isPid(0) && !M.isPid(3.5) && !M.isPid('107743'));
+});
+
+t('clean: one line of plain text', () => {
+  assert.equal(M.clean('a\nb\tc'), 'a b c');
+  assert.equal(M.clean('‮evil‬ ok'), 'evil ok', 'bidi overrides dropped');
+  assert.equal(M.clean('x'.repeat(250)).length, 200);
+  assert.ok(M.clean('x'.repeat(250)).endsWith('…'));
+  assert.equal(M.clean(null), '');
+  assert.equal(M.clean('<img src="https://e.vil/p.png">'), '<img src="https://e.vil/p.png">', 'kept as text; the QML shows PlainText');
+});
+
+t('event names: underscores and dots', () => {
+  assert.equal(M.eventName('tab_created'), 'tab.created');
+  assert.equal(M.eventName('pane_agent_detected'), 'pane.agent_detected');
+  assert.equal(M.eventName('workspace_created'), 'workspace.created');
+  assert.equal(M.eventName('pane.agent_status_changed'), 'pane.agent_status_changed');
+  assert.equal(M.eventName(''), '');
+  assert.equal(M.eventName(undefined), '');
+  assert.ok(M.needsSnapshot('pane_agent_detected'));
+  assert.ok(M.needsSnapshot('pane.closed'));
+  assert.ok(!M.needsSnapshot('pane.agent_status_changed'), 'status changes come with their own data');
+  assert.ok(!M.needsSnapshot('pane.focused'));
+});
+
+t('subscriptions', () => {
+  const life = plain(M.lifeSubscriptions());
+  assert.ok(life.some(s => s.type === 'pane.agent_detected'));
+  assert.ok(life.every(s => Object.keys(s).length === 1), 'global types carry no pane id');
+  assert.deepEqual(plain(M.statusSubscriptions(['w1:p1', 'bad id', 'w2:p1'])),
+    [{ type: 'pane.agent_status_changed', pane_id: 'w1:p1' }, { type: 'pane.agent_status_changed', pane_id: 'w2:p1' }]);
+});
+
+const SNAP = {
+  agents: [
+    { agent: 'claude', agent_session: { agent: 'claude', kind: 'id', source: 'herdr:claude', value: '7FBBA09E-995C-4C80-87F0-54C74961BA6E' },
+      agent_status: 'blocked', pane_id: 'w2:p2K', tab_id: 'w2:t1', workspace_id: 'w2', focused: false,
+      terminal_title: '⠂ Overherd', terminal_title_stripped: 'Overherd\u0007', tokens: { model: 'Opus 5.5', ctx: 41, 'bad key': 'x' } },
+    { agent: 'codex', agent_status: 'weird', pane_id: 'w1:p1', tab_id: 'w1:t1', workspace_id: 'w1', focused: true },
+    { agent: 'claude', agent_status: 'idle', pane_id: 'not ok;rm', workspace_id: 'w1' },
+  ],
+  workspaces: [{ workspace_id: 'w1', label: 'Main' }, { workspace_id: 'w2', label: 'Scratch\nspace' }],
+  tabs: [{ tab_id: 'w2:t1', label: 'ai plugins' }],
+};
+
+t('snapshot -> agents', () => {
+  const a = plain(M.herdrAgents(SNAP, ''));
+  assert.equal(a.length, 2, 'a bad pane id is dropped');
+  assert.deepEqual(a[0], {
+    key: 'default/w2:p2K', source: 'herdr', session: '', paneId: 'w2:p2K', workspace: 'Scratch space', tab: 'ai plugins',
+    agent: 'claude', status: 'blocked', title: 'Overherd', sessionId: '7fbba09e-995c-4c80-87f0-54c74961ba6e',
+    tokens: { model: 'Opus 5.5', ctx: '41' }, focused: false });
+  assert.equal(a[1].status, 'unknown', 'an unknown status is "unknown"');
+  assert.equal(a[1].sessionId, '');
+  assert.equal(plain(M.herdrAgents(SNAP, 'work'))[0].key, 'work/w2:p2K');
+  assert.deepEqual(plain(M.herdrAgents(null, '')), []);
+  assert.deepEqual(plain(M.herdrAgents({ agents: 'x' }, '')), []);
+});
+
+t('status events', () => {
+  assert.deepEqual(plain(M.statusEvent({ data: { agent: 'claude', agent_status: 'done', pane_id: 'w1:p1', workspace_id: 'w1' }, event: 'pane.agent_status_changed' })),
+    { paneId: 'w1:p1', status: 'done' });
+  assert.equal(M.statusEvent({ data: { pane_id: 'w1:p1' }, event: 'tab_created' }), null);
+  assert.equal(M.statusEvent({ data: { pane_id: 'x y', agent_status: 'idle' }, event: 'pane.agent_status_changed' }), null);
+  assert.equal(M.statusEvent(null), null);
+});
+
+const STAT = '107743 (claude (x) y) S 1 107743 107743 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 12 0 541788 100000 50';
+const FILE = JSON.stringify({ pid: 107743, sessionId: 'B49BE858-AD2B-4E42-ADBD-2736EA6E0760', cwd: '/home/u/Work/x.y', name: 'work-65',
+  status: 'waiting', waitingFor: 'permission prompt', kind: 'interactive', procStart: '541788', statusUpdatedAt: 1796270969950 });
+
+t('claude session files', () => {
+  assert.equal(M.procStartOf(STAT), '541788', 'field 22, even with ")" and spaces in the command name');
+  const s = plain(M.claudeSession(FILE, STAT));
+  assert.deepEqual(s, { pid: 107743, sessionId: 'b49be858-ad2b-4e42-adbd-2736ea6e0760', cwd: '/home/u/Work/x.y', name: 'work-65',
+    status: 'waiting', waitingFor: 'permission prompt', kind: 'interactive', statusUpdatedAt: 1796270969950 });
+  assert.equal(M.claudeSession(FILE, STAT.replace('541788', '541789')), null, 'a reused pid (other start time) is stale');
+  assert.equal(M.claudeSession(FILE, ''), null, 'no /proc entry: the process is gone');
+  assert.equal(M.claudeSession('{not json', STAT), null);
+  assert.equal(M.claudeSession(JSON.stringify({ ...JSON.parse(FILE), sessionId: '../x' }), STAT), null);
+  assert.equal(M.claudeSession(JSON.stringify({ ...JSON.parse(FILE), status: 'bogus' }), STAT), null);
+  assert.equal(plain(M.claudeSession(JSON.stringify({ ...JSON.parse(FILE), status: 'shell' }), STAT)).status, 'idle');
+  assert.equal(plain(M.claudeSession(JSON.stringify({ ...JSON.parse(FILE), status: 'busy' }), STAT)).waitingFor, '', 'waitingFor only while waiting');
+});
+
+t('transcript path', () => {
+  assert.equal(M.transcriptPath('/h/.claude', '/home/u/Work/x.y', 'b49be858-ad2b-4e42-adbd-2736ea6e0760'),
+    '/h/.claude/projects/-home-u-Work-x-y/b49be858-ad2b-4e42-adbd-2736ea6e0760.jsonl');
+  assert.equal(M.transcriptPath('/h/.claude', '/x', '../../etc/passwd'), '');
+  assert.equal(M.transcriptPath('/h/.claude', '', 'b49be858-ad2b-4e42-adbd-2736ea6e0760'), '');
+});
+
+const line = o => JSON.stringify(o);
+const use = (id, name, input) => line({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }, { type: 'tool_use', id, name, input }] } });
+const result = id => line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } });
+
+t('pending request from a transcript tail', () => {
+  assert.equal(M.pendingRequest(['{"cut-off half line', use('a', 'Bash', { command: 'touch hello.txt', description: 'x' })].join('\n')), 'Run: touch hello.txt');
+  assert.equal(M.pendingRequest([use('a', 'Bash', { command: 'ls' }), result('a')].join('\n')), '', 'answered: nothing pending');
+  assert.equal(M.pendingRequest([use('a', 'Bash', { command: 'ls' }), result('a'), use('b', 'AskUserQuestion', { questions: [{ question: 'Red or\nblue?' }] })].join('\n')), 'Red or blue?');
+  assert.equal(M.pendingRequest(use('c', 'Edit', { file_path: '/home/u/x/Panel.qml' })), 'Edit Panel.qml');
+  assert.equal(M.pendingRequest(use('c', 'Write', { file_path: '/a/b.txt' })), 'Write b.txt');
+  assert.equal(M.pendingRequest(use('c', 'ExitPlanMode', {})), 'Approve the plan');
+  assert.equal(M.pendingRequest(use('c', 'mcp__x__y', {})), 'Use mcp__x__y');
+  assert.equal(M.pendingRequest(use('d', 'Bash', { command: 'echo \u001b[31mred\u001b[0m' })), 'Run: echo [31mred [0m', 'escape codes defused');
+  assert.equal(M.pendingRequest(''), '');
+  assert.equal(M.pendingRequest('garbage\n{"type":"user"}'), '');
+  assert.ok(M.pendingRequest(use('e', 'Bash', { command: 'x'.repeat(5000) })).length <= 200);
+});
+
+t('merge: Herdr + Claude by session id', () => {
+  const herdr = plain(M.herdrAgents(SNAP, ''));
+  const inside = { pid: 11, sessionId: '7fbba09e-995c-4c80-87f0-54c74961ba6e', name: 'n', status: 'waiting', waitingFor: 'permission prompt' };
+  const outside = { pid: 12, sessionId: 'b49be858-ad2b-4e42-adbd-2736ea6e0760', name: 'work-65', status: 'waiting', waitingFor: 'input needed' };
+  const m = plain(M.mergeAgents(herdr, [inside, outside], { [inside.sessionId]: 'Run: touch x', [outside.sessionId]: 'Red or blue?' }));
+  assert.equal(m.length, 3, 'the Herdr session is not counted twice');
+  assert.equal(m[0].pid, 11);
+  assert.equal(m[0].request, 'Run: touch x');
+  assert.equal(m[2].source, 'claude');
+  assert.equal(m[2].status, 'blocked');
+  assert.equal(m[2].request, 'Red or blue?');
+  // Herdr's state wins, but a Claude wait Herdr hasn't caught yet counts.
+  const working = herdr.map(a => ({ ...a, status: 'working' }));
+  assert.equal(plain(M.mergeAgents(working, [inside], {}))[0].status, 'blocked');
+  const done = herdr.map(a => ({ ...a, status: 'done' }));
+  assert.equal(plain(M.mergeAgents(done, [{ ...inside, status: 'idle' }], {}))[0].status, 'done', "Claude can't tell done from idle; Herdr can");
+  assert.equal(plain(M.mergeAgents(herdr, [{ ...outside, status: 'busy' }], {}))[2].status, 'working');
+  assert.equal(plain(M.mergeAgents(herdr, [{ ...outside, status: 'idle' }], { [outside.sessionId]: 'stale' }))[2].request, '', 'no request unless waiting');
+});
+
+t('order, counts, most urgent', () => {
+  const a = [
+    { key: 'i', status: 'idle' }, { key: 'w', status: 'working' }, { key: 'd', status: 'done' },
+    { key: 'b2', status: 'blocked' }, { key: 'b1', status: 'blocked' }, { key: 'u', status: 'unknown' },
+  ];
+  assert.deepEqual(M.sortAgents(a, { b1: 100, b2: 50 }).map(x => x.key), ['b2', 'b1', 'd', 'w', 'i', 'u'], 'longest waiting first');
+  assert.deepEqual(plain(M.counts(a)), { needs: 3, blocked: 2, done: 1, working: 1, idle: 1, unknown: 1, total: 6 });
+  assert.equal(M.mostUrgent(a, { b1: 100, b2: 50 }).key, 'b2');
+  assert.equal(M.mostUrgent([{ key: 'w', status: 'working' }], {}), null, 'nobody needs you');
+  assert.equal(M.mostUrgent([], {}), null);
+});
+
+t('transitions worth a notification', () => {
+  assert.deepEqual(plain(M.transitions({ a: 'working', b: 'idle', c: 'blocked' }, { a: 'blocked', b: 'done', c: 'blocked', d: 'blocked' })),
+    [{ key: 'a', status: 'blocked' }, { key: 'b', status: 'done' }], 'new agents and unchanged ones stay quiet');
+  assert.deepEqual(plain(M.transitions({ a: 'done' }, { a: 'idle' })), [], 'seen is not news');
+});
+
+t('usage bars', () => {
+  const claude = { schemaVersion: 1, ready: true, limitsStale: false, limits: [
+    { label: 'Weekly (7-day)', percent: 61.5, resetsAt: '2026-12-05T10:00:00Z' },
+    { label: 'Fable Weekly', percent: 30, resetsAt: '2026-12-05T10:00:00Z' },
+    { label: 'Session', percent: 140, resetsAt: '2026-12-02T23:00:00Z' }] };
+  assert.deepEqual(plain(M.usageBars(claude)), [
+    { label: 'Weekly (7-day)', percent: 61.5, resetsAt: '2026-12-05T10:00:00Z', ticks: [{ label: 'Fable Weekly', percent: 30 }], stale: false },
+    { label: 'Session', percent: 100, resetsAt: '2026-12-02T23:00:00Z', ticks: [], stale: false }]);
+  const grok = { schemaVersion: 1, ready: true, limitsStale: true, limits: [{ label: 'Weekly', percent: 12 }] };
+  assert.deepEqual(plain(M.usageBars(grok)), [{ label: 'Weekly', percent: 12, resetsAt: '', ticks: [], stale: true }]);
+  assert.deepEqual(plain(M.usageBars({ ...claude, schemaVersion: 2 })), [], 'an unknown schema shows nothing');
+  assert.deepEqual(plain(M.usageBars({ ...claude, ready: false })), []);
+  assert.deepEqual(plain(M.usageBars({ schemaVersion: 1, ready: true, limits: [{ label: 'x', percent: NaN }, { label: 'y' }] })), []);
+});
+
+console.log(`model: ${n} groups passed`);

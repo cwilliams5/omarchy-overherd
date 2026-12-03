@@ -61,6 +61,47 @@ the built-in widget; the strict review is clean.
 
 ### B. Core
 
+Layout (code in `src/`, the repo root is the plugin folder, manifest at the
+root):
+
+```
+manifest.json         kinds service + bar-widget; entryPoints src/Service.qml, src/BarWidget.qml
+src/Model.js          pure logic, unit-tested in node (tests/model.test.js):
+                      event-name normalising, id checks, snapshot -> agents,
+                      status events, Claude session parsing (+ /proc stale
+                      check), the Herdr/Claude join by session id, urgency
+                      order and counts, the pending request from a
+                      transcript tail, usage bars from a record
+src/HerdrSession.qml  one Herdr session: life + agents sockets, a fresh
+                      socket per snapshot, backoff (A1's design)
+src/ClaudeSessions.qml the sessions folder (FolderListModel) + one watched
+                      FileView per file; /proc/<pid>/stat for staleness;
+                      transcript tail (bounded `tail -c`) only while waiting
+src/Service.qml       one instance: Herdr session discovery, the merged
+                      model, notifications, usage, settings, IPC .control
+src/BarWidget.qml     the icon + counts; hosts src/Panel.qml (Legato's
+                      Loader + hostWidget handoff); IPC bare id
+src/Panel.qml         NEEDS YOU / WORKING / IDLE rows, usage bars
+bin/overherd-jump     python3 -I helper run on a click or a toast: agent
+                      focus (CLI, per session), find the client window
+                      through /proc + hyprctl, focus it or launch a client;
+                      for Claude outside Herdr, focus its terminal window
+```
+
+Facts for B2 (checked 2026-12-02): `procStart` = field 22 of
+`/proc/<pid>/stat`; a transcript is at
+`~/.claude/projects/<cwd with every non-alphanumeric char as "-">/<sessionId>.jsonl`;
+the pending request is the last `assistant` record's `message.content[]`
+`tool_use` (`name`, `input`: Bash `command`/`description`, AskUserQuestion
+`questions[].question`) with no `tool_result` after it.
+
+Platform traps to design around (omarchy-plugin `platform.md`): never set a
+`Socket`'s `connected = false` inside its `error` handler (segfaults the
+shell; use `Qt.callLater`); a widget exists once per bar (shared work in the
+service); `ScriptModel` for lists, never a JS array model; no native text
+inputs; `Commons.Color`; a file change in any plugin reloads every
+service (teardown must be idempotent and cheap).
+
 - [ ] B1 Service (one instance): Herdr session discovery, per session the
   three roles from A1 (`life`, `agents` rebuilt on pane-set change, a fresh
   connection per snapshot), backoff reset only after a stable connection,
