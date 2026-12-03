@@ -102,37 +102,37 @@ service); `ScriptModel` for lists, never a JS array model; no native text
 inputs; `Commons.Color`; a file change in any plugin reloads every
 service (teardown must be idempotent and cheap).
 
-- [ ] B1 Service (one instance): Herdr session discovery, per session the
+- [x] B1 Service (one instance): Herdr session discovery, per session the
   three roles from A1 (`life`, `agents` rebuilt on pane-set change, a fresh
   connection per snapshot), backoff reset only after a stable connection,
   a rejected `agents` subscription triggers a snapshot (not a retry),
   reconcile on (re)subscribe and on `events_lost`.
-- [ ] B2 Claude source: watch the sessions folder, parse safely (bounded,
+- [x] B2 Claude source: watch the sessions folder, parse safely (bounded,
   untrusted), drop stale entries (pid + `procStart`), join with Herdr's
   agents by session id (Herdr's `agent_session`), and for a waiting session
   read the request from its transcript's tail (bounded, on demand).
-- [ ] B3 Model: one list of agents with state (blocked, done-unseen,
+- [x] B3 Model: one list of agents with state (blocked, done-unseen,
   working, idle, suspended), location, title, waiting text, model/context
   tokens if present; urgency order.
-- [ ] B4 Bar widget: needs-you count, working count dim, optional usage
+- [x] B4 Bar widget: needs-you count, working count dim, optional usage
   ring; plain text everywhere; `Commons.Color`.
-- [ ] B5 Panel: NEEDS YOU / WORKING / IDLE (folded) rows; click to jump.
-- [ ] B6 Settings file per the `omarchy-plugin` skill's rules.
-- [ ] B7 IPC: `focusUrgent` (jump to the most urgent agent) and a panel
+- [x] B5 Panel: NEEDS YOU / WORKING / IDLE (folded) rows; click to jump.
+- [x] B6 Settings file per the `omarchy-plugin` skill's rules.
+- [x] B7 IPC: `focusUrgent` (jump to the most urgent agent) and a panel
   toggle, for users to bind.
 
 ### C. Notifications and usage
 
-- [ ] C1 Notifications: on blocked / done transitions after a start-up
+- [x] C1 Notifications: on blocked / done transitions after a start-up
   baseline; only when not on screen; one sender; click jumps; settings to
   turn each kind off.
-- [ ] C2 Usage bars: whatever limits each record lists (labels vary; a
+- [x] C2 Usage bars: whatever limits each record lists (labels vary; a
   model-scoped allowance on the same clock is a tick), pace, stale marked;
   only `ready` records with limits; hide on unknown `schemaVersion`.
 
 ### D. Quality
 
-- [ ] D1 Offscreen widget and service tests (the `omarchy-plugin` skill's
+- [x] D1 Offscreen widget and service tests (the `omarchy-plugin` skill's
   `testing.md`), stand-in `herdr` socket and session files.
 - [ ] D2 Idle cost measured: zero spawns per minute with nothing changing;
   CPU with 15+ agents.
@@ -171,4 +171,9 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   joint compositor test for A3b + A5.
 - 2026-12-02: Cody's calls: show the waiting request (transcript tail),
   write fresh. A3b + A5 live with Cody: launch, cross-workspace raise, back
-  across Herdr spaces/sessions, toast click all pass. Phase A done. Next: B1.
+  across Herdr spaces/sessions, toast click all pass. Phase A done.
+- 2026-12-02: phases B, C and D1 built: Model.js, Settings.js, HerdrSession,
+  ClaudeSessions, Service, BarWidget, bin/overherd-jump, manifest; 6 suites
+  pass (tests/run), zero CPU at idle in every offscreen suite. Next: show
+  Cody the features (which stay), then D2/D3 (measure, strict review), then
+  E1 (install, live use).

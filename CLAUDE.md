@@ -10,7 +10,8 @@ the maintainer's work setup.
 
 ## Status (2026-12-02)
 
-Identity done; phase A (spikes) under way. A1 passed (QML talks to Herdr's
+Phase B built and tested (`tests/run`: all suites pass); see docs/PLAN.md
+for what's next. Earlier: identity done; phase A (spikes) done. A1 passed (QML talks to Herdr's
 socket directly, zero activity at idle); A2 passed (Claude's session file
 gives busy / waiting with a category / idle, written only on change). Open
 spec question for Cody: show the actual waiting question by reading the
@@ -89,9 +90,23 @@ a network listener. It is not a session manager and doesn't replace Herdr.
 ## Layout
 
 ```
-branding/      name, logo, palette (BRANDING.md, build.py)
-icon.svg       the repo icon (the tile)
-docs/PLAN.md   what's left to build
+manifest.json          kinds service + bar-widget; entry points in src/
+src/Service.qml        the one working copy: settings, Herdr sessions, Claude
+                       sessions, the merge, notifications, usage, jump, IPC
+src/HerdrSession.qml   one Herdr session: life / per-pane status / snapshot sockets
+src/ClaudeSessions.qml Claude's sessions folder, one watched file each, /proc check,
+                       the waiting request from the transcript's tail
+src/BarWidget.qml      the bar icon (count) and its panel (rows, usage, toggles)
+src/Model.js           pure logic (tests/model.test.js)
+src/Settings.js        the settings file's rules (tests/settings.test.js)
+src/Registry.js        which copy of the service does the work (one per shell)
+bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
+                       launch its window (tests/jump.test.sh)
+tests/run              every suite; see Working on it
+spikes/                phase A's experiments and their RESULTS.md
+branding/              name, logo, palette (BRANDING.md, build.py)
+icon.svg               the repo icon (the tile)
+docs/PLAN.md           what's left to build
 ```
 
 ## Omarchy plugin design
@@ -160,7 +175,33 @@ Omarchy facts behind each answer.
 
 ## How it works, in one screen
 
-(Development fills this in.)
+- **The service** (`Service.qml`, one per shell; `Registry.js` makes a copy
+  made on another plugin's bar defer to it) runs `herdr session list --json`
+  once (and again when Herdr's sessions folder changes), then keeps one
+  `HerdrSession` per running session and one `ClaudeSessions`.
+- **`HerdrSession`**: a long-lived socket subscribed to lifecycle events
+  (any of them triggers a debounced snapshot), a long-lived socket
+  subscribed to each agent pane's status (rebuilt when the set changes), and
+  a fresh socket per snapshot. Backoff 0.5 s doubling to 8 s.
+- **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
+  watched `FileView` per file, `/proc/<pid>/stat` read on each change; for a
+  waiting session, `tail -c 512K` of its transcript, once per wait.
+- **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
+  joined by session id (its wait category and request added); Claude
+  sessions Herdr doesn't know become their own rows. Sorted by urgency, then
+  by how long each has waited (`since`).
+- **Notifications**: `Model.transitions` (an agent newly blocked or done);
+  none for a new agent or one on screen (Herdr has it focused and the active
+  window's title names its workspace).
+- **Jump**: `bin/overherd-jump` through Omarchy's `bash -lc 'exec "$@"'`
+  pattern (`Util.execArgv`); the custom launch command passes as
+  `env OVERHERD_LAUNCH=<json>`.
+- **Usage**: one watched `FileView` per Omarchy usage record; Omarchy's
+  updater runs from here only when `shell.json` doesn't hold `omarchy.agents`
+  (`refreshUsage: auto`).
+- **The widget** (`BarWidget.qml`, root `Panel` like Omarchy's own Agents
+  widget): `BarIconButton` with the count as its label, `KeyboardPanel` with
+  sections built from `ScriptModel`s.
 
 ## Platform facts this depends on (re-check after updates)
 
@@ -243,9 +284,21 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 
 ## Working on it
 
-(Development fills this in: build, run, offscreen tests per the
-`omarchy-plugin` skill's `testing.md`, logs via
-`journalctl --user -t omarchy-shell`.)
+- **Tests:** `tests/run` (about 2 minutes). Node: `tests/model.test.js`,
+  `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
+  scratch HOMEs and stand-in commands (never the desktop or the user's
+  Herdr): `tests/jump.test.sh`, `tests/herdr-session.test.sh`,
+  `tests/claude-sessions.test.sh`, `tests/widget.test.sh` (the real service
+  and widget together). A failing suite keeps its scratch folder and prints
+  `kept: <path>`; delete that exact path when done.
+- **Traps the tests already hit:** a test run inside Herdr inherits
+  `HERDR_SOCKET_PATH` (unset every `HERDR_*` for anything a test starts);
+  `$(...)` around a background process waits on its output; the Write tool
+  can turn `\u2028`-style escapes in a regex into real characters (keep
+  such regexes ASCII-escaped).
+- **Logs:** `journalctl --user -t omarchy-shell`.
+- **Live:** not installed yet (phase E). A plugin update needs
+  `omarchy restart shell` to take effect.
 
 ## Credits
 
