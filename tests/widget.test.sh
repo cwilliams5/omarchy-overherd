@@ -197,6 +197,19 @@ eventually 3 "Herdr names on: a Herdr agent is named by its workspace and tab" '
 ipc test toggle herdrNames >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q herdrNames "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done   # the write lands first
 rm -f "$H/.config/omarchy/overherd.json"
+# Read Claude transcripts off: nothing read at all, and what was read is dropped.
+ipc test toggle readTranscripts >/dev/null
+eventually 3 "transcripts off: the outside row falls back to its folder and the wait's kind" '[ "$(name_of "proj · outside")" = "proj · outside Herdr|Permission prompt" ]'
+T0=$(grep -c . "$TAILS")
+ipc test close >/dev/null; sleep 0.3; ipc test open >/dev/null
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json"   # a fresh wait
+sleep 2
+[ "$(grep -c . "$TAILS")" = "$T0" ] && pass "...a panel opening and a fresh wait read no transcript" || fail "transcripts off, but $(( $(grep -c . "$TAILS") - T0 )) tail reads"
+ipc test toggle readTranscripts >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
+rm -f "$H/.config/omarchy/overherd.json"
+eventually 5 "transcripts back on: read again (title and request)" '[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ]'
+
 [ "$(ipc test pressKey g)" = settings ] && pass "g opens the settings view" || fail "g: $(ipc test view)"
 [ "$(ipc test pressEscape)" = "agents/true" ] && pass "Esc in settings goes back to the list, panel still open" || fail "Esc from settings"
 set_status() { python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]=sys.argv[2]; d.pop("waitingFor",None); d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json" "$1"; }

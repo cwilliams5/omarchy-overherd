@@ -217,8 +217,15 @@ Omarchy facts behind each answer.
   2026-12-03). Rows and notifications use the same rules. Titles for Claude
   outside Herdr come from tails already read (details on panel open, the
   request on a wait); in `earmark` / `off` details mode, opening the panel
-  reads one tail per outside-Herdr session for its title (not on a broken
-  settings file's start-up defaults).
+  reads one tail per outside-Herdr session for its title.
+- **`readTranscripts`** (default on; off on a broken file's start-up
+  defaults) gates every transcript read: the waiting request, details,
+  titles. `ClaudeSessions.readTranscripts` is the one gate every `tail`
+  passes; switched off it drops what was read (rows fall back to folder
+  names and the wait's category), switched on it re-checks the sessions so
+  a waiting one gets its request read at once. `showRequests` and the
+  `transcripts` details mode refine it (Cody, 2026-12-03: one off switch for
+  all reads, rather than three partial ones).
 - **Notifications**: `Model.transitions` (an agent newly blocked or done);
   none for a new agent or one on screen (Herdr has it focused and the active
   window's title names its workspace). Each carries `--image <plugin>/icon.svg`

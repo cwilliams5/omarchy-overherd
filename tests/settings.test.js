@@ -51,6 +51,8 @@ t('safe start-up values switch nothing on', () => {
   assert.equal(safe.notifyBlocked, false);
   assert.equal(safe.notifyDone, false);
   assert.equal(safe.showRequests, false, 'no transcript reading on a broken file');
+  assert.equal(safe.readTranscripts, false, '...none at all');
+  assert.equal(plain(S.defaults()).readTranscripts, true);
   assert.equal(safe.refreshUsage, 'never');
   assert.equal(safe.details, 'earmark', 'no transcript reading for row details either');
   assert.deepEqual(Object.keys(safe).sort(), Object.keys(plain(S.defaults())).sort());

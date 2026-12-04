@@ -170,6 +170,11 @@ service (teardown must be idempotent and cheap).
 
 ### Findings fixed
 
+- [x] Transcript reads had no single off switch (a side note, 2026-12-03):
+  outside-Herdr titles were read in Earmark / Off details mode too. Now
+  "Read Claude transcripts" (default on) gates every read; the details
+  caption says what each mode reads. README must state it at release.
+
 - [x] Test isolation (low; the 2026-12-03 test-rig audit): the three QML
   suites ran Quickshell on the user's real session bus, and
   `claude-sessions.test.sh` used the real HOME and XDG folders. Now sealed

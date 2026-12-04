@@ -36,6 +36,7 @@ Panel {
   readonly property var details: service ? service.details : ({})
   readonly property string detailsMode: service ? String(service.setting("details")) : "off"
   readonly property bool herdrNames: service ? service.setting("herdrNames") === true : false
+  readonly property bool readTranscripts: service ? service.setting("readTranscripts") === true : false
   readonly property string home: service ? service.home : ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -57,7 +58,10 @@ Panel {
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor: the toggles, then the details choice.
-  readonly property var settingKeys: ["herdrNames", "details", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
+  // Transcripts mode with reading off shows (and acts) as Earmark.
+  readonly property string shownDetails: !readTranscripts && detailsMode === "transcripts" ? "earmark" : detailsMode
   property int settingsCursor: -1
   function showView(v) {
     view = v
@@ -68,12 +72,13 @@ Panel {
     var k = settingKeys[settingsCursor]
     if (!k || !service) return
     if (k === "details") stepDetails(1)
+    else if (k === "showRequests" && !readTranscripts) return
     else service.saveSetting(k, service.setting(k) !== true)
   }
   function stepDetails(d) {
-    var modes = ["off", "earmark", "transcripts"]
-    var i = Math.max(0, Math.min(modes.length - 1, modes.indexOf(detailsMode) + d))
-    if (service && modes[i] !== detailsMode) service.saveSetting("details", modes[i])
+    var modes = detailModes
+    var i = Math.max(0, Math.min(modes.length - 1, modes.indexOf(shownDetails) + d))
+    if (service && modes[i] !== shownDetails) service.saveSetting("details", modes[i])
   }
 
   implicitWidth: button.implicitWidth
@@ -324,24 +329,37 @@ Panel {
               topPadding: Style.space(4)
               textFormat: Text.PlainText
               wrapMode: Text.Wrap
-              text: "Model and context on rows: from Earmark only, or read from each Claude session's transcript while this panel is open"
+              text: root.readTranscripts
+                ? "Model and context on rows. Earmark: only what Earmark reports. Transcripts: Earmark's when it reports, else each Claude session's model, effort and tokens, read from its transcript while this panel is open"
+                : "Model and context on rows. Earmark: only what Earmark reports (transcripts aren't read)"
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
             ButtonGroup {
-              options: [{ value: "off", label: "Off" }, { value: "earmark", label: "Earmark" }, { value: "transcripts", label: "Transcripts" }]
-              value: root.detailsMode
-              cursorIndex: root.settingKeys[root.settingsCursor] === "details" ? ["off", "earmark", "transcripts"].indexOf(root.detailsMode) : -1
+              options: root.detailModes.map(function(m) { return { value: m, label: m === "off" ? "Off" : (m === "earmark" ? "Earmark" : "Transcripts") } })
+              value: root.shownDetails
+              cursorIndex: root.settingKeys[root.settingsCursor] === "details" ? root.detailModes.indexOf(root.shownDetails) : -1
               foreground: root.foreground
               fontFamily: root.fontFamily
               fontSize: Style.font.bodySmall
               onChanged: function(v) {
                 if (root.service) root.service.saveSetting("details", v)
-                value = Qt.binding(function() { return root.detailsMode })
+                value = Qt.binding(function() { return root.shownDetails })
               }
             }
-            SettingToggle { key: "showRequests"; label: "Show what a waiting Claude asks"; description: "Reads the end of that session's transcript, only while it waits" }
+
+            PanelSectionHeader { topPadding: Style.space(8); text: "CLAUDE TRANSCRIPTS"; foreground: root.foreground; fontFamily: root.fontFamily }
+            SettingToggle {
+              key: "readTranscripts"; label: "Read Claude transcripts"
+              description: "Only the end of a session's transcript, never on a timer: what a waiting session asks, titles for sessions outside Herdr, model and tokens on rows. Off: no transcript is read"
+            }
+            SettingToggle {
+              key: "showRequests"; label: "Show what a waiting Claude asks"
+              description: root.readTranscripts ? "Reads the end of that session's transcript, only while it waits" : "Needs Read Claude transcripts"
+              enabled: root.readTranscripts
+              opacity: root.readTranscripts ? 1 : 0.45
+            }
 
             PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
@@ -510,6 +528,6 @@ Panel {
     checked: root.service ? root.service.setting(key) === true : false
     foreground: root.foreground
     fontFamily: root.fontFamily
-    onClicked: if (root.service) root.service.saveSetting(key, !checked)
+    onClicked: if (root.service && enabled) root.service.saveSetting(key, !checked)
   }
 }

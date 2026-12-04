@@ -7,6 +7,7 @@
 var DEFAULTS = {
   notifyBlocked: true,       // a toast when an agent starts waiting on you
   notifyDone: true,          // a toast when an agent finishes while you're elsewhere
+  readTranscripts: true,     // read the end of Claude transcripts at all (the waiting request, outside-Herdr titles, details); off: never
   showRequests: true,        // read the waiting request from the session's transcript
   showUsage: true,           // compact usage bars in the panel
   usageAgents: [],           // which agents' usage to show; [] = every one with limits
@@ -22,6 +23,7 @@ var DEFAULTS = {
 var SAFE = {
   notifyBlocked: false,
   notifyDone: false,
+  readTranscripts: false,
   showRequests: false,
   showUsage: true,
   usageAgents: [],

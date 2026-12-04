@@ -180,6 +180,7 @@ Item {
   ClaudeSessions {
     id: claude
     claudeDir: root.owner ? root.claudeDir : ""
+    readTranscripts: root.settings.readTranscripts === true
     readRequests: root.settings.showRequests === true
     detailsWanted: root.owner && root.panelsOpen > 0 && root.settings.details === "transcripts"
     onSessionsUpdated: mergeSoon.restart()
@@ -286,13 +287,12 @@ Item {
     refreshDetails()
   }
   function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
-    if (!owner) return
+    if (!owner || settings.readTranscripts !== true) return        // switched off: no transcript is read at all
     if (settings.details === "transcripts") claude.readDetails()   // titles come with them
-    else if (settingsRead)    // only the titles of sessions outside Herdr (none on a broken file's start-up defaults)
-      claude.readTitlesFor(agents.filter(function(a) { return a.source === "claude" }).map(function(a) { return a.sessionId }))
+    else claude.readTitlesFor(agents.filter(function(a) { return a.source === "claude" }).map(function(a) { return a.sessionId }))   // only the titles of sessions outside Herdr
   }
   // Switched on with a panel open: read what it needs now, not at the next open.
-  property string readMode: settings.details
+  property string readMode: settings.details + "/" + (settings.readTranscripts === true)
   onReadModeChanged: if (panelsOpen > 0) refreshDetails()
   // Panels open on any screen. Transcripts are read for details only while
   // one is: once on opening, then per session as its state changes.

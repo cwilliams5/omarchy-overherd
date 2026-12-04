@@ -17,6 +17,9 @@ Item {
   visible: false
 
   required property string claudeDir      // e.g. /home/u/.claude
+  // Every transcript read passes this gate (the readTranscripts setting);
+  // switched off, what was read is dropped too.
+  property bool readTranscripts: true
   property bool readRequests: true         // read the waiting request from transcripts
   property bool detailsWanted: false       // a panel is open: re-read a session's details when its state changes
 
@@ -26,6 +29,17 @@ Item {
   property var titles: ({})                // session id -> Claude's own title, from any tail read
   signal sessionsUpdated()
   signal detailsUpdated()
+
+  onReadTranscriptsChanged: {
+    if (readTranscripts) { recheck(); return }   // a session already waiting gets its request read now
+    detailQueue = []
+    requests = ({})
+    details = ({})
+    titles = ({})
+    detailsUpdated()
+    sessionsUpdated()
+  }
+  onReadRequestsChanged: if (readRequests) recheck()
 
   readonly property int maxFileBytes: 65536
   readonly property int tailBytes: 262144     // the waiting request: the end of the transcript only
@@ -60,6 +74,7 @@ Item {
   Timer { id: collectSoon; interval: 50; onTriggered: root.collect() }
 
   function setRequest(sid, text) {
+    if (!readTranscripts) return            // a read that finished after the switch went off
     var r = {}
     for (var k in requests) r[k] = requests[k]
     if (text) r[sid] = text
@@ -71,7 +86,7 @@ Item {
   // A title kept only while it says something; a tail without one keeps
   // the last (the record is written again each turn, so it's usually there).
   function setTitle(sid, title) {
-    if (!sid || !title || titles[sid] === title) return
+    if (!readTranscripts || !sid || !title || titles[sid] === title) return
     var t = {}
     for (var k in titles) t[k] = titles[k]
     t[sid] = title
@@ -89,6 +104,7 @@ Item {
     readTails(sessions.filter(function(s) { return (sids || []).indexOf(s.sessionId) >= 0 }))
   }
   function readTails(list) {
+    if (!readTranscripts) return
     var add = (list || []).map(function(s) { return { sid: s.sessionId, path: Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId) } })
       .filter(function(q) {
         return q.path !== "" && !detailQueue.some(function(o) { return o.sid === q.sid })
@@ -99,14 +115,14 @@ Item {
     nextDetail()
   }
   function readDetailsFor(s) {               // one session whose state just changed
-    if (!detailsWanted || !s) return
+    if (!detailsWanted || !readTranscripts || !s) return
     var p = Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId)
     if (p === "" || detailQueue.some(function(q) { return q.sid === s.sessionId })) return
     detailQueue = detailQueue.concat([{ sid: s.sessionId, path: p }])
     nextDetail()
   }
   function nextDetail() {
-    if (detailProc.running || detailQueue.length === 0) return
+    if (detailProc.running || detailQueue.length === 0 || !readTranscripts) return
     var q = detailQueue[0]
     detailQueue = detailQueue.slice(1)
     detailProc.sid = q.sid
@@ -118,6 +134,7 @@ Item {
     property string sid: ""
     stdout: StdioCollector {
       onStreamFinished: {
+        if (!root.readTranscripts) return
         root.setTitle(detailProc.sid, Model.transcriptTitle(text))
         var d = Model.transcriptDetails(text)
         var m = {}
@@ -168,7 +185,7 @@ Item {
         record = r
         if (r && changed) root.readDetailsFor(r)
         collectSoon.restart()
-        if (r && r.status === "waiting" && root.readRequests) {
+        if (r && r.status === "waiting" && root.readRequests && root.readTranscripts) {
           var key = r.sessionId + "@" + r.statusUpdatedAt
           if (key !== lastRequestKey) {
             lastRequestKey = key
