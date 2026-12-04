@@ -199,8 +199,10 @@ nothing; one short session each is left in their histories):
 - [x] "Finished, not seen" outside Herdr: built (Model.deriveDone); never
   guessed without a title (a side note, 2026-12-03); README says it needs
   Read agent transcripts on.
-- [ ] Live test with Cody: Grok and Codex outside Herdr in real terminal
-  windows (states, toast, jump, finished-unseen), then D2 live.
+- [x] Live test with Cody (2026-12-03, after a shell restart): Grok and
+  Codex outside Herdr in real terminal windows (needs-you with the request,
+  working, idle, toasts, jump), and Claude outside Herdr finished-unseen
+  (toast while elsewhere, cleared by clicking it). All passed.
 - [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
   model).
 
