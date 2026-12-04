@@ -241,6 +241,60 @@ an outside agent's turn end.
   uncovered; server-down agents; backoff; the crash test touches the file
   after the kill; herdr-session accepts done or idle. Add
   `tests/mutate.js` + `tests/mutations.json`.
+#### Round 2 findings (2026-12-04, `overherd-review2-{safety,fit}.md`), and Cody's lean call
+
+Cody (2026-12-04): drop the quiet-in-Herdr toggle and the double-alert
+work (a README note: Herdr's own pop-ups show while its window is in
+front); drop "inside Herdr by process" (a README note: install Herdr's
+Claude integration); drop the Codex ownership check; the helper runs only
+when a decision needs it, never on window events. Keep #1 (Herdr's active
+tab finishing with no client) and #2 (an agent's own window decides "on
+screen"). And: one "finished" toast per agent until it's been seen (a
+session woken by background jobs toasted on every wake).
+
+- [ ] S1 (medium, cost) The Codex check re-asked `where` every ~365 ms
+  forever for any Codex-shaped title not owned by codex (safety H1, fit
+  F1). Gone with the ownership check.
+- [ ] S2 (medium, cost) Can't-tell decisions asked `where` ~30 times in
+  10 s per turn end (safety M3, fit F2). Fix: ask once per new decision.
+- [ ] S3 (medium, security) Omarchy's renderer decodes entities before it
+  renders (up to three passes) and links bare URLs, so `&lt;` escaping
+  gives live links back (safety M1, verified). Fix: defang (lookalike
+  characters for < > &, a word joiner in `://`); test through Omarchy's own
+  Markup.js. Also a body that is exactly an option (safety L1).
+- [ ] S4 (medium) A single-instance terminal: every window of the Herdr
+  client's terminal counted as Herdr's (Omarchy's own launcher puts Herdr in
+  the shared Ghostty process) (safety M2). Fix: among a client's terminal's
+  windows, Herdr's is the one titled with the focused workspace (as the
+  jump picks).
+- [ ] S5 (medium) Herdr counts its whole active tab as seen; Overherd only
+  the focused pane: a split pane's agent marked finished while watched
+  (safety M4). Fix: the focused tab (`focused_tab_id`).
+- [ ] S6 (medium, honesty) An editor's built-in terminal decides "on screen"
+  while the editor is in front, not "can't tell" (safety M5): README says so.
+- [ ] S7 (medium, honesty) D2 measured before `where`; `measure.sh` can't
+  see window events or pending decisions; `overherd-jump` says it runs only
+  on a click (fit F3). Fix: re-measure live after the lean change; words.
+- [ ] S8 (low, cost) Every Herdr tab or workspace switch spawned a snapshot
+  (fit F4). Fix: focus is read at decision time (a snapshot only when Herdr's
+  window is the one in front), not on every switch.
+- [ ] S9 (low) A failed settings write: the next same click says saved and
+  writes nothing (fit F5). Fix: reset the writer before retrying; tested.
+- [ ] S10 (low) The usage updater ran in full mode though only limits are
+  shown; `herdr session list` and `where` had no timeout (fit F6-F9). Fix:
+  `--limits-only`; `timeout 5`.
+- [ ] S11 (low) `herdr --session x server` taken for a client (safety L4).
+- [ ] S12 (claims/dead code) Round 1 ticks not fully done (the caption,
+  measure.sh's panel-open window, "the one gate"); dead `onScreen`,
+  `row`/`offset`, `lastError` (fit).
+- [ ] S13 (tests) No test of `where`, the pending path, keyboard
+  navigation, the settings-write retry (fit, safety). 25 mutants run node
+  only (fine: their code is in Model.js).
+- [ ] S14 One "finished" toast per agent until it's seen (Cody).
+- Accepted: a Herdr client detached inside a terminal that stays open still
+  counts as Herdr's window until the next decision's lookup (safety L2); a
+  disconnect forgets transitions from the gap (safety L3).
+
 - Accepted: the finished-unseen set lives in the service, lost on a plugin
   reload or shell restart (safety L8: a restart is a "seen"); a stale socket
   left by a crashed server retries at the backoff cap (journal line per
