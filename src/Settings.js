@@ -14,6 +14,7 @@ var DEFAULTS = {
   refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
   showWorking: true,         // the dim working count beside the needs-you count
   herdrNames: false,         // Herdr agents named by workspace and tab, not their own title (others keep their title)
+  quietInHerdr: false,       // no toast for agents of a Herdr session whose window is in front (Herdr shows its own pop-ups)
   details: "transcripts",    // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
   launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own
 }
@@ -30,6 +31,7 @@ var SAFE = {
   refreshUsage: "never",
   showWorking: true,
   herdrNames: false,
+  quietInHerdr: false,
   details: "earmark",
   launchCommand: []
 }
@@ -63,6 +65,17 @@ function parse(text) {
     else out.problems.push(k + ": not a valid value (using " + JSON.stringify(DEFAULTS[k]) + ")")
   }
   return out
+}
+
+// The file's text read (null = no file) -> what the service runs on. A
+// broken file keeps what was last read well; at start-up (nothing read
+// well yet) it runs on the safe defaults, never on full ones.
+// Returns { settings, extra, error, read }.
+function apply(text, current, currentExtra, readBefore) {
+  var r = parse(text)
+  if (r.problems.length)
+    return { settings: readBefore ? current : safe(), extra: currentExtra || {}, error: r.problems.join("; "), read: !!readBefore }
+  return { settings: r.settings, extra: r.extra, error: "", read: true }
 }
 
 // What a save writes: the settings that differ from the defaults, plus the

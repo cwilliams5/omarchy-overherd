@@ -27,6 +27,7 @@ Item {
   property bool readRequests: true
   property bool detailsWanted: false
   property var detailsFor: []                // [{ sessionId, cwd }] Grok agents in Herdr
+  property var skipPids: ({})                // pid -> true: runs under a Herdr server (Herdr's row covers it)
 
   property var sessions: []                  // [{ sessionId, pid, cwd, status, title, request }]
   property var details: ({})                 // session id -> { model, effort, percent }
@@ -37,6 +38,12 @@ Item {
   readonly property int busyMs: 2000         // ...or this often while it keeps changing
   readonly property int eventsTail: 8192
   readonly property int updatesTail: 65536
+
+  // The panel opened: a Grok killed without its registry being rewritten
+  // drops here (its pid is gone or reused).
+  function recheck() {
+    for (var i = 0; i < live.count; i++) { var d = live.objectAt(i); if (d) d.stat.reload() }
+  }
 
   function sessionDir(cwd, sid) {
     var f = Model.grokFolder(cwd)
@@ -84,7 +91,7 @@ Item {
   // the merge, by session id).
   Instantiator {
     id: live
-    model: ScriptModel { values: root.active; objectProp: "sessionId" }
+    model: ScriptModel { values: root.active.filter(function(g) { return !root.skipPids[g.pid] }); objectProp: "sessionId" }
     onObjectRemoved: collectSoon.restart()
     delegate: QtObject {
       id: s
@@ -105,7 +112,11 @@ Item {
       property FileView stat: FileView {
         path: Model.isPid(s.pid) ? "/proc/" + s.pid + "/stat" : ""
         printErrors: false
-        onLoaded: { s.alive = Model.procStartOf(text()) === s.modelData.pidStart; if (s.alive) s.readEvents() }
+        onLoaded: {
+          var was = s.alive
+          s.alive = Model.procStartOf(text()) === s.modelData.pidStart
+          if (s.alive && !was) s.readEvents()      // newly found: its state; a recheck that finds it still alive reads nothing
+        }
         onLoadFailed: function(err) { s.alive = false }
       }
       // Changes only, never loaded: a turn writes many lines a second.

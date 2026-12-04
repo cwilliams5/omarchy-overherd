@@ -25,6 +25,10 @@ Item {
   property bool readTranscripts: true
   property bool detailsWanted: false
   property var detailsFor: []                // thread ids of Codex agents in Herdr
+  // Windows owned by a process with a `codex` descendant (overherd-jump
+  // where): only those count, so another program's title can't pose as Codex.
+  property var owned: []
+  signal unverified()                        // a Codex-titled window not in `owned`: look again
 
   property var windows: []                   // [{ address, status, name, folder, threadId }]
   property var details: ({})                 // thread id -> { model, effort, percent }
@@ -33,35 +37,29 @@ Item {
 
   // Thread names -> ids: tells an idle Codex title from any "a | b" title.
   property var names: ({})
+  property bool installed: false             // Codex has kept a thread index: watch window titles
   FileView {
     path: root.codexDir !== "" ? root.codexDir + "/session_index.jsonl" : ""
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: { var t = text(); root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); collectSoon.restart() }
+    onLoaded: { var t = text(); root.installed = true; root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); collectSoon.restart() }
   }
+  property var asked: ({})                   // addresses already reported as unverified
 
   function collect() {
-    var list = []
-    var tops = Hyprland.toplevels.values
-    for (var i = 0; i < tops.length && list.length < 50; i++) {
-      var t = tops[i]
-      var c = Model.codexTitle(String(t.title || ""), names)
-      if (!c) continue
-      var addr = String(t.address || "")
-      if (addr.indexOf("0x") !== 0) addr = "0x" + addr
-      if (!/^0x[0-9a-fA-F]{1,16}$/.test(addr)) continue
-      list.push({ address: addr, status: c.status, name: c.name, folder: c.folder,
-                  threadId: Object.prototype.hasOwnProperty.call(names, c.name) ? names[c.name] : "" })
-    }
-    list.sort(function(a, b) { return a.address < b.address ? -1 : (a.address > b.address ? 1 : 0) })
-    if (JSON.stringify(list) === JSON.stringify(windows)) return
-    windows = list
+    var r = Model.codexWindowsOf(Hyprland.toplevels.values, names, owned)
+    var fresh = r.unverified.filter(function(a) { return !asked[a] })
+    fresh.forEach(function(a) { asked[a] = true })
+    if (fresh.length) unverified()
+    if (JSON.stringify(r.windows) === JSON.stringify(windows)) return
+    windows = r.windows
     windowsUpdated()
   }
   Timer { id: collectSoon; interval: 80; onTriggered: root.collect() }
+  onOwnedChanged: { asked = ({}); collectSoon.restart() }
   Instantiator {
-    model: root.codexDir !== "" ? Hyprland.toplevels : null
+    model: root.installed ? Hyprland.toplevels : null
     delegate: QtObject {
       required property var modelData
       readonly property string title: modelData ? String(modelData.title || "") : ""

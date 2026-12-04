@@ -1,0 +1,458 @@
+[
+  {
+    "name": "transcripts-gate-tails",
+    "file": "src/ClaudeSessions.qml",
+    "find": "    if (!readTranscripts) return\n    var add",
+    "replace": "    var add",
+    "why": "Claude transcripts read with Read agent transcripts off",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "transcripts-gate-request",
+    "file": "src/ClaudeSessions.qml",
+    "find": "root.readRequests && root.readTranscripts) {",
+    "replace": "root.readRequests) {",
+    "why": "a waiting Claude's request read with transcripts off",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "stale-claude-pid",
+    "file": "src/Model.js",
+    "find": "  if (procStartOf(statText) !== String(d.procStart)) return null\n",
+    "replace": "",
+    "why": "a crashed Claude's leftover file counts as a live session",
+    "suites": [
+      "model",
+      "claude"
+    ]
+  },
+  {
+    "name": "stale-grok-pid",
+    "file": "src/GrokSessions.qml",
+    "find": "s.alive = Model.procStartOf(text()) === s.modelData.pidStart",
+    "replace": "s.alive = true",
+    "why": "a Grok registry entry with a reused pid counts as live",
+    "suites": [
+      "grok"
+    ]
+  },
+  {
+    "name": "finished-guessed",
+    "file": "src/Model.js",
+    "find": "    if (s === false || was) { next[a.key] = true; return }",
+    "replace": "    if (s !== true || was) { next[a.key] = true; return }",
+    "why": "can't tell whether it's on screen becomes 'not on screen'",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "finished-not-cleared-by-jump",
+    "file": "src/Model.js",
+    "find": "    if (jumped && jumped[a.key]) return\n",
+    "replace": "",
+    "why": "jumping to a finished agent doesn't mark it seen",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "status-subscription-snapshot",
+    "file": "src/HerdrSession.qml",
+    "find": "        if (m.id === \"agents\" && m.result && m.result.type === \"subscription_started\") { snapDebounce.restart(); return }\n",
+    "replace": "",
+    "why": "a status change before the status subscription starts is lost",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "new-agent-toast",
+    "file": "src/Model.js",
+    "find": "    if (was === undefined) continue          // new to us: no toast for what was already so\n",
+    "replace": "",
+    "why": "a toast for every agent already blocked when the shell starts",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "grok-blocked-as-working",
+    "file": "src/Model.js",
+    "find": "    if (t === \"permission_requested\") return \"blocked\"\n",
+    "replace": "",
+    "why": "a Grok waiting on a permission shows as working",
+    "suites": [
+      "model",
+      "grok"
+    ]
+  },
+  {
+    "name": "codex-idle-any-title",
+    "file": "src/Model.js",
+    "find": "  if (m && knownNames && Object.prototype.hasOwnProperty.call(knownNames, clean(m[1])))",
+    "replace": "  if (m)",
+    "why": "any 'a | b' window title becomes an idle Codex",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "grok-in-herdr-twice",
+    "file": "src/Model.js",
+    "find": "    if (!g || herdrSids[String(g.sessionId).toLowerCase()] || (inside && inside[g.pid])) return",
+    "replace": "    if (!g || (inside && inside[g.pid])) return",
+    "why": "a Grok Herdr reports by session id is listed twice",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "safe-reads-transcripts",
+    "file": "src/Settings.js",
+    "find": "  readTranscripts: false,\n",
+    "replace": "  readTranscripts: true,\n",
+    "why": "a broken settings file at start-up still reads transcripts",
+    "suites": [
+      "settings"
+    ]
+  },
+  {
+    "name": "safe-startup-full-defaults",
+    "file": "src/Settings.js",
+    "find": "settings: readBefore ? current : safe(),",
+    "replace": "settings: readBefore ? current : defaults(),",
+    "why": "a broken file at start-up runs on full defaults",
+    "suites": [
+      "settings"
+    ]
+  },
+  {
+    "name": "unknown-keys-dropped",
+    "file": "src/Settings.js",
+    "find": "    if (!(k in DEFAULTS)) { out.extra[k] = data[k]; continue }",
+    "replace": "    if (!(k in DEFAULTS)) continue",
+    "why": "a save drops keys Overherd doesn't know",
+    "suites": [
+      "settings",
+      "widget"
+    ]
+  },
+  {
+    "name": "save-over-broken-file",
+    "file": "src/Service.qml",
+    "find": "    if (settingsError !== \"\") return false\n    settingsCheck.reload()",
+    "replace": "    settingsCheck.reload()",
+    "why": "a click saves over a settings file that couldn't be read",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "earmark-mode-reads-transcript",
+    "file": "src/Model.js",
+    "find": "  if (mode !== \"transcripts\" || !fromTranscript) return \"\"",
+    "replace": "  if (!fromTranscript) return \"\"",
+    "why": "Earmark mode shows transcript details",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "jump-window-address-unchecked",
+    "file": "bin/overherd-jump",
+    "find": "    if not ADDRESS.match(address):\n        return out(ok=False, error=\"bad arguments\")\n    if not any(",
+    "replace": "    if not any(",
+    "why": "a malformed window address reaches hyprctl",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "jump-pid-unchecked",
+    "file": "bin/overherd-jump",
+    "find": "if not re.match(r\"^[0-9]{2,7}$\", pid_text) or len(label) > 200",
+    "replace": "if len(label) > 200",
+    "why": "a malformed pid is accepted",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "plain-text-clean",
+    "file": "src/Model.js",
+    "find": "  var t = String(s).replace(/[\\u0000-\\u001f",
+    "replace": "  var t = String(s).replace(/[\\u0001-\\u0001",
+    "why": "control characters and newlines reach the UI and notifications",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "plain-text-widget",
+    "file": "src/BarWidget.qml",
+    "find": "        text: rowItem.texts.name\n",
+    "replace": "        text: rowItem.texts.name\n        textFormat: Text.AutoText\n",
+    "why": "an agent's title rendered as rich text",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "usage-updater-always",
+    "file": "src/Service.qml",
+    "find": "(settings.refreshUsage === \"auto\" && !builtinAgentsOnBar)",
+    "replace": "(settings.refreshUsage === \"auto\")",
+    "why": "Omarchy's usage updater runs twice when its own widget is on the bar",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "grok-request-ungated",
+    "file": "src/GrokSessions.qml",
+    "find": "        if (!root.readTranscripts || !root.readRequests || dir === \"\" || upd.running) return",
+    "replace": "        if (!root.readRequests || dir === \"\" || upd.running) return",
+    "why": "a blocked Grok's updates.jsonl read with transcripts off",
+    "suites": [
+      "grok"
+    ]
+  },
+  {
+    "name": "pane-id-unchecked",
+    "file": "src/Model.js",
+    "find": "    if (!a || !isPaneId(a.pane_id)) continue\n",
+    "replace": "    if (!a) continue\n",
+    "why": "a pane id that isn't Herdr's shape reaches the jump's argv",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "claude-crash-recheck",
+    "file": "src/ClaudeSessions.qml",
+    "find": "      if (d) d.checkProc()\n",
+    "replace": "",
+    "why": "a crashed Claude stays until its file changes (a panel open doesn't recheck)",
+    "suites": [
+      "claude"
+    ]
+  },
+  {
+    "name": "r1-socket-watch",
+    "file": "src/Service.qml",
+    "find": "      onFileChanged: { relistSoon.restart(); root.reconnect(modelData.socket) }",
+    "replace": "      onFileChanged: {}",
+    "why": "started before Herdr's server, Overherd never connects",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "r2-herdr-not-derived",
+    "file": "src/Model.js",
+    "find": "    if (!a || a.status !== \"idle\") return",
+    "replace": "    if (!a || a.status !== \"idle\" || a.source === \"herdr\") return",
+    "why": "Herdr's active-tab agent finishing with no client: no finished",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "r3-inside-by-session-only",
+    "file": "src/Model.js",
+    "find": "    if (!s || used[s.sessionId] || (inside && inside[s.pid])) return",
+    "replace": "    if (!s || used[s.sessionId]) return",
+    "why": "a Claude in Herdr without a session id counted twice",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "r4-no-focus-events",
+    "file": "src/Model.js",
+    "find": "                       \"pane.focused\", \"tab.focused\", \"workspace.focused\"]",
+    "replace": "                       ]",
+    "why": "Herdr's focused pane goes stale after a tab switch",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r4-herdr-any-window",
+    "file": "src/Model.js",
+    "find": "    if (((c.clients || {})[a.session || \"\"] || []).indexOf(active) >= 0) return true",
+    "replace": "    return true",
+    "why": "any window counts as Herdr's (an editor titled like the workspace)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r5-no-window-is-off-screen",
+    "file": "src/Model.js",
+    "find": "  if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell",
+    "replace": "  if (ws.length === 0) return false",
+    "why": "tmux/zellij: a confident 'not on screen', a false finished every turn",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r6-markup-body",
+    "file": "src/Model.js",
+    "find": "  return { head: head, body: body.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\") }",
+    "replace": "  return { head: head, body: body }",
+    "why": "an agent's question becomes live markup in a toast",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r6-dash-head",
+    "file": "src/Model.js",
+    "find": "  if (head.charAt(0) === \"-\") head = \"\\u2009\" + head\n",
+    "replace": "",
+    "why": "a title starting with an option rewrites or drops the toast",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r8-grok-in-herdr-watched",
+    "file": "src/GrokSessions.qml",
+    "find": "values: root.active.filter(function(g) { return !root.skipPids[g.pid] })",
+    "replace": "values: root.active",
+    "why": "a Grok in Herdr also watched (tails every 2 s for nothing)",
+    "suites": [
+      "grok"
+    ]
+  },
+  {
+    "name": "r9-stale-snapshot",
+    "file": "src/HerdrSession.qml",
+    "find": "    if (snapProc.running) snapAgain = true\n",
+    "replace": "",
+    "why": "a status change during a snapshot is undone by it",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "r10-codex-unowned",
+    "file": "src/Model.js",
+    "find": "    if (own.indexOf(addr) < 0) { unverified.push(addr); return }\n",
+    "replace": "",
+    "why": "a web page's title poses as a Codex",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r11-grok-no-recheck",
+    "file": "src/GrokSessions.qml",
+    "find": "    for (var i = 0; i < live.count; i++) { var d = live.objectAt(i); if (d) d.stat.reload() }",
+    "replace": "",
+    "why": "a killed Grok stays until its registry changes",
+    "suites": [
+      "grok"
+    ]
+  },
+  {
+    "name": "r12-agents-kept",
+    "file": "src/HerdrSession.qml",
+    "find": "        if (root.agents.length) { root.agents = []; root.agentsUpdated() }\n",
+    "replace": "",
+    "why": "a stopped server's agents stay in the count",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "r13-no-backoff",
+    "file": "src/HerdrSession.qml",
+    "find": "    function next() { var d = delay; delay = Math.min(delay * 2, 60000); return d }",
+    "replace": "    function next() { return 1 }",
+    "why": "reconnects retry at once, forever",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "r14-agents-named-anywhere",
+    "file": "src/Model.js",
+    "find": "  return !!d && typeof d === \"object\" && has(d.bar, 0)",
+    "replace": "  return !!d && typeof d === \"object\" && has(d, 0)",
+    "why": "the built-in named anywhere counts as on the bar",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "r17-background-sessions",
+    "file": "src/Model.js",
+    "find": "  if (typeof d.kind === \"string\" && d.kind !== \"\" && d.kind !== \"interactive\") return null\n",
+    "replace": "",
+    "why": "background Claude sessions become rows",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "toast-switch-blocked",
+    "file": "src/Model.js",
+    "find": "  if (status === \"blocked\" && s.notifyBlocked !== true) return false\n",
+    "replace": "",
+    "why": "needs-you toasts switched off still sent",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "toast-switch-done",
+    "file": "src/Model.js",
+    "find": "  if (status === \"done\" && s.notifyDone !== true) return false\n",
+    "replace": "",
+    "why": "finished toasts switched off still sent",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "toast-on-screen",
+    "file": "src/Model.js",
+    "find": "  if (onScreenOf(a, f) === true) return false\n",
+    "replace": "",
+    "why": "a toast for an agent already in front of the user",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "toast-quiet-ignored",
+    "file": "src/Model.js",
+    "find": "  if (a.source === \"herdr\" && s.quietInHerdr === true",
+    "replace": "  if (false && a.source === \"herdr\" && s.quietInHerdr === true",
+    "why": "Quiet while Herdr is in front ignored",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "request-reread",
+    "file": "src/ClaudeSessions.qml",
+    "find": "          if (root.requestRead[r.sessionId] !== key) {",
+    "replace": "          if (true) {",
+    "why": "a waiting session's request re-read on every re-evaluation",
+    "suites": [
+      "widget"
+    ]
+  }
+]

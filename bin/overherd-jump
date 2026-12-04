@@ -12,6 +12,12 @@ panel, the bar, a notification) or a bound key, never on its own.
       shows <title>, the agent's own title).
   overherd-jump window <address>
       A Codex outside Herdr (found by its window's title): focus that window.
+  overherd-jump where [<pid>...]
+      Read-only, for the service: the windows of attached Herdr clients by
+      session; for each pid, whether it runs under a Herdr server and the
+      windows its terminal owns; the windows owned by a `codex` process. The
+      same process-tree walk the jump acts on, so "on screen" means "the
+      window the jump would focus is the active one".
 
 Every argument is checked against a strict pattern, every command runs as an
 argument list (no shell), and hyprctl and herdr run under a timeout. Prints
@@ -169,6 +175,51 @@ def herdr_clients(session):
     return pids
 
 
+def where(pid_args):
+    pids = [int(p) for p in pid_args if re.match(r"^[0-9]{2,7}$", p)][:200]
+    if len(pids) != len(pid_args):
+        return out(ok=False, error="bad arguments")
+    cls = clients()
+    home = os.environ.get("HOME", "")
+    servers, client_pids, codex_pids = set(), [], []
+    for p in os.listdir("/proc"):
+        if not p.isdigit():
+            continue
+        name = comm(p)
+        if name == "herdr":
+            if env_of(p).get("HOME", "") != home:
+                continue
+            a = argv_of(p)
+            if a[1:2] == ["server"]:
+                servers.add(int(p))
+            elif is_client(a):
+                client_pids.append(int(p))
+        elif name == "codex":
+            codex_pids.append(int(p))
+    attached = {}
+    for cp in client_pids:
+        session = client_session(cp)
+        if session != "?":
+            attached.setdefault(session, []).extend(w["address"] for w in windows_of(cp, cls))
+
+    def under_server(pid):
+        for _ in range(64):
+            if pid <= 1:
+                return False
+            if pid in servers:
+                return True
+            pid = ppid(pid)
+        return False
+
+    info = {}
+    for pid in pids:
+        inside = under_server(pid)
+        ws = [] if inside else windows_of(pid, cls)
+        info[str(pid)] = {"herdr": inside, "windows": [w["address"] for w in ws]}
+    codex = sorted({w["address"] for cp in codex_pids for w in windows_of(cp, cls)})
+    return out(ok=True, clients=attached, pids=info, codex=codex)
+
+
 def herdr_env(socket):
     env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
     env["HERDR_SOCKET_PATH"] = socket
@@ -248,6 +299,8 @@ def main(argv):
         return jump_pid(argv[1], argv[2] if len(argv) == 3 else "")
     if len(argv) == 2 and argv[0] == "window":
         return jump_window(argv[1])
+    if len(argv) >= 1 and argv[0] == "where":
+        return where(argv[1:])
     print(__doc__, file=sys.stderr)
     return 2
 

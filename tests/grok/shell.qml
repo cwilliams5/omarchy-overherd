@@ -20,5 +20,7 @@ ShellRoot {
     target: "test"
     function setRead(on: bool): string { g.readTranscripts = on; return "ok" }
     function setDetails(on: bool): string { g.detailsWanted = on; return "ok" }
+    function skip(pid: int): string { var m = {}; if (pid > 0) m[pid] = true; g.skipPids = m; return "ok" }
+    function recheck(): string { g.recheck(); return "ok" }
   }
 }

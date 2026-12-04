@@ -41,6 +41,10 @@ Item {
   }
   onReadRequestsChanged: if (readRequests) recheck()
 
+  // Session id -> the wait whose request was read ("<id>@<statusUpdatedAt>"),
+  // kept here rather than per file so a rebuilt delegate doesn't read again.
+  property var requestRead: ({})
+
   readonly property int maxFileBytes: 65536
   readonly property int tailBytes: 262144     // the waiting request: the end of the transcript only
 
@@ -167,7 +171,6 @@ Item {
       required property string filePath
       readonly property int pid: /^[0-9]+\.json$/.test(fileName) ? Number(fileName.slice(0, -5)) : 0
       property var record: null
-      property string lastRequestKey: ""
       property bool fileReady: false        // FileView's text() is current
       property bool statReady: false
 
@@ -187,25 +190,27 @@ Item {
         collectSoon.restart()
         if (r && r.status === "waiting" && root.readRequests && root.readTranscripts) {
           var key = r.sessionId + "@" + r.statusUpdatedAt
-          if (key !== lastRequestKey) {
-            lastRequestKey = key
+          if (root.requestRead[r.sessionId] !== key) {
+            root.requestRead[r.sessionId] = key
             var p = Model.transcriptPath(root.claudeDir, r.cwd, r.sessionId)
             if (p !== "") { tail.sid = r.sessionId; tail.command = ["tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
           }
-        } else {
-          lastRequestKey = ""
+        } else if (r) {
+          delete root.requestRead[r.sessionId]   // not waiting (or reading off): its next wait is read
         }
       }
 
       property FileView file: FileView {
         path: Model.isPid(entry.pid) ? entry.filePath : ""
         watchChanges: true
+        printErrors: false
         onFileChanged: { entry.fileReady = false; reload() }
         onLoaded: { entry.fileReady = true; entry.checkProc() }
         onLoadFailed: function(err) { entry.fileReady = false; entry.record = null; collectSoon.restart() }
       }
       property FileView stat: FileView {
         path: ""
+        printErrors: false
         onLoaded: { entry.statReady = true; entry.evaluate() }
         onLoadFailed: function(err) { entry.statReady = false; entry.record = null; collectSoon.restart() }   // the process is gone
       }

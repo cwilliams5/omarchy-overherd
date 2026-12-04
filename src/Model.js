@@ -48,7 +48,9 @@ function eventName(raw) {
 // its agents, so it would take a snapshot on nearly every status change.
 var SNAPSHOT_EVENTS = ["pane.created", "pane.closed", "pane.exited", "pane.agent_detected", "pane.moved",
                        "workspace.created", "workspace.closed", "workspace.renamed",
-                       "tab.created", "tab.closed", "tab.renamed", "tab.moved"]
+                       "tab.created", "tab.closed", "tab.renamed", "tab.moved",
+                       // Focus moved: which pane Herdr shows decides "on screen".
+                       "pane.focused", "tab.focused", "workspace.focused"]
 function needsSnapshot(name) { return SNAPSHOT_EVENTS.indexOf(eventName(name)) >= 0 }
 
 // The global subscriptions (one connection) and the per-pane status ones.
@@ -129,6 +131,8 @@ function claudeSession(fileText, statText) {
   if (procStartOf(statText) !== String(d.procStart)) return null
   var status = ["busy", "waiting", "idle"].indexOf(d.status) >= 0 ? d.status : (d.status === "shell" ? "idle" : "")
   if (status === "") return null
+  // Background, daemon and daemon-worker sessions have no terminal to go to.
+  if (typeof d.kind === "string" && d.kind !== "" && d.kind !== "interactive") return null
   return {
     pid: pid,
     sessionId: d.sessionId.toLowerCase(),
@@ -468,6 +472,40 @@ function codexDetails(tail, catalog) {
 
 // --------------------------------------------------- is it on screen?
 
+// Is the agent in front of the user: true, false, or null (can't tell)? One
+// rule for every source: the window the jump would focus is the active one,
+// and for a Herdr agent, it's the pane Herdr shows. `ctx` (the service's):
+//   activeAddress  the active window ("0x..."), "" for none
+//   titles         window address -> its title, now
+//   clients        Herdr session name ("" = default) -> windows of its
+//                  attached clients (`overherd-jump where`)
+//   clientsFresh   `clients` was read just now (a client can attach inside
+//                  an existing window without a window event)
+//   pids           pid -> { herdr, windows }: runs under a Herdr server; the
+//                  windows its terminal owns (`overherd-jump where`)
+function onScreenOf(a, ctx) {
+  var c = ctx || {}
+  if (!a) return false
+  var active = c.activeAddress || ""
+  if (a.source === "herdr") {
+    if (!a.focused) return false                 // Herdr shows another pane
+    if (((c.clients || {})[a.session || ""] || []).indexOf(active) >= 0) return true
+    return c.clientsFresh ? false : null
+  }
+  if (a.source === "codex") return active !== "" && active === a.address
+  var info = (c.pids || {})[String(a.pid)]
+  if (!info) return null                          // not looked up yet
+  var ws = Array.isArray(info.windows) ? info.windows : []
+  if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell
+  if (ws.indexOf(active) < 0) return false
+  if (ws.length === 1) return true
+  // One terminal, several windows (a single-instance terminal): the one that
+  // shows the agent's own title.
+  var t = c.titles || {}
+  if (titleShows(t[active] || "", a.title)) return true
+  return ws.some(function(w) { return titleShows(t[w] || "", a.title) }) ? false : null
+}
+
 // Does a window title show this agent? Claude and Grok put their own title
 // in the terminal title (Grok shortens it with "…"); a spinner may lead.
 function titleShows(windowTitle, agentTitle) {
@@ -534,6 +572,52 @@ function notifyText(a, kind, opts) {
   return { head: r.name + " finished", body: other }
 }
 
+// A toast for this agent's new status? Not when that kind is switched off,
+// not for an agent already in front of the user, and with quietInHerdr not
+// for agents of a Herdr session whose window is in front (Herdr shows its
+// own pop-ups there). `facts` as for onScreenOf.
+function shouldToast(a, status, settings, facts) {
+  var s = settings || {}, f = facts || {}
+  if (!a) return false
+  if (status === "blocked" && s.notifyBlocked !== true) return false
+  if (status === "done" && s.notifyDone !== true) return false
+  if (onScreenOf(a, f) === true) return false
+  if (a.source === "herdr" && s.quietInHerdr === true
+      && ((f.clients || {})[a.session || ""] || []).indexOf(f.activeAddress || "") >= 0) return false
+  return true
+}
+
+// CodexWindows' rows from Hyprland's windows: a title that is Codex's
+// (codexTitle) on a window a `codex` process owns (`owned`, from
+// overherd-jump where). Returns { windows, unverified: [addresses with a
+// Codex title not known to be Codex's] }.
+function codexWindowsOf(tops, names, owned) {
+  var list = [], unverified = []
+  var own = Array.isArray(owned) ? owned : []
+  ;(tops || []).forEach(function(t) {
+    if (!t || list.length >= 50) return
+    var c = codexTitle(String(t.title || ""), names)
+    if (!c) return
+    var addr = String(t.address || "")
+    if (addr.indexOf("0x") !== 0) addr = "0x" + addr
+    if (!/^0x[0-9a-fA-F]{1,16}$/.test(addr)) return
+    if (own.indexOf(addr) < 0) { unverified.push(addr); return }
+    list.push({ address: addr, status: c.status, name: c.name, folder: c.folder,
+                threadId: names && Object.prototype.hasOwnProperty.call(names, c.name) ? names[c.name] : "" })
+  })
+  list.sort(function(a, b) { return a.address < b.address ? -1 : (a.address > b.address ? 1 : 0) })
+  return { windows: list, unverified: unverified }
+}
+
+// What reaches omarchy-notification-send: Omarchy renders a toast's body as
+// markup (a link in an agent's question would be live), and reads a
+// headline that starts with an option (`--app-name=...`) as that option.
+function toastText(n) {
+  var head = String(n && n.head || ""), body = String(n && n.body || "")
+  if (head.charAt(0) === "-") head = "\u2009" + head
+  return { head: head, body: body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+}
+
 // ------------------------------------------------------------- the merge
 
 // Herdr's agents plus Claude's sessions -> one list. A Claude session Herdr
@@ -544,7 +628,10 @@ function notifyText(a, kind, opts) {
 // `grok`: GrokSessions' sessions (those Herdr also reports, by session id,
 // are Herdr's rows); `codex`: CodexWindows' windows (outside Herdr by
 // construction: a Codex in Herdr titles Herdr's pane, not a window).
-function mergeAgents(herdr, claude, requests, titles, grok, codex) {
+// `inside` maps pid -> true for agents whose process runs under a Herdr
+// server: Herdr's rows cover them even when Herdr has no session id to join
+// by (its official integration isn't installed).
+function mergeAgents(herdr, claude, requests, titles, grok, codex, inside) {
   var bySid = {}
   ;(claude || []).forEach(function(s) { if (s && s.sessionId) bySid[s.sessionId] = s })
   var used = {}
@@ -563,7 +650,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
     return r
   })
   ;(claude || []).forEach(function(s) {
-    if (!s || used[s.sessionId]) return
+    if (!s || used[s.sessionId] || (inside && inside[s.pid])) return
     out.push({
       key: "claude/" + s.sessionId,
       source: "claude",
@@ -586,7 +673,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
   var herdrSids = {}
   ;(herdr || []).forEach(function(a) { if (a.sessionId) herdrSids[a.sessionId] = true })
   ;(grok || []).forEach(function(g) {
-    if (!g || herdrSids[String(g.sessionId).toLowerCase()]) return
+    if (!g || herdrSids[String(g.sessionId).toLowerCase()] || (inside && inside[g.pid])) return
     out.push({
       key: "grok/" + g.sessionId, source: "grok", session: "", paneId: "", workspace: "", tab: "", agent: "grok",
       status: g.status === "working" || g.status === "blocked" || g.status === "idle" ? g.status : "unknown",
@@ -607,9 +694,12 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
 
 function shallow(o) { var r = {}; for (var k in o) r[k] = o[k]; return r }
 
-// Agents outside Herdr have no "finished, not seen" of their own: one that
-// goes from working to idle while it isn't on screen counts as done until
-// it's seen (on screen, or jumped to) or works again. `shown(a)` answers
+// "Finished, not seen", derived: an agent that goes from working to idle
+// while it isn't on screen counts as done until it's seen (on screen, or
+// jumped to) or works again. Agents outside Herdr have no done of their own;
+// a Herdr agent in Herdr's active tab finishes as idle when no client is
+// attached (Herdr counts its active tab as seen), so it's derived for them
+// too (Herdr's own done passes through untouched). `shown(a)` answers
 // true, false, or null when it can't tell (a Claude or Grok whose own title
 // isn't known: their window is recognised by it). Can't tell is never "not
 // on screen": the candidate waits (`pending`, key -> since when, ms) up to
@@ -620,7 +710,7 @@ function deriveDone(list, lastRaw, unseen, pending, jumped, shown, now, waitMs) 
   var next = {}, wait = {}
   var limit = waitMs || 10000
   ;(list || []).forEach(function(a) {
-    if (!a || a.source === "herdr" || a.status !== "idle") return
+    if (!a || a.status !== "idle") return
     var was = !!(unseen && unseen[a.key])
     var since = pending && pending[a.key] ? pending[a.key] : 0
     var fresh = lastRaw && lastRaw[a.key] === "working"
@@ -682,6 +772,21 @@ function transitions(before, after) {
 }
 
 // ------------------------------------------------------------------ usage
+
+// Is Omarchy's own Agents widget (omarchy.agents) on a bar? shell.json's bar
+// layout, not a text match (the id can appear elsewhere, a disabled list).
+function builtinAgentsOnBar(text) {
+  var d
+  try { d = JSON.parse(text) } catch (e) { return false }
+  function has(o, depth) {
+    if (!o || typeof o !== "object" || depth > 8) return false
+    if (Array.isArray(o)) return o.some(function(x) { return has(x, depth + 1) })
+    if (o.id === "omarchy.agents") return true
+    for (var k in o) if (has(o[k], depth + 1)) return true
+    return false
+  }
+  return !!d && typeof d === "object" && has(d.bar, 0)
+}
 
 // One Omarchy usage record -> compact bars. `percent` in a record is a
 // fraction of the allowance used (0..1), as Omarchy's own panel reads it.

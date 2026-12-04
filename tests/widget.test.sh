@@ -87,7 +87,9 @@ EOF
 for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$CALLS" > "$D/bin/$c"
 done
-printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$CALLS" > "$D/bin/hyprctl"
+# One window, owned by this script: the terminal the stand-in Claude and Grok
+# (its children) run in, as `overherd-jump where` and the jump find it.
+printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1}]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$$" "$CALLS" > "$D/bin/hyprctl"
 # tail: every transcript read is logged, then the real tail runs.
 TAILS=$D/tails.txt; : > "$TAILS"
 printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"
@@ -97,19 +99,6 @@ chmod +x "$D/bin/"*
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[]}' > "$H/.config/omarchy/shell.json"
 echo '{"schemaVersion":1,"ready":true,"name":"Claude","limitsStale":false,"limits":[{"label":"Weekly (7-day)","percent":0.42,"resetsAt":"2099-01-01T00:00:00Z"},{"label":"Fable Weekly","percent":0.2,"resetsAt":"2099-01-01T00:00:00Z"}]}' \
   > "$H/.local/state/omarchy/agents/usage/claude.json"
-
-# ---- a throwaway Herdr server with one agent, blocked
-"${ENVV[@]}" herdr server >> "$D/server.log" 2>&1 &
-SPID=$!
-for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && break; sleep 0.1; done
-E herdr workspace create --cwd "$H" --label alpha >/dev/null
-P1=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][0]["pane_id"])')
-E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
-E herdr workspace create --cwd "$H" --label bravo >/dev/null
-P2=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][1]["pane_id"])')
-E herdr pane report-agent --source test --agent codex --state working "$P2" >/dev/null
-
-E herdr pane report-metadata "$P1" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_effort=xh --token earmark_ctx_1=43% >/dev/null   # ids before options (Herdr 0.9.5)
 
 # ---- a Claude session outside Herdr, waiting on a permission prompt
 sleep 600 > /dev/null 2>&1 < /dev/null & CPID=$!; PIDS+=("$CPID")
@@ -166,12 +155,29 @@ ShellRoot {
     function toggle(key: string): string { return svc.saveSetting(key, svc.setting(key) !== true) ? "saved" : "refused" }
     function usage(): string { return JSON.stringify(svc.usage) }
     function settingsError(): string { return svc.settingsError }
+    function runUpdater(): string { return String(svc.runUpdater) }
   }
 }
 EOF
 
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
+
+# ---- a throwaway Herdr server, started after the shell (as at login, where
+# Omarchy starts the shell before `herdr server`): the service must find it
+# without a panel being opened. One agent blocked, one working.
+"${ENVV[@]}" herdr server >> "$D/server.log" 2>&1 &
+SPID=$!
+for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && break; sleep 0.1; done
+E herdr workspace create --cwd "$H" --label alpha >/dev/null
+P1=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][0]["pane_id"])')
+E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
+E herdr workspace create --cwd "$H" --label bravo >/dev/null
+P2=$(E herdr pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][1]["pane_id"])')
+E herdr pane report-agent --source test --agent codex --state working "$P2" >/dev/null
+
+E herdr pane report-metadata "$P1" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_effort=xh --token earmark_ctx_1=43% >/dev/null   # ids before options (Herdr 0.9.5)
+
 
 state() { ipc io.github.cwilliams5.overherd.control state; }
 eventually 15 "the service sees the Herdr agents and the outside Claude session" \
@@ -180,8 +186,51 @@ grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys
 eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 
+agent_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key']==sys.argv[1]]; print(a[0]['status'] if a else '(none)')" "$1"; }
+# Herdr finishes its active tab's agent as idle when no client is attached
+# (it counts the active tab as seen): Overherd derives "finished, not seen".
+E herdr pane report-agent --source test --agent claude --state working "$P1" >/dev/null
+eventually 5 "(the focused pane's agent works)" '[ "$(agent_status "default/$P1")" = working ]'
+E herdr pane report-agent --source test --agent claude --state idle "$P1" >/dev/null
+eventually 5 "Herdr's active-tab agent finishing with no client attached: finished, not seen" '[ "$(agent_status "default/$P1")" = done ]'
+eventually 3 "...with a finished toast" 'grep -q "^omarchy-notification-send .*finished.*overherd-jump herdr" "$CALLS"'
+E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
+eventually 5 "(back to waiting)" '[ "$(agent_status "default/$P1")" = blocked ]'
+
+# A Claude running in a Herdr pane, with no session id for Herdr to report
+# (Herdr's own Claude integration not installed): Herdr's row only, not a
+# second "outside Herdr" one.
+E herdr pane run "$P2" "exec sleep 600" >/dev/null
+INPID=""
+for ((i = 0; i < 50; i++)); do
+  INPID=$(python3 -I -c '
+import os, sys
+server = int(sys.argv[1])
+def ppid(p):
+    try: return int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
+    except Exception: return 0
+for p in os.listdir("/proc"):
+    if not p.isdigit(): continue
+    try: argv = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+    except Exception: continue
+    if argv[:2] != [b"sleep", b"600"]: continue
+    q = int(p)
+    for _ in range(10):
+        q = ppid(q)
+        if q == server: print(p); sys.exit()
+' "$SPID"); [ -n "$INPID" ] && break; sleep 0.1
+done
+INSID=$(cat /proc/sys/kernel/random/uuid)
+if [ -n "$INPID" ]; then
+  echo "{\"pid\":$INPID,\"sessionId\":\"$INSID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-2\",\"nameSource\":\"derived\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$(awk '{sub(/.*\) /, ""); print $20}' /proc/$INPID/stat)\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$INPID.json"
+  sleep 3
+  [ "$(agent_status "claude/$INSID")" = "(none)" ] && [ "$(ipc test label)" = "2" ] \
+    && pass "a Claude inside Herdr with no session id isn't counted twice" || fail "Claude inside Herdr: $(agent_status "claude/$INSID"), label $(ipc test label)"
+  rm -f "$H/.claude/sessions/$INPID.json"
+else fail "no process started in the Herdr pane"; fi
+
 details_reads() { grep -c -- "-c 131072" "$TAILS"; }
-request_reads() { grep -c -- "-c 262144" "$TAILS"; }
+request_reads() { grep -- "-c 262144" "$TAILS" | grep -c -- "$SID.jsonl"; }   # the outside session's own transcript
 eventually 5 "panel closed: the waiting session's request is read once (256 KB tail)" '[ "$(request_reads)" = 1 ]'
 [ "$(details_reads)" = 0 ] && pass "panel closed: no transcript read for row details" || fail "details read with the panel closed: $(details_reads)"
 ipc test open >/dev/null
@@ -236,14 +285,16 @@ ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.a
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
 eventually 3 "...jumping to it marks it seen (idle again, folded away)" '[ "$(claude_status)" = idle ]'
-# With transcripts off its title isn't known, so whether it's on screen can't
-# be told: no "finished" is guessed (no notification for a session in front of you).
+# Transcripts off, its title unknown: its window is still known by the process
+# tree (overherd-jump where), and it isn't the active one, so finished holds.
+# (No window of its own, or several unnamed ones, is "can't tell": the node
+# tests cover those.)
 ipc test toggle readTranscripts >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null && break; sleep 0.1; done
 F0=$(grep -c "finished" "$CALLS")
-set_status busy; sleep 1; set_status idle; sleep 11.5
-[ "$(claude_status)" = idle ] && [ "$(grep -c "finished" "$CALLS")" = "$F0" ] \
-  && pass "transcripts off: busy -> idle outside Herdr isn't guessed finished (no notification)" || fail "transcripts off: $(claude_status), $(( $(grep -c finished "$CALLS") - F0 )) finished notifications"
+set_status busy; sleep 1; set_status idle
+eventually 5 "transcripts off: its own window isn't in front, so it's finished all the same (window by process, not title)" \
+  '[ "$(claude_status)" = done ] && [ "$(grep -c "finished" "$CALLS")" = $((F0 + 1)) ]'
 ipc test toggle readTranscripts >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
 rm -f "$H/.config/omarchy/overherd.json"
@@ -254,6 +305,10 @@ python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["waitingF
 eventually 5 "usage bars come from Omarchy's record (fraction, tick on the same clock)" \
   '[ "$(ipc test usage | python3 -I -c "import json,sys; u=json.load(sys.stdin); b=u[0][\"bars\"][0]; print(u[0][\"agent\"], b[\"percent\"], len(b[\"ticks\"]))" 2>/dev/null)" = "claude 0.42 1" ]'
 eventually 5 "Omarchy's usage updater runs (its widget isn't on the bar)" 'grep -q "^omarchy-agent-usage-update" "$CALLS"'
+echo '{"bar":{"layout":{"right":[{"id":"omarchy.agents"},{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[]}' > "$H/.config/omarchy/shell.json"
+eventually 5 "...and doesn't once Omarchy's own Agents widget is on the bar (it runs it)" '[ "$(ipc test runUpdater)" = false ]'
+echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
+eventually 5 "...named elsewhere (not on the bar) doesn't count" '[ "$(ipc test runUpdater)" = true ]'
 
 # Which row is the Herdr agent? (Rows reorder as states change: read them now.)
 ROWS=$(ipc test rows)

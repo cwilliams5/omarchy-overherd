@@ -57,4 +57,16 @@ t('safe start-up values switch nothing on', () => {
   assert.equal(safe.details, 'earmark', 'no transcript reading for row details either');
   assert.deepEqual(Object.keys(safe).sort(), Object.keys(plain(S.defaults())).sort());
 });
+t('start-up on a broken file: the safe defaults, never full ones', () => {
+  const good = plain(S.apply('{"notifyDone": false}', S.defaults(), {}, false));
+  assert.equal(good.error, ''); assert.equal(good.read, true); assert.equal(good.settings.notifyDone, false);
+  const first = plain(S.apply('{broken', S.defaults(), {}, false));
+  assert.ok(first.error !== '' && first.read === false);
+  assert.deepEqual(first.settings, plain(S.safe()), 'nothing read well yet: safe');
+  const later = plain(S.apply('{broken', good.settings, { mine: 1 }, true));
+  assert.equal(later.settings.notifyDone, false, 'broken later: keeps what was read well');
+  assert.deepEqual(later.extra, { mine: 1 });
+  assert.equal(plain(S.apply(null, S.defaults(), {}, false)).read, true, 'no file: the defaults, read');
+});
+
 console.log(`settings: ${n} groups passed`);

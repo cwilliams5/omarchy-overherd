@@ -14,7 +14,7 @@ import "Model.js" as Model
 //            closes it, and Quickshell logs every such close as a warning
 //            (a journal line per Herdr event).
 // Herdr closes a connection that sends anything after subscribing, so each
-// role keeps to its own connection. Retries back off (0.5 s doubling to 8 s)
+// role keeps to its own connection. Retries back off (0.5 s doubling to 60 s)
 // and the backoff resets only after a connection has stayed up for 10 s.
 // Never change a Socket's `connected` inside its own `error` handler: on
 // Quickshell 0.3.2 that can crash the whole shell (platform.md).
@@ -38,7 +38,7 @@ Item {
     id: b
     property int delay: 500
     property Timer stable: Timer { interval: 10000; onTriggered: b.delay = 500 }
-    function next() { var d = delay; delay = Math.min(delay * 2, 8000); return d }
+    function next() { var d = delay; delay = Math.min(delay * 2, 60000); return d }
     function up() { stable.restart() }
     function down() { stable.stop() }
   }
@@ -53,6 +53,10 @@ Item {
   }
 
   Component.onCompleted: if (wanted) life.connected = true
+  function retryNow() {
+    lifeBackoff.delay = 500
+    if (wanted && !life.connected) { lifeRetry.stop(); Qt.callLater(function() { if (!life.connected) life.connected = true }) }
+  }
   onSocketPathChanged: if (wanted && !life.connected) Qt.callLater(function() { life.connected = true })
 
   Socket {
@@ -77,6 +81,8 @@ Item {
       } else {
         lifeBackoff.down()
         root.live = false
+        // Gone: its agents with it (a server that's back takes a snapshot).
+        if (root.agents.length) { root.agents = []; root.agentsUpdated() }
         root.retryLife()
       }
     }
@@ -148,6 +154,7 @@ Item {
   }
   Backoff { id: agentsBackoff }
   Timer { id: agentsRetry; onTriggered: if (root.panes.length > 0) status.connected = true }
+  Timer { id: rejectRetry; onTriggered: root.requestSnapshot() }
 
   function setPanes(list) {
     var next = list.filter(Model.isPaneId).sort()
@@ -159,6 +166,9 @@ Item {
   }
 
   function applyStatus(ev) {
+    // A snapshot already running read Herdr before this change: take another
+    // once it lands, or it would put the old status back.
+    if (snapProc.running) snapAgain = true
     var changed = false
     var list = agents.map(function(a) {
       if (a.paneId !== ev.paneId || a.status === ev.status) return a
@@ -199,7 +209,7 @@ Item {
       }
       agentsBackoff.down()
       if (root.rebuild) { root.rebuild = false; if (root.panes.length > 0) Qt.callLater(function() { status.connected = true }); return }
-      if (root.rejected) { root.rejected = false; root.requestSnapshot(); return }   // fresh pane list, not the same one again
+      if (root.rejected) { root.rejected = false; rejectRetry.interval = agentsBackoff.next(); rejectRetry.restart(); return }   // a fresh pane list, after a backoff
       if (root.panes.length > 0 && root.wanted) { agentsRetry.interval = agentsBackoff.next(); agentsRetry.restart() }
     }
     onError: function(err) {

@@ -51,14 +51,17 @@ Panel {
   readonly property var idle: agents.filter(function(a) { return a.status === "idle" || a.status === "unknown" })
   property bool idleOpen: false
   readonly property var rows: needing.concat(working).concat(idleOpen ? idle : [])
-  property int cursor: -1
+  // The keyboard cursor follows an agent, not a row position: rows reorder
+  // as states change, and Enter must land on the agent that was picked.
+  property string cursorKey: ""
+  readonly property int cursor: { for (var i = 0; i < rows.length; i++) if (rows[i].key === cursorKey) return i; return -1 }
   property double nowMs: Date.now()
 
   readonly property var panelKeys: panel.loadedContent   // the panel's key catcher, once built (tests)
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor: the toggles, then the details choice.
-  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "quietInHerdr", "showUsage"]
   readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
   // Transcripts mode with reading off shows (and acts) as Earmark.
   readonly property string shownDetails: !readTranscripts && detailsMode === "transcripts" ? "earmark" : detailsMode
@@ -66,7 +69,7 @@ Panel {
   function showView(v) {
     view = v
     settingsCursor = -1
-    if (v === "agents") cursor = rows.length ? 0 : -1
+    if (v === "agents") cursorKey = rows.length ? rows[0].key : ""
   }
   function activateSetting() {
     var k = settingKeys[settingsCursor]
@@ -93,7 +96,7 @@ Panel {
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
   Component.onDestruction: if (opened && service) service.panelOpen(false)
-  onRowsChanged: if (cursor >= rows.length) cursor = rows.length - 1
+  onRowsChanged: if (cursorKey !== "" && cursor < 0) cursorKey = rows.length ? rows[0].key : ""   // its agent went away
 
   // Ages "waiting 4m" while the panel is open; reads nothing.
   Timer { interval: 30000; repeat: true; running: root.opened; onTriggered: root.nowMs = Date.now() }
@@ -192,11 +195,11 @@ Panel {
           return
         }
         if (dy === 0 || root.rows.length === 0) return
-        root.cursor = Math.max(0, Math.min(root.rows.length - 1, root.cursor + dy))
+        root.cursorKey = root.rows[Math.max(0, Math.min(root.rows.length - 1, root.cursor + dy))].key
       }
       onActivateRequested: {
         if (root.view === "settings") root.activateSetting()
-        else if (root.cursor >= 0 && root.cursor < root.rows.length) root.jumpTo(root.rows[root.cursor].key)
+        else if (root.cursor >= 0) root.jumpTo(root.cursorKey)
       }
       onCloseRequested: if (root.view === "settings") root.showView("agents"); else root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -249,7 +252,7 @@ Panel {
             }
           }
 
-          SettingsProblem { visible: root.view === "agents" && root.service && root.service.settingsError !== "" }
+          SettingsProblem { visible: root.view === "agents" && root.service && (root.service.settingsError !== "" || root.service.saveError !== "") }
 
           Section { width: column.width; shown: root.view === "agents"; title: "NEEDS YOU"; list: root.needing; offset: 0 }
           Section { width: column.width; shown: root.view === "agents"; title: "WORKING"; list: root.working; offset: root.needing.length }
@@ -317,7 +320,7 @@ Panel {
             visible: root.view === "settings"
             width: parent.width
             spacing: Style.space(4)
-            SettingsProblem { visible: root.service && root.service.settingsError !== "" }
+            SettingsProblem { visible: root.service && (root.service.settingsError !== "" || root.service.saveError !== "") }
 
             PanelSectionHeader { text: "ROWS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle {
@@ -364,6 +367,10 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
             SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
+            SettingToggle {
+              key: "quietInHerdr"; label: "Quiet while Herdr is in front"
+              description: "No Overherd toast for agents of the Herdr session whose window is in front: Herdr shows its own pop-ups there, if they're on (Overherd doesn't check). Off: toasts as usual, kept in Omarchy's history"
+            }
 
             PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "showUsage"; label: "Usage bars" }
@@ -393,13 +400,13 @@ Panel {
     id: rowItem
     property var agent: null
     property int row: -1
-    readonly property bool lit: root.cursor === row || hover.hovered
+    readonly property bool lit: (agent && root.cursorKey === agent.key) || hover.hovered
     readonly property var texts: root.texts(agent)
     implicitHeight: textCol.implicitHeight + Style.space(10)
     radius: Style.cornerRadius
     color: lit ? Style.selectedFillFor(root.foreground, root.accent) : "transparent"
 
-    HoverHandler { id: hover; onHoveredChanged: if (hovered) root.cursor = rowItem.row }
+    HoverHandler { id: hover; onHoveredChanged: if (hovered && rowItem.agent) root.cursorKey = rowItem.agent.key }
     TapHandler { onTapped: if (rowItem.agent) root.jumpTo(rowItem.agent.key) }
 
     Rectangle {
@@ -517,7 +524,9 @@ Panel {
     color: root.urgent
     font.family: root.fontFamily
     font.pixelSize: Style.font.bodySmall
-    text: root.service ? "Settings file has a problem (" + root.service.settingsError + "); changes aren't saved until it's fixed." : ""
+    text: !root.service ? "" : root.service.settingsError !== ""
+      ? "Settings file has a problem (" + root.service.settingsError + "); changes aren't saved until it's fixed."
+      : "Couldn't save the settings (" + root.service.saveError + "); the next change tries again."
   }
 
   component SettingToggle: Toggle {

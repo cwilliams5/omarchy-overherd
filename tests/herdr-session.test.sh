@@ -27,7 +27,12 @@ sealed_bus_start "$ROOT/tests/nested-bus.conf" || { echo "FAIL no private bus"; 
 # "${CLEANV[@]}" prog ... & so $! is the program itself.
 CLEANV=(env)
 for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE)$'); do CLEANV+=(-u "$v"); done
-CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET")
+# A `herdr` first on PATH that runs the real one, holding a snapshot's reply
+# for 1.5 s while $D/hold exists (a snapshot that read Herdr before a change).
+mkdir -p "$D/bin"; REAL_HERDR=$(command -v herdr)
+printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
+chmod +x "$D/bin/herdr"
+CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET" PATH="$D/bin:$PATH")
 clean() { "${CLEANV[@]}" "$@"; }
 H() { clean herdr "$@"; }
 start_server() {
@@ -80,9 +85,14 @@ if [ "$L0" = "$L1" ] && [ $((C1 - C0)) -le 2 ]; then echo "PASS idle: no lines a
 NOISE=$(grep -c "Socket error" "$LOG")
 if [ "$NOISE" = 0 ]; then echo "PASS no socket warnings in normal operation (journal stays quiet)"; else echo "FAIL $NOISE socket warnings in normal operation"; FAILS=$((FAILS + 1)); fi
 
+W0=$(grep -c "ServerNotFoundError" "$LOG")
 H server stop >/dev/null 2>&1; wait "$SPID" 2>/dev/null; SPID=""
 sleep 3
 if grep -q 'LIVE false' "$LOG"; then echo "PASS server gone: live false"; else echo "FAIL server gone: still live"; FAILS=$((FAILS + 1)); fi
+expect 3 "server gone: its agents go with it (no stale needs-you)" "a == []"
+sleep 5
+W1=$(grep -c "ServerNotFoundError" "$LOG")
+[ $((W1 - W0)) -le 16 ] && echo "PASS server down 8 s: $((W1 - W0)) reconnect attempts logged (backing off)" || { echo "FAIL server down 8 s: $((W1 - W0)) reconnect attempts (no backoff)"; FAILS=$((FAILS + 1)); }
 RESTARTS=$(grep -c . "$LOG")
 start_server
 H pane report-agent --source test --agent claude --state working "$(pane_of 0)" >/dev/null 2>&1
@@ -99,6 +109,20 @@ H pane report-agent --source test --agent claude --state working "$P3" >/dev/nul
 expect 5 "a new agent in the gap is found" "'$P3=working@charlie' in a"
 H pane report-agent --source test --agent claude --state blocked "$P3" >/dev/null
 expect 6 "a status change before its subscription starts isn't lost" "'$P3=blocked@charlie' in a"
+
+# A status change while a snapshot is out reading Herdr: the older snapshot
+# must not put the old status back.
+PNOW=$(pane_of 0)
+H pane report-agent --source test --agent claude --state working "$PNOW" >/dev/null
+expect 5 "(the agent works)" "any(x.startswith('$PNOW=working') for x in a)"
+SN=$(last_state | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["snapshots"])')
+touch "$D/hold"
+H workspace create --cwd "$ET" --label delta >/dev/null      # a lifecycle event: a snapshot, its reply held
+sleep 0.6                                                    # it has read Herdr (still working) and holds
+rm -f "$D/hold"                                              # (later snapshots answer at once)
+H pane report-agent --source test --agent claude --state blocked "$PNOW" >/dev/null
+expect 8 "a status change during a snapshot isn't undone by it (once every snapshot is in)" \
+  "s['snapshots'] >= $SN + 2 and any(x.startswith('$PNOW=blocked') for x in a)"
 
 for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
   SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")

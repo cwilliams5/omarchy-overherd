@@ -55,10 +55,10 @@ write_session "$A" busy "" "" "$SID_A"
 write_session "$B" busy "" "999999999"            # recorded start time is wrong: stale
 echo '{not json' > "$CD/sessions/123.json"
 
-env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u QT_QPA_PLATFORMTHEME -u CLAUDE_CONFIG_DIR \
-  DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$SH" XDG_CONFIG_HOME="$SH/.config" XDG_STATE_HOME="$SH/.local/state" \
-  XDG_DATA_HOME="$SH/.local/share" XDG_CACHE_HOME="$SH/.cache" \
-  OVERHERD_TEST_CLAUDE="$CD" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+QENV=(env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u QT_QPA_PLATFORMTHEME -u CLAUDE_CONFIG_DIR
+  DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$SH" XDG_CONFIG_HOME="$SH/.config" XDG_STATE_HOME="$SH/.local/state"
+  XDG_DATA_HOME="$SH/.local/share" XDG_CACHE_HOME="$SH/.cache")
+"${QENV[@]}" OVERHERD_TEST_CLAUDE="$CD" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 expect 10 "a live session appears; stale and broken files don't" "ss == ['$A=busy']"
 
@@ -80,8 +80,10 @@ expect 5 "a new session file appears" "sorted(ss) == sorted(['$A=idle', '$C=busy
 rm -f "$CD/sessions/$A.json"
 expect 5 "a deleted file disappears" "ss == ['$C=busy']"
 
-kill "$C"; wait "$C" 2>/dev/null; touch "$CD/sessions/$C.json"
-expect 5 "a session whose process died drops on its next file event" "ss == []"
+# A crash leaves its file untouched: it shows until a panel opens (recheck).
+kill "$C"; wait "$C" 2>/dev/null
+"${QENV[@]}" QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" --any-display call test recheck >/dev/null 2>&1
+expect 5 "a session whose process died (file untouched) drops when the panel opens" "ss == []"
 
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)

@@ -57,19 +57,14 @@ Item {
   function setting(key) { return settings[key] }
 
   function applySettingsText(text, fromStartup) {
-    var r = Settings.parse(text)
-    if (r.problems.length) {
-      settingsError = r.problems.join("; ")
-      if (!settingsRead) settings = Settings.safe()   // nothing good read yet: switch nothing on
-      settingsProblem.restart()
-    } else {
-      settingsError = ""
-      settingsProblem.stop()
-      settings = r.settings
-      settingsExtra = r.extra
-    }
+    var r = Settings.apply(text, settings, settingsExtra, settingsRead)
+    settings = r.settings
+    settingsExtra = r.extra
+    settingsError = r.error
+    if (r.error !== "") settingsProblem.restart()
+    else settingsProblem.stop()
     diskText = text === null ? "" : text
-    settingsRead = settingsRead || r.problems.length === 0
+    settingsRead = r.read
   }
 
   FileView {
@@ -101,6 +96,9 @@ Item {
     if (settingsError !== "") return false
     settingsCheck.reload()
     var now = settingsCheck.text()
+    // Read back empty while we know it has text: an editor saving in place,
+    // or the file just removed. Save nothing now (the watcher catches up).
+    if (now === "" && diskText !== "") return false
     if (now !== diskText) {                    // changed behind our back (or a replaced symlink)
       applySettingsText(now === "" ? null : now, false)
       settingsFile.path = ""
@@ -112,9 +110,11 @@ Item {
     var text = Settings.serialize(next, settingsExtra)
     settings = next
     diskText = text
+    saveError = ""
     saver.setText(text)
     return true
   }
+  property string saveError: ""             // the last write failed; the next click tries again
   FileView {
     id: saver
     path: root.settingsPath
@@ -123,12 +123,13 @@ Item {
     onSaveFailed: function(err) {
       settingsCheck.reload()
       root.applySettingsText(settingsCheck.text() || null, false)   // roll back to what's on disk
-      root.settingsError = "could not write " + root.settingsPath
+      root.saveError = "could not write " + root.settingsPath
     }
   }
 
   // ======================================================= Herdr sessions
   property var herdrSessions: []            // [{ name, socket }], running sessions only
+  property var herdrSockets: []             // [{ name, socket }], every listed session, running or not
   property string herdrSessionsDir: ""
 
   Process {
@@ -136,21 +137,25 @@ Item {
     command: ["herdr", "session", "list", "--json"]
     stdout: StdioCollector { onStreamFinished: root.readSessions(text) }
   }
-  Component.onCompleted: listSessions.running = true
+  Component.onCompleted: { listSessions.running = true; askWhere() }
 
   function readSessions(text) {
     var d = null
     try { d = JSON.parse(text) } catch (e) { return }
-    var list = []
+    var list = [], all = []
     ;((d && d.sessions) || []).forEach(function(s) {
-      if (!s || s.running !== true || typeof s.socket_path !== "string" || s.socket_path.charAt(0) !== "/") return
+      if (!s || typeof s.socket_path !== "string" || s.socket_path.charAt(0) !== "/") return
       var name = s.default === true ? "" : String(s.name || "")
       if (name !== "" && !Model.isSessionName(name)) return
-      list.push({ name: name, socket: s.socket_path })
+      all.push({ name: name, socket: s.socket_path })
+      if (s.running === true) list.push({ name: name, socket: s.socket_path })
       if (s.default === true && typeof s.session_dir === "string") herdrSessionsDir = s.session_dir + "/sessions"
     })
-    list.sort(function(a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0) })
+    function byName(a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0) }
+    list.sort(byName)
+    all.sort(byName)
     if (JSON.stringify(list) !== JSON.stringify(herdrSessions)) herdrSessions = list
+    if (JSON.stringify(all) !== JSON.stringify(herdrSockets)) herdrSockets = all
   }
   function relistSessions() { if (!listSessions.running) listSessions.running = true }
 
@@ -163,7 +168,24 @@ Item {
     showDotAndDotDot: false
     onCountChanged: relistSoon.restart()
   }
-  Timer { id: relistSoon; interval: 1000; onTriggered: root.relistSessions() }
+  Timer { id: relistSoon; interval: 300; onTriggered: root.relistSessions() }
+  // A session's server starting (its socket appearing) or stopping (going)
+  // lists again: the shell often starts before `herdr server` at login.
+  Instantiator {
+    model: ScriptModel { values: root.owner ? root.herdrSockets : []; objectProp: "socket" }
+    delegate: FileView {
+      required property var modelData
+      path: modelData.socket
+      preload: false
+      watchChanges: true
+      printErrors: false
+      onFileChanged: { relistSoon.restart(); root.reconnect(modelData.socket) }
+    }
+  }
+  // Its socket is back: connect now, not at the end of a long backoff.
+  function reconnect(socket) {
+    for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h && h.socketPath === socket) h.retryNow() }
+  }
 
   function socketOf(session) {
     for (var i = 0; i < herdrSessions.length; i++) if (herdrSessions[i].name === session) return herdrSessions[i].socket
@@ -172,7 +194,7 @@ Item {
 
   Instantiator {
     id: herdr
-    model: root.owner ? root.herdrSessions : []
+    model: ScriptModel { values: root.owner ? root.herdrSessions : []; objectProp: "socket" }
     delegate: HerdrSession {
       required property var modelData
       socketPath: modelData.socket
@@ -189,44 +211,107 @@ Item {
     claudeDir: root.owner ? root.claudeDir : ""
     readTranscripts: root.settings.readTranscripts === true
     readRequests: root.settings.showRequests === true
-    detailsWanted: root.owner && root.panelsOpen > 0 && root.settings.details === "transcripts"
+    detailsWanted: root.detailsWanted
     onSessionsUpdated: mergeSoon.restart()
     onDetailsUpdated: root.mergeDetails()
   }
 
-  // ========================================== Grok and Codex outside Herdr
+  // Model / effort / context read from agents' files: only while a panel is
+  // open in "transcripts" mode, with transcript reading on.
   readonly property bool detailsWanted: owner && panelsOpen > 0 && settings.details === "transcripts" && settings.readTranscripts === true
+
+  // ========================================== Grok and Codex outside Herdr
   GrokSessions {
     id: grok
     grokDir: root.owner ? root.grokDir : ""
     readTranscripts: root.settings.readTranscripts === true
     readRequests: root.settings.showRequests === true
     detailsWanted: root.detailsWanted
+    skipPids: root.insidePids
     onSessionsUpdated: mergeSoon.restart()
     onDetailsUpdated: root.mergeDetails()
+    onActiveChanged: root.askWhere()
   }
   CodexWindows {
     id: codex
     codexDir: root.owner ? root.codexDir : ""
     readTranscripts: root.settings.readTranscripts === true
     detailsWanted: root.detailsWanted
+    owned: root.whereInfo.codex || []
     onWindowsUpdated: mergeSoon.restart()
     onDetailsUpdated: root.mergeDetails()
+    onUnverified: root.askWhere()
   }
+
+  // ======================================== on screen, and inside Herdr
+  // One rule (Model.onScreenOf): an agent is on screen when the window the
+  // jump would focus is the active one (in Herdr: and it's the pane Herdr
+  // shows). `overherd-jump where` walks the process tree the jump acts on:
+  // attached Herdr clients' windows, each agent's windows, whether it runs
+  // under a Herdr server, Codex's windows. Asked for when a window opens or
+  // closes, a new agent appears, a Codex-titled window isn't known, or a
+  // decision waits on it; never on a timer.
+  property var whereInfo: ({ clients: {}, pids: {}, codex: [] })
+  property double whereAt: 0
+  property bool whereAgain: false
+  readonly property var insidePids: {
+    var m = {}, p = whereInfo.pids || {}
+    for (var k in p) if (p[k] && p[k].herdr === true) m[k] = true
+    return m
+  }
+  function askWhere() { if (owner) whereSoon.restart() }
+  Timer { id: whereSoon; interval: 250; onTriggered: root.runWhere() }
+  function runWhere() {
+    if (whereProc.running) { whereAgain = true; return }
+    var pids = {}
+    claude.sessions.forEach(function(c) { if (Model.isPid(c.pid)) pids[c.pid] = true })
+    grok.active.forEach(function(g) { if (Model.isPid(g.pid)) pids[g.pid] = true })
+    whereProc.command = [jumpPath, "where"].concat(Object.keys(pids).slice(0, 200))
+    whereProc.running = true
+  }
+  Process {
+    id: whereProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var d = null
+        try { d = JSON.parse(text) } catch (e) { d = null }
+        if (!d || d.ok !== true) return
+        root.whereInfo = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
+                           pids: d.pids && typeof d.pids === "object" ? d.pids : {},
+                           codex: Array.isArray(d.codex) ? d.codex : [] }
+        root.whereAt = Date.now()
+        mergeSoon.restart()
+      }
+    }
+    onExited: if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
+  }
+  readonly property int windowCount: Hyprland.toplevels.values.length
+  onWindowCountChanged: askWhere()                  // a window opened or closed
   // Focus moving can show an agent that finished unseen.
   Connections {
     target: Hyprland
     function onActiveToplevelChanged() { if (root.owner) mergeSoon.restart() }
   }
 
+  function addressOf(t) { var a = t ? String(t.address || "") : ""; return a === "" ? "" : (a.indexOf("0x") === 0 ? a : "0x" + a) }
+  // The facts Model.onScreenOf decides from, as they are now.
+  function screenFacts() {
+    var titles = {}
+    Hyprland.toplevels.values.forEach(function(t) { titles[root.addressOf(t)] = String(t.title || "") })
+    return { activeAddress: addressOf(Hyprland.activeToplevel), titles: titles, clients: whereInfo.clients,
+             clientsFresh: Date.now() - whereAt < 3000, pids: whereInfo.pids }
+  }
+  function onScreen(a) { return Model.onScreenOf(a, screenFacts()) }
+
   // ================================================================ merge
   property var since: ({})                  // key -> when it entered its status (ms)
   property var rawStatus: ({})              // key -> the agent's own status at the last merge
-  property var unseen: ({})                 // key -> true: outside Herdr, finished while not on screen
+  property var unseen: ({})                 // key -> true: finished while not on screen (derived)
   property var jumped: ({})                 // key -> true: jumped to since the last merge
-  property var pendingDone: ({})            // key -> ms: finished, waiting for a title to tell if it was on screen
-  Timer { id: pendingCheck; interval: 10500; onTriggered: mergeSoon.restart() }   // drop candidates whose title never came
+  property var pendingDone: ({})            // key -> ms: finished, waiting to tell whether it was on screen
+  Timer { id: pendingCheck; interval: 10500; onTriggered: mergeSoon.restart() }   // drop candidates that never could be told
   property var lastStatus: ({})             // key -> status, for notifications
+  property string lastAgentsText: ""
 
   Timer { id: mergeSoon; interval: 60; onTriggered: root.merge() }
 
@@ -238,27 +323,31 @@ Item {
       herdrAgents = herdrAgents.concat(s.agents)
       live = live || s.live
     }
-    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles, grok.sessions, codex.windows)
+    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles, grok.sessions, codex.windows, insidePids)
+    // A pid not looked up yet (a new session): find out where it runs.
+    var pids = whereInfo.pids || {}
+    if (claude.sessions.some(function(c) { return !pids[String(c.pid)] }) || grok.active.some(function(g) { return !pids[String(g.pid)] })) askWhere()
     // Details of Grok and Codex agents Herdr runs come from their own files.
     var gFor = herdrAgents.filter(function(a) { return a.agent === "grok" && a.sessionId }).map(function(a) { return { sessionId: a.sessionId, cwd: a.cwd } })
     var cFor = herdrAgents.filter(function(a) { return a.agent === "codex" && a.sessionId }).map(function(a) { return a.sessionId })
     if (JSON.stringify(gFor) !== JSON.stringify(grok.detailsFor)) grok.detailsFor = gFor
     if (JSON.stringify(cFor) !== JSON.stringify(codex.detailsFor)) codex.detailsFor = cFor
-    // "Finished, not seen" for agents outside Herdr (Herdr has its own).
+    // "Finished, not seen", derived (Model.deriveDone).
     var raw = {}
     merged.forEach(function(a) { raw[a.key] = a.status })
-    var dd = Model.deriveDone(merged, rawStatus, unseen, pendingDone, jumped, onScreen, Date.now(), 10000)
-    var nextUnseen = dd.unseen
+    var facts = screenFacts()
+    var dd = Model.deriveDone(merged, rawStatus, unseen, pendingDone, jumped, function(a) { return Model.onScreenOf(a, facts) }, Date.now(), 10000)
     rawStatus = raw
-    unseen = nextUnseen
+    unseen = dd.unseen
     jumped = ({})
-    // Finished with no title to recognise its window by: read the title now
-    // (one tail, transcripts on), and decide when it comes; give up after 10 s.
-    var asked = Object.keys(dd.pending).filter(function(k) { return !pendingDone[k] && k.indexOf("claude/") === 0 })
+    // Can't tell yet: look the windows up again (and for a Claude, read its
+    // title, which picks among one terminal's windows); give up after 10 s.
+    var waiting = Object.keys(dd.pending)
+    var asked = waiting.filter(function(k) { return !pendingDone[k] && k.indexOf("claude/") === 0 })
     pendingDone = dd.pending
+    if (waiting.length) { askWhere(); pendingCheck.restart() }
     if (asked.length && settings.readTranscripts === true) claude.readTitlesFor(asked.map(function(k) { return k.slice(7) }))
-    if (Object.keys(dd.pending).length) pendingCheck.restart()
-    merged.forEach(function(a) { if (nextUnseen[a.key]) a.status = "done" })
+    merged.forEach(function(a) { if (dd.unseen[a.key]) a.status = "done" })
     var now = Date.now(), status = {}, nextSince = {}
     merged.forEach(function(a) {
       status[a.key] = a.status
@@ -267,8 +356,13 @@ Item {
     var news = Model.transitions(lastStatus, status)
     since = nextSince
     lastStatus = status
-    agents = Model.sortAgents(merged, nextSince)
-    counts = Model.counts(merged)
+    var sorted = Model.sortAgents(merged, nextSince)
+    var text = JSON.stringify(sorted)
+    if (text !== lastAgentsText) {             // a focus change that changed nothing republishes nothing
+      lastAgentsText = text
+      agents = sorted
+      counts = Model.counts(merged)
+    }
     herdrLive = live
     news.forEach(function(t) { root.notify(t) })
     updated()
@@ -280,39 +374,21 @@ Item {
   }
 
   // ========================================================= notifications
-  // Not when the agent is already in front of the user: Herdr has it focused
-  // and the active window's title names its workspace (Herdr's window title
-  // follows the focused workspace).
-  // Outside Herdr: a Codex's own window is focused, or the focused window's
-  // title shows a Claude's or Grok's own title (both put it in the terminal
-  // title).
-  function onScreen(a) {
-    if (!a) return false
-    var top = Hyprland.activeToplevel
-    var t = top ? String(top.title || "") : ""
-    if (a.source === "herdr") return a.focused && a.workspace !== "" && t.indexOf(a.workspace) >= 0
-    if (a.source === "codex") {
-      var addr = top ? String(top.address || "") : ""
-      return addr !== "" && (addr.indexOf("0x") === 0 ? addr : "0x" + addr) === a.address
-    }
-    if (!a.title || a.title.length < 4) return null   // can't tell: its window is known by its title
-    return Model.titleShows(t, a.title)
-  }
-
   // How rows and notifications name an agent (the herdrNames and details
-  // settings).
+  // settings; the details every source's readers found).
   function nameOptions(a) {
     return { herdrNames: settings.herdrNames === true, home: home,
-             details: Model.detailsLine(a, settings.details, a && a.sessionId ? claude.details[a.sessionId] : null) }
+             details: Model.detailsLine(a, settings.details, a && a.sessionId ? details[a.sessionId] : null) }
   }
 
+  // Not for an agent already in front of the user; with quietInHerdr, not
+  // for agents of a Herdr session whose window is in front (Herdr shows its
+  // own pop-ups there).
   function notify(t) {
     if (!owner) return
     var a = find(t.key)
-    if (!a || onScreen(a)) return
-    if (t.status === "blocked" && settings.notifyBlocked !== true) return
-    if (t.status === "done" && settings.notifyDone !== true) return
-    var n = Model.notifyText(a, t.status, nameOptions(a))
+    if (!Model.shouldToast(a, t.status, settings, screenFacts())) return
+    var n = Model.toastText(Model.notifyText(a, t.status, nameOptions(a)))
     var args = jumpArgs(a)
     if (!args) return
     Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", imagePath, "-u", "normal", n.head, n.body, "--exec"].concat(args))
@@ -353,6 +429,7 @@ Item {
   // only snapshots carry (titles, Earmark's tokens).
   function recheck() {
     claude.recheck()
+    grok.recheck()
     relistSessions()
     for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h) h.requestSnapshot() }
     refreshDetails()
@@ -434,7 +511,7 @@ Item {
     onFileChanged: reload()
     onLoaded: {
       var t = text()
-      root.builtinAgentsOnBar = t.length < 2097152 && /"omarchy\.agents"/.test(t)
+      root.builtinAgentsOnBar = t.length < 2097152 && Model.builtinAgentsOnBar(t)
     }
   }
   readonly property bool runUpdater: owner && settings.showUsage === true
@@ -446,7 +523,9 @@ Item {
     running: root.runUpdater
     triggeredOnStart: true
     onTriggered: if (!updater.running) {
-      updater.command = root.nearLimit ? ["omarchy-agent-usage-update", "--limits-only"] : ["omarchy-agent-usage-update"]
+      // Only the agents whose usage is shown, when that's narrowed.
+      var only = Array.isArray(root.settings.usageAgents) ? root.settings.usageAgents : []
+      updater.command = (root.nearLimit ? ["omarchy-agent-usage-update", "--limits-only"] : ["omarchy-agent-usage-update"]).concat(only)
       updater.running = true
     }
   }

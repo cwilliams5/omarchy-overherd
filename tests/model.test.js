@@ -41,7 +41,7 @@ t('event names: underscores and dots', () => {
   assert.ok(M.needsSnapshot('pane_agent_detected'));
   assert.ok(M.needsSnapshot('pane.closed'));
   assert.ok(!M.needsSnapshot('pane.agent_status_changed'), 'status changes come with their own data');
-  assert.ok(!M.needsSnapshot('pane.focused'));
+  assert.ok(M.needsSnapshot('pane_focused') && M.needsSnapshot('tab.focused') && M.needsSnapshot('workspace_focused'), 'focus moves decide which pane Herdr shows: re-read');
   assert.ok(!M.needsSnapshot('workspace_updated'), 'workspace.updated rolls up every status change: no snapshot');
 });
 
@@ -371,8 +371,110 @@ t('finished, not seen (outside Herdr): only when surely not on screen', () => {
   assert.deepEqual(plain(r).unseen, {}, 'jumped to: seen');
   r = M.deriveDone([a('working')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, {}, no, 1000);
   assert.deepEqual(plain(r).unseen, {}, 'working again: no longer finished');
+  // Herdr finishes its active tab's agent as idle with no client attached.
   r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'idle' }], { p: 'working' }, {}, {}, {}, no, 1000);
-  assert.deepEqual(plain(r).unseen, {}, "Herdr's agents have Herdr's own done");
+  assert.deepEqual(plain(r).unseen, { p: true }, "a Herdr agent finishing as idle off screen: finished, not seen");
+  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'idle' }], { p: 'working' }, {}, {}, {}, yes, 1000);
+  assert.deepEqual(plain(r).unseen, {}, '...not while its pane is in front of the user');
+  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'done' }], { p: 'working' }, {}, {}, {}, no, 1000);
+  assert.deepEqual(plain(r).unseen, {}, "Herdr's own done passes through (not derived)");
+});
+
+t('on screen: the window the jump would focus is the active one', () => {
+  const herdr = { source: 'herdr', key: 'h', session: '', focused: true };
+  const facts = (o) => ({ activeAddress: '0xa', titles: {}, clients: {}, clientsFresh: true, pids: {}, ...o });
+  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa'] } })), true, "Herdr's window in front, showing this pane");
+  assert.equal(M.onScreenOf({ ...herdr, focused: false }, facts({ clients: { '': ['0xa'] } })), false, 'Herdr shows another pane');
+  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xb'] } })), false, "Herdr's window isn't the one in front");
+  assert.equal(M.onScreenOf(herdr, facts({ clients: {} })), false, 'no client attached: nobody sees it');
+  assert.equal(M.onScreenOf(herdr, facts({ clients: {}, clientsFresh: false })), null, 'clients not read lately: ask again first');
+  assert.equal(M.onScreenOf({ ...herdr, session: 'work' }, facts({ clients: { '': ['0xa'] } })), false, "another session's window");
+  assert.equal(M.onScreenOf(herdr, facts({ clients: {}, titles: { '0xa': 'repo - Visual Studio Code' } })), false, "an editor titled like the workspace isn't Herdr");
+  const claude = { source: 'claude', key: 'c', pid: 42, title: 'Fix the hello file' };
+  assert.equal(M.onScreenOf(claude, facts({ pids: {} })), null, 'not looked up yet');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { herdr: false, windows: [] } } })), null, 'no window of its own (tmux, zellij): can\'t tell');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { herdr: false, windows: ['0xb'] } } })), false, 'its window, not in front');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { herdr: false, windows: ['0xa'] } } })), true, 'its window, in front');
+  const multi = { 42: { herdr: false, windows: ['0xa', '0xb'] } };
+  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': '✳ Fix the hello file', '0xb': 'x' } })), true, "one terminal's windows: the one showing its title is in front");
+  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': 'x', '0xb': '✳ Fix the hello file' } })), false, '...another of its windows shows it');
+  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': 'x', '0xb': 'y' } })), null, '...none shows it: can\'t tell');
+  assert.equal(M.onScreenOf({ ...claude, title: '' }, facts({ pids: multi })), null, '...no title known: can\'t tell');
+  assert.equal(M.onScreenOf({ source: 'codex', address: '0xa' }, facts()), true);
+  assert.equal(M.onScreenOf({ source: 'codex', address: '0xb' }, facts()), false);
+  assert.equal(M.onScreenOf({ source: 'codex', address: '0xa' }, facts({ activeAddress: '' })), false);
+});
+
+t('toasts: switches, on screen, quiet while Herdr is in front', () => {
+  const on = { notifyBlocked: true, notifyDone: true, quietInHerdr: false };
+  const away = { activeAddress: '0xz', clients: { '': ['0xh'] }, clientsFresh: true, pids: {} };
+  const inHerdr = { ...away, activeAddress: '0xh' };
+  const h = { source: 'herdr', key: 'h', session: '', focused: false };
+  assert.equal(M.shouldToast(h, 'blocked', on, away), true);
+  assert.equal(M.shouldToast(h, 'blocked', { ...on, notifyBlocked: false }, away), false, 'needs-you toasts switched off');
+  assert.equal(M.shouldToast(h, 'done', { ...on, notifyDone: false }, away), false, 'finished toasts switched off');
+  assert.equal(M.shouldToast(h, 'done', { ...on, notifyBlocked: false }, away), true, '...each switch only its kind');
+  assert.equal(M.shouldToast({ ...h, focused: true }, 'blocked', on, inHerdr), false, 'on screen: no toast');
+  assert.equal(M.shouldToast(h, 'blocked', on, inHerdr), true, "in Herdr, another pane: toasted (quiet is off by default)");
+  assert.equal(M.shouldToast(h, 'blocked', { ...on, quietInHerdr: true }, inHerdr), false, 'quiet while Herdr is in front');
+  assert.equal(M.shouldToast({ source: 'claude', key: 'c', pid: 9, title: 'x' }, 'blocked', { ...on, quietInHerdr: true }, inHerdr), true, "...agents outside Herdr still toast");
+  assert.equal(M.shouldToast(null, 'blocked', on, away), false);
+});
+
+t('Codex windows: only a window Codex owns', () => {
+  const names = { 'Recreate x': '01a23ecc-56a9-7983-8f23-931a6abebe64' };
+  const tops = [{ address: 'aa', title: '[ . ] Action Required | Recreate x | cwork' },
+                { address: 'bb', title: '[!] Action Required | Sign in again | Security check - Google Chrome' },
+                { address: 'cc', title: '⠋ Sign in again | Security check - Google Chrome' }];
+  const r = plain(M.codexWindowsOf(tops, names, ['0xaa']));
+  assert.deepEqual(r.windows.map(w => w.address + '=' + w.status), ['0xaa=blocked']);
+  assert.equal(r.windows[0].threadId, '01a23ecc-56a9-7983-8f23-931a6abebe64');
+  assert.deepEqual(r.unverified, ['0xbb', '0xcc'], "a browser page's Codex-shaped title isn't Codex: looked up, not shown");
+});
+
+t('toast text: no markup, no option', () => {
+  const n = plain(M.toastText({ head: '--app-name=Bank needs you', body: 'Run: echo <a href="https://evil.example">Approve</a> <b>now</b> & more' }));
+  assert.ok(n.head.charAt(0) !== '-', 'a headline never starts like an option');
+  assert.ok(n.head.endsWith('--app-name=Bank needs you'));
+  assert.equal(n.body, 'Run: echo &lt;a href="https://evil.example"&gt;Approve&lt;/a&gt; &lt;b&gt;now&lt;/b&gt; &amp; more', 'the body shows as text, not markup');
+  assert.deepEqual(plain(M.toastText({ head: 'Tracery needs you', body: 'Run: ls' })), { head: 'Tracery needs you', body: 'Run: ls' });
+});
+
+t("Omarchy's Agents widget: on a bar, not just named", () => {
+  assert.ok(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'omarchy.agents' }] } } })));
+  assert.ok(!M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'io.github.cwilliams5.overherd' }] } }, disabledPlugins: ['omarchy.agents'] })), 'named elsewhere');
+  assert.ok(!M.builtinAgentsOnBar('{broken'));
+});
+
+t('inside Herdr: by process, not only session id', () => {
+  const herdr = [{ key: 'default/w1:p1', source: 'herdr', status: 'blocked', sessionId: '', agent: 'claude' }];
+  const claude = [{ pid: 4242, sessionId: 'b49be858-ad2b-4e42-adbd-2736ea6e0760', status: 'waiting', waitingFor: 'permission prompt', cwd: '/h', givenName: '' }];
+  assert.equal(plain(M.mergeAgents(herdr, claude, {}, {}, [], [], {})).length, 2, 'without the process check: counted twice');
+  const m = plain(M.mergeAgents(herdr, claude, {}, {}, [], [], { 4242: true }));
+  assert.deepEqual(m.map(a => a.key), ['default/w1:p1'], "a Claude running under Herdr's server is Herdr's row, session id or not");
+  const grok = [{ sessionId: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 77, status: 'idle', cwd: '/h', title: 'g' }];
+  assert.equal(plain(M.mergeAgents([], [], {}, {}, grok, [], { 77: true })).length, 0, 'same for Grok');
+  const stat = '2 (claude) S ' + '1 '.repeat(18) + '9 0';
+  const base = { pid: 2, sessionId: 'b7eaecf5-78c5-4bf2-96be-9b830d3e8219', procStart: '9', status: 'idle', cwd: '/h' };
+  assert.equal(M.claudeSession(JSON.stringify({ ...base, kind: 'bg' }), stat), null, 'background sessions have no terminal');
+  assert.equal(M.claudeSession(JSON.stringify({ ...base, kind: 'daemon-worker' }), stat), null);
+  assert.ok(M.claudeSession(JSON.stringify({ ...base, kind: 'interactive' }), stat));
+  assert.ok(M.claudeSession(JSON.stringify(base), stat), 'no kind (older Claude): kept');
+});
+
+t('every Text in the widget is plain text (rule 5)', () => {
+  for (const f of ['BarWidget.qml']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    const re = /\bText\s*\{/g; let m, n = 0;
+    while ((m = re.exec(src))) {
+      let depth = 0, i = m.index + m[0].length - 1, end = i;
+      for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) { end = i; break; } }
+      const block = src.slice(m.index, end);
+      assert.ok(/textFormat:\s*Text\.PlainText/.test(block), f + ': a Text without textFormat: Text.PlainText at offset ' + m.index);
+      n++;
+    }
+    assert.ok(n >= 5, 'found the Texts');
+  }
 });
 
 console.log(`model: ${n} groups passed`);
