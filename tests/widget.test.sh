@@ -118,6 +118,14 @@ PS=$(awk '{sub(/.*\) /, ""); print $20}' /proc/$CPID/stat)
 printf '%s\n' '{"type":"ai-title","aiTitle":"Fix the hello file","sessionId":"x"}' "{\"type\":\"assistant\",\"effort\":\"xhigh\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":12000},\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"touch hello.txt\"}}]}}" > "$H/.claude/projects/-home-u-proj/$SID.jsonl"
 echo "{\"pid\":$CPID,\"sessionId\":\"$SID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-1\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$PS\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$CPID.json"
 
+# ---- a Grok session outside Herdr (its registry, event log and summary)
+sleep 600 > /dev/null 2>&1 < /dev/null & GPID=$!; PIDS+=("$GPID")
+GSID=01a23eca-1971-7ee3-babd-e63162e8d0ba
+GDIR="$H/.grok/sessions/%2Fhome%2Fu%2Fgproj/$GSID"; mkdir -p "$GDIR"
+printf '%s\n' '{"type":"turn_started"}' '{"type":"turn_ended","outcome":"completed"}' > "$GDIR/events.jsonl"
+echo '{"generated_title":"Grok scratch task","current_model_id":"grok-4.7"}' > "$GDIR/summary.json"
+echo "[{\"session_id\":\"$GSID\",\"pid\":$GPID,\"pid_start\":$(awk '{sub(/.*\) /, ""); print $20}' /proc/$GPID/stat),\"cwd\":\"/home/u/gproj\",\"opened_at\":\"x\"}]" > "$H/.grok/active_sessions.json"
+
 # ---- the shell: the real service and widget, a fake bar, a test IPC target
 cat > "$D/cfg/shell.qml" <<EOF
 import QtQuick
@@ -168,6 +176,8 @@ QPID=$!
 state() { ipc io.github.cwilliams5.overherd.control state; }
 eventually 15 "the service sees the Herdr agents and the outside Claude session" \
   '[ "$(state | python3 -I -c "import json,sys; c=json.load(sys.stdin)[\"counts\"]; print(c[\"needs\"], c[\"working\"])" 2>/dev/null)" = "2 1" ]'
+grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('grok/')]; print(a[0]['status'] + '|' + a[0]['name'] if a else '(none)')"; }
+eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 
 details_reads() { grep -c -- "-c 131072" "$TAILS"; }
@@ -218,6 +228,25 @@ N0=$(details_reads); set_status busy; sleep 2
 [ "$(details_reads)" = "$N0" ] && pass "panel closed: a state change reads no transcript" || fail "panel closed: $(( $(details_reads) - N0 )) transcript reads on a state change"
 ipc test open >/dev/null; sleep 1; N1=$(details_reads); set_status idle
 eventually 5 "panel open: a state change re-reads that one session's details" '[ "$(details_reads)" = $((N1 + 1)) ]'
+# Busy -> idle outside Herdr, while not on screen: finished, not seen.
+status_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[0] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
+eventually 3 "outside Herdr: busy -> idle while not on screen counts as finished, not seen" '[ "$(status_of "proj · outside")" = done ]'
+eventually 3 "...with a clickable notification that jumps to its window" 'grep -q "^omarchy-notification-send .*finished.*--exec .*overherd-jump pid $CPID Fix the hello file" "$CALLS"'
+ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
+[ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
+claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
+eventually 3 "...jumping to it marks it seen (idle again, folded away)" '[ "$(claude_status)" = idle ]'
+# With transcripts off its title isn't known, so whether it's on screen can't
+# be told: no "finished" is guessed (no notification for a session in front of you).
+ipc test toggle readTranscripts >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null && break; sleep 0.1; done
+F0=$(grep -c "finished" "$CALLS")
+set_status busy; sleep 1; set_status idle; sleep 11.5
+[ "$(claude_status)" = idle ] && [ "$(grep -c "finished" "$CALLS")" = "$F0" ] \
+  && pass "transcripts off: busy -> idle outside Herdr isn't guessed finished (no notification)" || fail "transcripts off: $(claude_status), $(( $(grep -c finished "$CALLS") - F0 )) finished notifications"
+ipc test toggle readTranscripts >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
+rm -f "$H/.config/omarchy/overherd.json"
 ipc test close >/dev/null; sleep 0.3
 set_status waiting; sleep 0.2
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["waitingFor"]="permission prompt"; d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json"

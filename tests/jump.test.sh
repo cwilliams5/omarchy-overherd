@@ -104,5 +104,19 @@ check "a bad pid is refused" "r.get('ok') is False and c==[]"
 ARGS=(pid "$S2"); go OVH_OLD_HYPR=1
 check "an older Hyprland: falls back to focuswindow" "r.get('ok') is True and any(x=='hyprctl dispatch focuswindow address:0xb1' for x in c)"
 
+# One terminal process, two windows (a single-instance terminal): the label
+# (the agent's own title) picks the window that shows it, not the latest.
+echo "[{\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ Other work\",\"focusHistoryID\":1},{\"address\":\"0xb2\",\"pid\":$T2,\"title\":\"✳ Quickshell SIGSEGV crash\",\"focusHistoryID\":5}]" > "$FIX"
+ARGS=(pid "$S2" "Quickshell SIGSEGV crash"); go
+check "Claude or Grok outside Herdr: of one terminal's windows, the one showing its title" "r.get('window')=='0xb2'"
+ARGS=(pid "$S2"); go
+check "...without a title, the latest used" "r.get('window')=='0xb1'"
+ARGS=(window 0xb2); go
+check "Codex outside Herdr: its own window, by address" "r.get('ok') is True and any('address:0xb2' in x for x in c)"
+ARGS=(window '0xb2; rm -rf x'); go
+check "a malformed window address is refused and nothing runs" "r.get('ok') is False and c==[]"
+ARGS=(window 0xdead); go
+check "a window that isn't there: nothing focused" "r.get('ok') is False and not any('dispatch' in x for x in c)"
+
 echo "jump: $FAILS failed"
 exit $FAILS

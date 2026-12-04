@@ -26,6 +26,8 @@ Item {
   readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (home + "/.config")
   readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || (home + "/.local/state")
   readonly property string claudeDir: Quickshell.env("CLAUDE_CONFIG_DIR") || (home + "/.claude")
+  readonly property string grokDir: Quickshell.env("GROK_HOME") || (home + "/.grok")
+  readonly property string codexDir: Quickshell.env("CODEX_HOME") || (home + "/.codex")
   readonly property string settingsPath: configHome + "/omarchy/overherd.json"
   readonly property string usageDir: stateHome + "/omarchy/agents/usage"
   readonly property string jumpPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-jump").toString().replace(/^file:\/\//, ""))
@@ -36,7 +38,12 @@ Item {
   property var agents: []                   // merged, sorted (Model records)
   property var counts: Model.counts([])
   property var usage: []                    // [{ agent, name, bars }]
-  readonly property var details: claude.details   // session id -> transcript details (when asked)
+  property var details: ({})                // session id -> model / effort / context (when asked), every agent
+  function mergeDetails() {
+    var m = {}
+    ;[claude.details, grok.details, codex.details].forEach(function(src) { for (var k in src) m[k] = src[k] })
+    details = m
+  }
   property bool herdrLive: false            // at least one Herdr session connected
   signal updated()
 
@@ -184,10 +191,41 @@ Item {
     readRequests: root.settings.showRequests === true
     detailsWanted: root.owner && root.panelsOpen > 0 && root.settings.details === "transcripts"
     onSessionsUpdated: mergeSoon.restart()
+    onDetailsUpdated: root.mergeDetails()
+  }
+
+  // ========================================== Grok and Codex outside Herdr
+  readonly property bool detailsWanted: owner && panelsOpen > 0 && settings.details === "transcripts" && settings.readTranscripts === true
+  GrokSessions {
+    id: grok
+    grokDir: root.owner ? root.grokDir : ""
+    readTranscripts: root.settings.readTranscripts === true
+    readRequests: root.settings.showRequests === true
+    detailsWanted: root.detailsWanted
+    onSessionsUpdated: mergeSoon.restart()
+    onDetailsUpdated: root.mergeDetails()
+  }
+  CodexWindows {
+    id: codex
+    codexDir: root.owner ? root.codexDir : ""
+    readTranscripts: root.settings.readTranscripts === true
+    detailsWanted: root.detailsWanted
+    onWindowsUpdated: mergeSoon.restart()
+    onDetailsUpdated: root.mergeDetails()
+  }
+  // Focus moving can show an agent that finished unseen.
+  Connections {
+    target: Hyprland
+    function onActiveToplevelChanged() { if (root.owner) mergeSoon.restart() }
   }
 
   // ================================================================ merge
   property var since: ({})                  // key -> when it entered its status (ms)
+  property var rawStatus: ({})              // key -> the agent's own status at the last merge
+  property var unseen: ({})                 // key -> true: outside Herdr, finished while not on screen
+  property var jumped: ({})                 // key -> true: jumped to since the last merge
+  property var pendingDone: ({})            // key -> ms: finished, waiting for a title to tell if it was on screen
+  Timer { id: pendingCheck; interval: 10500; onTriggered: mergeSoon.restart() }   // drop candidates whose title never came
   property var lastStatus: ({})             // key -> status, for notifications
 
   Timer { id: mergeSoon; interval: 60; onTriggered: root.merge() }
@@ -200,7 +238,27 @@ Item {
       herdrAgents = herdrAgents.concat(s.agents)
       live = live || s.live
     }
-    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles)
+    var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles, grok.sessions, codex.windows)
+    // Details of Grok and Codex agents Herdr runs come from their own files.
+    var gFor = herdrAgents.filter(function(a) { return a.agent === "grok" && a.sessionId }).map(function(a) { return { sessionId: a.sessionId, cwd: a.cwd } })
+    var cFor = herdrAgents.filter(function(a) { return a.agent === "codex" && a.sessionId }).map(function(a) { return a.sessionId })
+    if (JSON.stringify(gFor) !== JSON.stringify(grok.detailsFor)) grok.detailsFor = gFor
+    if (JSON.stringify(cFor) !== JSON.stringify(codex.detailsFor)) codex.detailsFor = cFor
+    // "Finished, not seen" for agents outside Herdr (Herdr has its own).
+    var raw = {}
+    merged.forEach(function(a) { raw[a.key] = a.status })
+    var dd = Model.deriveDone(merged, rawStatus, unseen, pendingDone, jumped, onScreen, Date.now(), 10000)
+    var nextUnseen = dd.unseen
+    rawStatus = raw
+    unseen = nextUnseen
+    jumped = ({})
+    // Finished with no title to recognise its window by: read the title now
+    // (one tail, transcripts on), and decide when it comes; give up after 10 s.
+    var asked = Object.keys(dd.pending).filter(function(k) { return !pendingDone[k] && k.indexOf("claude/") === 0 })
+    pendingDone = dd.pending
+    if (asked.length && settings.readTranscripts === true) claude.readTitlesFor(asked.map(function(k) { return k.slice(7) }))
+    if (Object.keys(dd.pending).length) pendingCheck.restart()
+    merged.forEach(function(a) { if (nextUnseen[a.key]) a.status = "done" })
     var now = Date.now(), status = {}, nextSince = {}
     merged.forEach(function(a) {
       status[a.key] = a.status
@@ -225,10 +283,20 @@ Item {
   // Not when the agent is already in front of the user: Herdr has it focused
   // and the active window's title names its workspace (Herdr's window title
   // follows the focused workspace).
+  // Outside Herdr: a Codex's own window is focused, or the focused window's
+  // title shows a Claude's or Grok's own title (both put it in the terminal
+  // title).
   function onScreen(a) {
-    if (!a || a.source !== "herdr" || !a.focused || a.workspace === "") return false
-    var t = Hyprland.activeToplevel ? String(Hyprland.activeToplevel.title || "") : ""
-    return t.indexOf(a.workspace) >= 0
+    if (!a) return false
+    var top = Hyprland.activeToplevel
+    var t = top ? String(top.title || "") : ""
+    if (a.source === "herdr") return a.focused && a.workspace !== "" && t.indexOf(a.workspace) >= 0
+    if (a.source === "codex") {
+      var addr = top ? String(top.address || "") : ""
+      return addr !== "" && (addr.indexOf("0x") === 0 ? addr : "0x" + addr) === a.address
+    }
+    if (!a.title || a.title.length < 4) return null   // can't tell: its window is known by its title
+    return Model.titleShows(t, a.title)
   }
 
   // How rows and notifications name an agent (the herdrNames and details
@@ -258,7 +326,9 @@ Item {
       if (sock === "" || !Model.isPaneId(a.paneId)) return null
       return base.concat(["herdr", sock, a.paneId, a.workspace || ""])
     }
-    if (a.source === "claude" && Model.isPid(a.pid)) return base.concat(["pid", String(a.pid)])
+    if ((a.source === "claude" || a.source === "grok") && Model.isPid(a.pid))
+      return base.concat(["pid", String(a.pid)]).concat(a.title ? [String(a.title).slice(0, 24)] : [])
+    if (a.source === "codex" && /^0x[0-9a-fA-F]{1,16}$/.test(String(a.address))) return base.concat(["window", a.address])
     return null
   }
   function launchEnv() {
@@ -271,6 +341,7 @@ Item {
     var args = a ? jumpArgs(a) : null
     if (!args) return false
     Util.execArgv(args)
+    if (unseen[key]) { var j = {}; for (var k in jumped) j[k] = jumped[k]; j[key] = true; jumped = j; mergeSoon.restart() }
     return true
   }
   function jumpUrgent() {

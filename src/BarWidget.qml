@@ -330,8 +330,8 @@ Panel {
               textFormat: Text.PlainText
               wrapMode: Text.Wrap
               text: root.readTranscripts
-                ? "Model and context on rows. Earmark: only what Earmark reports. Transcripts: Earmark's when it reports, else each Claude session's model, effort and tokens, read from its transcript while this panel is open"
-                : "Model and context on rows. Earmark: only what Earmark reports (transcripts aren't read)"
+                ? "Model and context on rows. Earmark: only what Earmark reports. Transcripts: Earmark's when it reports, else read from each agent's own files while this panel is open (Codex and Grok: exact %; Claude: tokens in use)"
+                : "Model and context on rows. Earmark: only what Earmark reports (agent transcripts aren't read)"
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
@@ -349,14 +349,14 @@ Panel {
               }
             }
 
-            PanelSectionHeader { topPadding: Style.space(8); text: "CLAUDE TRANSCRIPTS"; foreground: root.foreground; fontFamily: root.fontFamily }
+            PanelSectionHeader { topPadding: Style.space(8); text: "AGENT TRANSCRIPTS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle {
-              key: "readTranscripts"; label: "Read Claude transcripts"
-              description: "Only the end of a session's transcript, never on a timer: what a waiting session asks, titles for sessions outside Herdr, model and tokens on rows. Off: no transcript is read"
+              key: "readTranscripts"; label: "Read agent transcripts"
+              description: "Claude's, Codex's and Grok's own session files, only their ends, never on a timer: what a waiting agent asks, titles for agents outside Herdr, model and context on rows. Off: none are read"
             }
             SettingToggle {
-              key: "showRequests"; label: "Show what a waiting Claude asks"
-              description: root.readTranscripts ? "Reads the end of that session's transcript, only while it waits" : "Needs Read Claude transcripts"
+              key: "showRequests"; label: "Show what a waiting agent asks"
+              description: root.readTranscripts ? "Reads the end of that session's files, only while it waits" : "Needs Read agent transcripts"
               enabled: root.readTranscripts
               opacity: root.readTranscripts ? 1 : 0.45
             }

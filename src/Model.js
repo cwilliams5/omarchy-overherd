@@ -280,14 +280,200 @@ function shortTokens(n) {
 
 // The detail line on a row, per the `details` setting: "off", "earmark"
 // (only what Earmark reports) or "transcripts" (Earmark's exact percentage
-// when it's there, else the transcript's model, effort and tokens).
+// when it's there, else the agent's own files: model, effort and the exact
+// percentage where they record the window (Codex, Grok), else tokens in use
+// (Claude's transcript has no window size)).
 function detailsLine(agent, mode, fromTranscript) {
   if (mode === "off" || !agent) return ""
   var e = earmarkDetails(agent.tokens)
   if (e) return [e.model, e.effort, e.context].filter(function(x) { return x }).join(" · ")
   if (mode !== "transcripts" || !fromTranscript) return ""
   var t = fromTranscript
-  return [t.model, t.effort, shortTokens(t.tokens)].filter(function(x) { return x }).join(" · ")
+  return [t.model, t.effort, t.percent || shortTokens(t.tokens)].filter(function(x) { return x }).join(" · ")
+}
+
+// ------------------------------------------------------------------ Grok
+//
+// Grok (outside Herdr) keeps a live registry, $GROK_HOME/active_sessions.json:
+// one entry per running session, removed on exit. Each session's folder,
+// sessions/<cwd, URL-encoded>/<id>/, holds an event log (events.jsonl) that
+// says whether it's working, waiting on a permission or done, and small JSON
+// files with its title, model and context. Found live, Grok 1.0.100.
+
+// Grok's folder name for a cwd: every byte but A-Z a-z 0-9 - . _ ~ as %XX.
+function grokFolder(cwd) {
+  if (typeof cwd !== "string" || cwd === "") return ""
+  return encodeURIComponent(cwd).replace(/[!'()*]/g, function(c) { return "%" + c.charCodeAt(0).toString(16).toUpperCase() })
+}
+
+// active_sessions.json -> [{ sessionId, pid, pidStart, cwd }], bounded.
+function grokActive(text) {
+  var d
+  try { d = JSON.parse(text) } catch (e) { return [] }
+  if (!Array.isArray(d)) return []
+  var out = []
+  for (var i = 0; i < d.length && out.length < 50; i++) {
+    var e = d[i]
+    if (!e || typeof e !== "object" || !isPid(Number(e.pid)) || typeof e.session_id !== "string") continue
+    if (!/^[0-9A-Za-z-]{8,64}$/.test(e.session_id) || typeof e.cwd !== "string" || e.cwd.charAt(0) !== "/") continue
+    out.push({ sessionId: e.session_id, pid: Number(e.pid), pidStart: String(e.pid_start), cwd: e.cwd })
+  }
+  return out
+}
+
+// The end of events.jsonl -> "working" | "blocked" | "idle" | "" (nothing
+// telling in the tail). The newest telling record decides: a permission
+// asked and not yet answered = blocked; a turn ended = idle; anything else
+// a turn does = working.
+function grokState(tail) {
+  if (typeof tail !== "string" || tail === "") return ""
+  var lines = tail.split("\n")
+  for (var i = lines.length - 1; i >= 0; i--) {
+    var o
+    try { o = JSON.parse(lines[i]) } catch (e) { continue }
+    var t = o && o.type
+    if (t === "turn_ended") return "idle"
+    if (t === "permission_requested") return "blocked"
+    if (t === "permission_resolved" || t === "turn_started" || t === "phase_changed" || t === "tool_started"
+        || t === "tool_completed" || t === "loop_started" || t === "first_token") return "working"
+  }
+  return ""
+}
+
+// The command a blocked Grok asks to run: the last tool_call in the end of
+// updates.jsonl.
+function grokRequest(tail) {
+  if (typeof tail !== "string" || tail === "") return ""
+  var lines = tail.split("\n")
+  for (var i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].indexOf("\"tool_call\"") < 0) continue
+    var o
+    try { o = JSON.parse(lines[i]) } catch (e) { continue }
+    var u = o && o.params && o.params.update
+    if (!u || u.sessionUpdate !== "tool_call") continue
+    var inp = u.rawInput && typeof u.rawInput === "object" ? u.rawInput : {}
+    if (typeof inp.command === "string" && inp.command !== "") return clean("Run: " + inp.command)
+    return u.title ? clean("Use " + u.title, 80) : ""
+  }
+  return ""
+}
+
+function readJson(text) {
+  if (typeof text !== "string" || text === "" || text.length > 262144) return {}
+  try { var d = JSON.parse(text); return d && typeof d === "object" && !Array.isArray(d) ? d : {} } catch (e) { return {} }
+}
+
+// A Grok session's title (summary.json): its generated title.
+function grokTitle(summaryText) {
+  var s = readJson(summaryText)
+  return clean(s.generated_title || s.session_summary || "")
+}
+
+// summary.json + prompt_context.json + signals.json -> { model, effort,
+// percent } (exact: Grok records the window), or null.
+function grokDetails(summaryText, promptText, signalsText) {
+  var s = readJson(summaryText), p = readJson(promptText), g = readJson(signalsText)
+  if (typeof s.current_model_id !== "string") return null
+  var label = typeof p.system_prompt_label === "string" && p.system_prompt_label ? p.system_prompt_label : s.current_model_id
+  return { model: clean(label, 30), effort: clean(s.reasoning_effort, 12), percent: percentOf(g.contextTokensUsed, g.contextWindowTokens) }
+}
+
+function percentOf(used, window) {
+  var u = Number(used), w = Number(window)
+  if (!isFinite(u) || !isFinite(w) || w <= 0 || u < 0) return ""
+  return Math.min(100, Math.round(u / w * 100)) + "%"
+}
+
+// ----------------------------------------------------------------- Codex
+//
+// Codex keeps no registry of open sessions (its app-server daemon outlives
+// the TUI and keeps every thread's lock), so a Codex outside Herdr is found
+// by its terminal title, which Hyprland pushes as window title events. Found
+// live, Codex 0.173:
+//   working  "<braille spinner> <thread name> | <folder>"
+//   blocked  "[ . ] Action Required | <thread name> | <folder>"
+//   idle     "<thread name> | <folder>"   (only if the name is a known thread)
+
+// A window title -> { status, name, folder } or null.
+function codexTitle(title, knownNames) {
+  if (typeof title !== "string" || title.length > 400) return null
+  var m = /^\[[^\]]{0,6}\] Action Required \| (.+) \| ([^|\/]+)$/.exec(title)
+  if (m) return { status: "blocked", name: clean(m[1]), folder: clean(m[2], 60) }
+  m = /^[\u2800-\u28ff] (.+) \| ([^|\/]+)$/.exec(title)
+  if (m) return { status: "working", name: clean(m[1]), folder: clean(m[2], 60) }
+  m = /^([^|]+) \| ([^|\/]+)$/.exec(title)
+  if (m && knownNames && Object.prototype.hasOwnProperty.call(knownNames, clean(m[1]))) return { status: "idle", name: clean(m[1]), folder: clean(m[2], 60) }
+  return null
+}
+
+// session_index.jsonl -> { thread name: thread id } (the latest wins).
+function codexIndex(text) {
+  var out = {}
+  if (typeof text !== "string") return out
+  var lines = text.split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var o
+    try { o = JSON.parse(lines[i]) } catch (e) { continue }
+    if (o && isUuid(o.id) && typeof o.thread_name === "string" && clean(o.thread_name) !== "") out[clean(o.thread_name)] = o.id.toLowerCase()
+  }
+  return out
+}
+
+// A Codex thread id (UUIDv7) -> the folder of its rollout under sessions/,
+// "YYYY/MM/DD" in local time (the id starts with its creation time in ms).
+function codexDayFolder(id) {
+  if (!isUuid(id)) return ""
+  var ms = parseInt(id.replace(/-/g, "").slice(0, 12), 16)
+  if (!isFinite(ms) || ms <= 0) return ""
+  var d = new Date(ms)
+  function two(n) { return (n < 10 ? "0" : "") + n }
+  return d.getFullYear() + "/" + two(d.getMonth() + 1) + "/" + two(d.getDate())
+}
+
+// models_cache.json -> { slug: { name, effort } }.
+function codexCatalog(text) {
+  var d = readJsonBig(text), out = {}
+  ;(Array.isArray(d.models) ? d.models : []).slice(0, 200).forEach(function(m) {
+    if (m && typeof m.slug === "string") out[m.slug] = { name: clean(m.display_name || m.slug, 30), effort: clean(m.default_reasoning_level, 12) }
+  })
+  return out
+}
+function readJsonBig(text) {
+  if (typeof text !== "string" || text === "" || text.length > 4194304) return {}
+  try { var d = JSON.parse(text); return d && typeof d === "object" ? d : {} } catch (e) { return {} }
+}
+
+// The end of a Codex rollout -> { model, effort, percent } or null: the last
+// turn's model and effort (none: the model's default), the last token count
+// against its window.
+function codexDetails(tail, catalog) {
+  if (typeof tail !== "string" || tail === "") return null
+  var lines = tail.split("\n"), model = null, effort = null, used = null, window = null, turn = false, tokens = false
+  for (var i = lines.length - 1; i >= 0 && !(turn && tokens); i--) {
+    if (lines[i].indexOf("\"turn_context\"") < 0 && lines[i].indexOf("\"token_count\"") < 0) continue
+    var o
+    try { o = JSON.parse(lines[i]) } catch (e) { continue }
+    var p = o && o.payload && typeof o.payload === "object" ? o.payload : {}
+    if (!turn && o.type === "turn_context") { model = p.model; effort = p.effort || p.reasoning_effort; turn = true }
+    else if (!tokens && o.type === "event_msg" && p.type === "token_count") {
+      var info = p.info && typeof p.info === "object" ? p.info : {}
+      var last = info.last_token_usage && typeof info.last_token_usage === "object" ? info.last_token_usage : {}
+      used = last.total_tokens; window = info.model_context_window; tokens = true
+    }
+  }
+  if (typeof model !== "string") return null
+  var entry = (catalog || {})[model] || {}
+  return { model: clean(entry.name || model, 30), effort: clean(effort || entry.effort || "", 12), percent: percentOf(used, window) }
+}
+
+// --------------------------------------------------- is it on screen?
+
+// Does a window title show this agent? Claude and Grok put their own title
+// in the terminal title (Grok shortens it with "…"); a spinner may lead.
+function titleShows(windowTitle, agentTitle) {
+  if (typeof windowTitle !== "string" || typeof agentTitle !== "string" || agentTitle.length < 4) return false
+  var want = agentTitle.slice(0, 24)
+  return windowTitle.indexOf(want) >= 0
 }
 
 // ------------------------------------------------------------------ names
@@ -306,7 +492,7 @@ function folderName(cwd, home) {
 // Claude session outside Herdr, its folder.
 function placeName(a, home) {
   if (!a) return ""
-  if (a.source === "claude") return (folderName(a.cwd, home) || "Claude") + " · outside Herdr"
+  if (a.source !== "herdr") return (folderName(a.cwd, home) || a.folder || cap(a.agent)) + " · outside Herdr"
   return [a.workspace, a.tab].filter(function(x) { return x }).join(" · ") || cap(a.agent)
 }
 
@@ -355,7 +541,10 @@ function notifyText(a, kind, opts) {
 // the rest are Claude sessions outside Herdr. `requests` maps session id ->
 // the pending request text; `titles` session id -> Claude's own title (read
 // from the transcript; Herdr's agents have their terminal title instead).
-function mergeAgents(herdr, claude, requests, titles) {
+// `grok`: GrokSessions' sessions (those Herdr also reports, by session id,
+// are Herdr's rows); `codex`: CodexWindows' windows (outside Herdr by
+// construction: a Codex in Herdr titles Herdr's pane, not a window).
+function mergeAgents(herdr, claude, requests, titles, grok, codex) {
   var bySid = {}
   ;(claude || []).forEach(function(s) { if (s && s.sessionId) bySid[s.sessionId] = s })
   var used = {}
@@ -394,10 +583,56 @@ function mergeAgents(herdr, claude, requests, titles) {
       request: s.status === "waiting" && requests && requests[s.sessionId] ? requests[s.sessionId] : ""
     })
   })
+  var herdrSids = {}
+  ;(herdr || []).forEach(function(a) { if (a.sessionId) herdrSids[a.sessionId] = true })
+  ;(grok || []).forEach(function(g) {
+    if (!g || herdrSids[String(g.sessionId).toLowerCase()]) return
+    out.push({
+      key: "grok/" + g.sessionId, source: "grok", session: "", paneId: "", workspace: "", tab: "", agent: "grok",
+      status: g.status === "working" || g.status === "blocked" || g.status === "idle" ? g.status : "unknown",
+      title: clean(g.title), sessionId: String(g.sessionId).toLowerCase(), cwd: g.cwd, tokens: {}, focused: false,
+      pid: g.pid, waitingFor: g.status === "blocked" ? "permission prompt" : "", request: g.status === "blocked" ? clean(g.request) : ""
+    })
+  })
+  ;(codex || []).forEach(function(w) {
+    if (!w) return
+    out.push({
+      key: "codex/" + w.address, source: "codex", session: "", paneId: "", workspace: "", tab: "", agent: "codex",
+      status: w.status, title: clean(w.name), folder: w.folder, address: w.address, sessionId: w.threadId || "",
+      tokens: {}, focused: false, waitingFor: w.status === "blocked" ? "action required" : "", request: ""
+    })
+  })
   return out
 }
 
 function shallow(o) { var r = {}; for (var k in o) r[k] = o[k]; return r }
+
+// Agents outside Herdr have no "finished, not seen" of their own: one that
+// goes from working to idle while it isn't on screen counts as done until
+// it's seen (on screen, or jumped to) or works again. `shown(a)` answers
+// true, false, or null when it can't tell (a Claude or Grok whose own title
+// isn't known: their window is recognised by it). Can't tell is never "not
+// on screen": the candidate waits (`pending`, key -> since when, ms) up to
+// waitMs for a title, then is dropped. `lastRaw` maps key -> each agent's
+// own status at the last merge; `unseen` key -> true; `jumped` keys the user
+// jumped to since. Returns { unseen, pending }.
+function deriveDone(list, lastRaw, unseen, pending, jumped, shown, now, waitMs) {
+  var next = {}, wait = {}
+  var limit = waitMs || 10000
+  ;(list || []).forEach(function(a) {
+    if (!a || a.source === "herdr" || a.status !== "idle") return
+    var was = !!(unseen && unseen[a.key])
+    var since = pending && pending[a.key] ? pending[a.key] : 0
+    var fresh = lastRaw && lastRaw[a.key] === "working"
+    if (!was && !fresh && !(since && now - since < limit)) return
+    if (jumped && jumped[a.key]) return
+    var s = shown ? shown(a) : false
+    if (s === true) return
+    if (s === false || was) { next[a.key] = true; return }
+    wait[a.key] = since || now                  // can't tell yet: wait for a title
+  })
+  return { unseen: next, pending: wait }
+}
 
 // ------------------------------------------------------- order and counts
 

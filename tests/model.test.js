@@ -293,4 +293,86 @@ t('merge: a Claude outside Herdr takes its own title and folder', () => {
   assert.equal(m[0].title, 'Mine');
 });
 
+t('Grok: registry, state, request, title, details', () => {
+  assert.equal(M.grokFolder('/home/cody/.cache/x-y/a_b.c~d'), '%2Fhome%2Fcody%2F.cache%2Fx-y%2Fa_b.c~d', "Grok's folder names (unreserved kept)");
+  assert.equal(M.grokFolder("/a b/(x)!'*"), '%2Fa%20b%2F%28x%29%21%27%2A');
+  const reg = JSON.stringify([{ session_id: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 2966649, pid_start: 6706144, cwd: '/h/work', opened_at: 'x' },
+    { session_id: '../etc', pid: 5, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-123', pid: 1, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-1234', pid: 77, cwd: 'relative' }]);
+  assert.deepEqual(plain(M.grokActive(reg)), [{ sessionId: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 2966649, pidStart: '6706144', cwd: '/h/work' }], 'bad ids, pids and cwds dropped');
+  assert.deepEqual(plain(M.grokActive('[]')), []);
+  assert.deepEqual(plain(M.grokActive('{oops')), []);
+  const ev = (o) => JSON.stringify(o);
+  const turn = [ev({ type: 'turn_started' }), ev({ type: 'phase_changed', phase: 'waiting_for_model' })];
+  assert.equal(M.grokState(['cut', ...turn].join('\n')), 'working');
+  assert.equal(M.grokState([...turn, ev({ type: 'permission_requested', tool_name: 'run_terminal_command' })].join('\n')), 'blocked');
+  assert.equal(M.grokState([...turn, ev({ type: 'permission_requested' }), ev({ type: 'permission_resolved', decision: 'allow' }), ev({ type: 'phase_changed', phase: 'tool_execution' })].join('\n')), 'working');
+  assert.equal(M.grokState([...turn, ev({ type: 'turn_ended', outcome: 'completed' })].join('\n')), 'idle');
+  assert.equal(M.grokState([...turn, ev({ type: 'turn_ended', outcome: 'cancelled' }), ''].join('\n')), 'idle');
+  assert.equal(M.grokState(''), '');
+  const upd = (u) => JSON.stringify({ method: 'session/update', params: { sessionId: 's', update: u } });
+  assert.equal(M.grokRequest([upd({ sessionUpdate: 'agent_thought_chunk', content: { text: '"tool_call" mentioned' } }),
+    upd({ sessionUpdate: 'tool_call', title: 'run_terminal_command', rawInput: { command: 'rm -f ../x\nls' } })].join('\n')), 'Run: rm -f ../x ls');
+  assert.equal(M.grokRequest(upd({ sessionUpdate: 'tool_call', title: 'edit_file', rawInput: {} })), 'Use edit_file');
+  assert.equal(M.grokTitle(JSON.stringify({ generated_title: 'Create hello.txt via touch command', session_summary: 'x' })), 'Create hello.txt via touch command');
+  assert.deepEqual(plain(M.grokDetails(JSON.stringify({ current_model_id: 'grok-4.7', reasoning_effort: 'high' }),
+    JSON.stringify({ system_prompt_label: 'Grok 4.7' }), JSON.stringify({ contextTokensUsed: 20203, contextWindowTokens: 256000 }))),
+    { model: 'Grok 4.7', effort: 'high', percent: '8%' });
+  assert.equal(M.grokDetails('{}', '{}', '{}'), null);
+  assert.equal(M.detailsLine({ tokens: {} }, 'transcripts', { model: 'Grok 4.7', effort: 'high', percent: '8%' }), 'Grok 4.7 · high · 8%', 'an exact % wins over tokens');
+});
+
+t('Codex: titles, index, rollout details', () => {
+  const known = { 'Recreate outside2.txt': 'x' };
+  assert.deepEqual(plain(M.codexTitle('[ . ] Action Required | Recreate outside2.txt | cwork', {})), { status: 'blocked', name: 'Recreate outside2.txt', folder: 'cwork' });
+  assert.deepEqual(plain(M.codexTitle('⠸ In one short sentence, what is 2+2? | cwork', {})), { status: 'working', name: 'In one short sentence, what is 2+2?', folder: 'cwork' });
+  assert.deepEqual(plain(M.codexTitle('Recreate outside2.txt | cwork', known)), { status: 'idle', name: 'Recreate outside2.txt', folder: 'cwork' });
+  assert.equal(M.codexTitle('Some window | thing', known), null, 'idle needs a known thread name');
+  assert.equal(M.codexTitle('cwork', known), null, 'a fresh Codex has no thread yet');
+  assert.equal(M.codexTitle('✳ Brand registry', known), null, "Claude's title isn't Codex's");
+  assert.equal(M.codexTitle('cody@host: Tracery', known), null, "Herdr's isn't either");
+  assert.equal(M.codexTitle('⠸ a | b/c', {}), null, 'the folder is one path segment');
+  const idx = ['{"id":"01A2208A-09B1-7782-A489-2747BA70F31C","thread_name":"Old"}', 'junk', '{"id":"01a23ecc-56a9-7983-8f23-931a6abebe64","thread_name":"Old"}', '{"id":"bad","thread_name":"X"}'].join('\n');
+  assert.deepEqual(plain(M.codexIndex(idx)), { Old: '01a23ecc-56a9-7983-8f23-931a6abebe64' }, 'the latest entry for a name wins; bad ids dropped');
+  assert.match(M.codexDayFolder('01a23ecc-56a9-7983-8f23-931a6abebe64'), /^2026\/12\/0[34]$/, 'the creation day, from the UUIDv7 time');
+  assert.equal(M.codexDayFolder('nope'), '');
+  const cat = M.codexCatalog(JSON.stringify({ models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', default_reasoning_level: 'medium' }] }));
+  const roll = [JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6-luna' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { total_tokens: 16261 }, model_context_window: 258400 } } })].join('\n');
+  assert.deepEqual(plain(M.codexDetails(roll, cat)), { model: 'GPT-6-Luna', effort: 'medium', percent: '6%' }, "no effort recorded: the model's default");
+  assert.deepEqual(plain(M.codexDetails(roll, {})), { model: 'gpt-6-luna', effort: '', percent: '6%' });
+  assert.equal(M.codexDetails('{"type":"event_msg"}', cat), null);
+});
+
+t('on screen: the window title shows the agent', () => {
+  assert.ok(M.titleShows('✳ Quickshell SIGSEGV crash', 'Quickshell SIGSEGV crash'));
+  assert.ok(M.titleShows('Simple arithmetic query: what is 3 plus… - grok', 'Simple arithmetic query: what is 3 plus 3?'), "Grok's shortened title");
+  assert.ok(!M.titleShows('cody@host: Tracery', 'Quickshell SIGSEGV crash'));
+  assert.ok(!M.titleShows('anything', 'abc'), 'too short to tell');
+  assert.equal(M.placeName({ source: 'codex', agent: 'codex', folder: 'cwork' }), 'cwork · outside Herdr');
+  assert.equal(M.placeName({ source: 'grok', agent: 'grok', cwd: '/h/work' }), 'work · outside Herdr');
+});
+
+t('finished, not seen (outside Herdr): only when surely not on screen', () => {
+  const a = (status, extra) => ({ key: 'claude/x', source: 'claude', status, title: 'T', ...extra });
+  const no = () => false, yes = () => true, unknown = () => null;
+  let r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, no, 1000);
+  assert.deepEqual(plain(r), { unseen: { 'claude/x': true }, pending: {} }, 'working -> idle, not on screen: finished');
+  r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, yes, 1000);
+  assert.deepEqual(plain(r), { unseen: {}, pending: {} }, 'on screen: nothing');
+  r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, unknown, 1000);
+  assert.deepEqual(plain(r), { unseen: {}, pending: { 'claude/x': 1000 } }, "can't tell: wait for a title, no guess");
+  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, {}, { 'claude/x': 1000 }, {}, no, 5000);
+  assert.deepEqual(plain(r), { unseen: { 'claude/x': true }, pending: {} }, 'the title came: not on screen, finished');
+  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, {}, { 'claude/x': 1000 }, {}, unknown, 12000);
+  assert.deepEqual(plain(r), { unseen: {}, pending: {} }, 'no title within 10 s: dropped (transcripts off never notifies)');
+  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, {}, unknown, 1000);
+  assert.deepEqual(plain(r).unseen, { 'claude/x': true }, 'already finished stays until seen');
+  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, { 'claude/x': true }, no, 1000);
+  assert.deepEqual(plain(r).unseen, {}, 'jumped to: seen');
+  r = M.deriveDone([a('working')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, {}, no, 1000);
+  assert.deepEqual(plain(r).unseen, {}, 'working again: no longer finished');
+  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'idle' }], { p: 'working' }, {}, {}, {}, no, 1000);
+  assert.deepEqual(plain(r).unseen, {}, "Herdr's agents have Herdr's own done");
+});
+
 console.log(`model: ${n} groups passed`);
