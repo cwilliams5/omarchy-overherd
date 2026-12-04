@@ -145,8 +145,14 @@ service (teardown must be idempotent and cheap).
   change, the 15-minute usage refresh), against 386 from the other plugins
   on that bar.
 - [ ] D3 Strict review (the `strict-review` skill) until clean; mutation
-  checks. Round 1 fixed 2026-12-03 (49c0f21); next: round 2 with fresh
-  reviewers. Round 1 (2026-12-03, reports `~/Work/overherd-review/overherd-review1-{safety,fit}.md`)
+  checks. Round 1 fixed 2026-12-03 (49c0f21, 6938ae3): mutation kill rate
+  19 of 31 before, 44 of 44 after (`node tests/mutate.js`; one equivalent
+  mutant dropped). Weight: code +393 / -110 lines, the service +6 state
+  fields (`whereInfo`/`whereAt`/`whereAgain`: the process-tree facts no
+  existing field could carry; `herdrSockets`: stopped sessions to watch;
+  `saveError`: a failed write apart from a broken file; `lastAgentsText`:
+  skip republishing an unchanged list); removed the title guesses and the
+  service's second transcript gates. Next: round 2 with fresh reviewers. Round 1 (2026-12-03, reports `~/Work/overherd-review/overherd-review1-{safety,fit}.md`)
   below, verified by me (H1 reproduced on a throwaway server: the active
   tab's agent finishes as `idle` with no client; H3: Omarchy's autostart
   starts the shell before `herdr server`). Mutation kill rate before fixes:
