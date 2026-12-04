@@ -291,6 +291,13 @@ session woken by background jobs toasted on every wake).
   navigation, the settings-write retry (fit, safety). 25 mutants run node
   only (fine: their code is in Model.js).
 - [x] S14 One "finished" toast per agent until it's seen (Cody).
+- Round 2 result (08e0cca + tests): mutation 51 of 51 (two survivors
+  killed by new checks: a recheck re-reading a wait's request; a no-window
+  agent asking for the windows on every merge). Weight: code shrank (the
+  toggle, ancestry, Codex ownership, window-event triggers and focus-event
+  snapshots gone; `told` and `pendingToasts` added for the one-toast rule
+  and decision-time toasts). S7 (live cost of `where`) waits on a shell
+  restart.
 - Accepted: a Herdr client detached inside a terminal that stays open still
   counts as Herdr's window until the next decision's lookup (safety L2); a
   disconnect forgets transitions from the gap (safety L3).

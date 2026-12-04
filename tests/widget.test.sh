@@ -211,6 +211,8 @@ request_reads() { grep -- "-c 262144" "$TAILS" | grep -c -- "$SID.jsonl"; }   # 
 eventually 5 "panel closed: the waiting session's request is read once (256 KB tail)" '[ "$(request_reads)" = 1 ]'
 [ "$(details_reads)" = 0 ] && pass "panel closed: no transcript read for row details" || fail "details read with the panel closed: $(details_reads)"
 ipc test open >/dev/null
+sleep 1
+[ "$(request_reads)" = 1 ] && pass "a panel opening (which rechecks every session) doesn't read the same wait's request again" || fail "request read again on a recheck: $(request_reads)"
 ROWS=$(ipc test rows)
 if python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); s=[x.split('|')[0] for x in r]; sys.exit(0 if s[:2]==['blocked','blocked'] and s[2]=='working' and any('Run: touch hello.txt' in x for x in r) else 1)" "$ROWS"; then
   pass "the panel lists NEEDS YOU first, with the waiting request"; else fail "panel rows: $ROWS"; fi
@@ -271,6 +273,17 @@ eventually 5 "(it finishes again)" '[ "$(claude_status)" = done ]'
 sleep 2
 W1=$(grep -c " where" "$WHERES")
 [ $((W1 - W0)) -ge 1 ] && [ $((W1 - W0)) -le 2 ] && pass "a finish looks the windows up once ($((W1 - W0)) lookups)" || fail "a finish made $((W1 - W0)) window lookups"
+# No window of its own (tmux, zellij): can't tell, so it waits 1.5 s and is
+# dropped; the windows are looked up once for it, not on every merge.
+( setsid sleep 601 > /dev/null 2>&1 < /dev/null & echo $! > "$D/nowin.pid" ); NPID=$(cat "$D/nowin.pid"); PIDS+=("$NPID")
+NSID=$(cat /proc/sys/kernel/random/uuid)
+nowin() { echo "{\"pid\":$NPID,\"sessionId\":\"$NSID\",\"cwd\":\"/home/u/tmuxed\",\"name\":\"t-1\",\"nameSource\":\"derived\",\"status\":\"$1\",\"kind\":\"interactive\",\"procStart\":\"$(awk '{sub(/.*\) /, ""); print $20}' /proc/$NPID/stat)\",\"statusUpdatedAt\":$2}" > "$H/.claude/sessions/$NPID.json"; }
+nowin busy 1; eventually 5 "(an agent with no window of its own works)" '[ "$(agent_status "claude/$NSID")" = working ]'
+sleep 3.5; W0=$(grep -c " where" "$WHERES")
+nowin idle 2; sleep 3
+W1=$(grep -c " where" "$WHERES")
+[ "$(agent_status "claude/$NSID")" = idle ] && [ $((W1 - W0)) -le 2 ] && pass "no window of its own: not guessed finished, windows looked up once ($((W1 - W0)))" || fail "no-window agent: $(agent_status "claude/$NSID"), $((W1 - W0)) lookups"
+rm -f "$H/.claude/sessions/$NPID.json"; kill "$NPID" 2>/dev/null
 # Woken again and finishing again, never seen in between: no second toast.
 set_status busy; sleep 1; set_status idle
 eventually 5 "(and again, unseen)" '[ "$(claude_status)" = done ]'
