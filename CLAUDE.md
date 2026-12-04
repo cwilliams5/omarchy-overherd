@@ -96,6 +96,10 @@ src/Service.qml        the one working copy: settings, Herdr sessions, Claude
 src/HerdrSession.qml   one Herdr session: life / per-pane status / snapshot sockets
 src/ClaudeSessions.qml Claude's sessions folder, one watched file each, /proc check,
                        the waiting request from the transcript's tail
+src/GrokSessions.qml   Grok's registry, each session's event log (state), title,
+                       request, details (tests/grok-sessions.test.sh)
+src/CodexWindows.qml   Codex outside Herdr from window titles; Codex details from
+                       rollouts
 src/BarWidget.qml      the bar icon (count) and its panel: the agents view and,
                        behind the gear, the settings view
 src/OverherdMark.qml   the logo drawn as QML shapes (bar icon, panel header)
@@ -229,6 +233,25 @@ Omarchy facts behind each answer.
   a waiting one gets its request read at once. `showRequests` and the
   `transcripts` details mode refine it (Cody, 2026-12-03: one off switch for
   all reads, rather than three partial ones).
+- **`GrokSessions`**: `active_sessions.json` watched (Grok's own registry);
+  per live session (pid + `pid_start` against /proc), `events.jsonl`
+  watched without loading (`preload: false`), and one `tail -c 8K` when it
+  goes quiet (at most every 2 s while it keeps changing): `Model.grokState`.
+  Title from `summary.json`, the request from `updates.jsonl`, details from
+  `summary.json` / `prompt_context.json` / `signals.json` (exact %), all
+  behind `readTranscripts`. A Grok Herdr also reports (same session id) is
+  Herdr's row.
+- **`CodexWindows`**: Codex keeps no registry of open sessions, so a window
+  whose title is Codex's (`Model.codexTitle`: spinner = working, "Action
+  Required" = blocked, a known thread name = idle) is a Codex row; thread
+  names from `session_index.jsonl`; jump = focus that window
+  (`overherd-jump window`). Details from the rollout tail (found by the
+  thread id's UUIDv7 day), behind `readTranscripts`.
+- **Finished, not seen, outside Herdr** (`Model.deriveDone`): working ->
+  idle while not on screen = done until focused, jumped to or working
+  again. On screen: Codex by its window; Claude and Grok by their own title
+  in the focused window's title; no title = can't tell = wait up to 10 s for
+  one (Claude: one title read), then drop. Never guessed.
 - **Notifications**: `Model.transitions` (an agent newly blocked or done);
   none for a new agent or one on screen (Herdr has it focused and the active
   window's title names its workspace). Each carries `--image <plugin>/icon.svg`
@@ -331,6 +354,16 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Qt 6.12:** bare `Color.x` in plugin QML can resolve to Qt's new `Color`
   type (black text, blank UI). Use `import qs.Commons as Commons` and
   `Commons.Color`.
+- **Grok 1.0.100 (live, 2026-12-03):** `$GROK_HOME/active_sessions.json`
+  lists running sessions; `sessions/<cwd URL-encoded>/<id>/events.jsonl`
+  streams `turn_started` / `phase_changed` / `permission_requested` /
+  `permission_resolved` / `turn_ended`; title `- grok` suffix in its terminal
+  title. **Codex 0.173 (live):** its app-server daemon outlives the TUI and
+  keeps every thread's flock, so no file tells an open session; the
+  rollout lacks approval waits; the terminal title has all states
+  (docs/PLAN.md, Known gaps, has the formats). Herdr's own Codex/Grok hooks
+  act only with `HERDR_ENV=1` (a Codex or Grok outside Herdr is unseen by
+  Herdr).
 - **Upstream to watch:** Omarchy draft PR #20757 (2026-11-29) adds a built-in
   "Active Agents" panel fed by hooks it merges into agents' settings on
   update. If it lands in a good form, Overherd should be able to step aside.

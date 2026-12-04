@@ -191,11 +191,16 @@ nothing; one short session each is left in their histories):
   terminal title, so "on screen" = the focused window's title contains the
   session's title (known when transcripts are read).
 
-- [ ] Codex and Grok outside Herdr aren't covered (only through Herdr).
-- [ ] Codex / Grok row details from their own files (Earmark's readers are
-  the reference; their files have tokens used and window, so an exact %).
-- [ ] "Finished, unseen" for Claude outside Herdr (Claude's file has no
-  done; could be derived: busy -> idle while its window isn't focused).
+- [x] Codex and Grok outside Herdr (Cody: all four, 2026-12-03): built
+  (GrokSessions, CodexWindows), offscreen-tested; live test pending.
+  Caveat in the README: Codex outside Herdr needs a terminal that passes
+  its title to the window (not inside tmux / zellij).
+- [x] Codex / Grok row details from their own files: built (exact %).
+- [x] "Finished, not seen" outside Herdr: built (Model.deriveDone); never
+  guessed without a title (a side note, 2026-12-03); README says it needs
+  Read agent transcripts on.
+- [ ] Live test with Cody: Grok and Codex outside Herdr in real terminal
+  windows (states, toast, jump, finished-unseen), then D2 live.
 - [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
   model).
 
