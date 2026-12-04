@@ -135,7 +135,14 @@ service (teardown must be idempotent and cheap).
 - [x] D1 Offscreen widget and service tests (the `omarchy-plugin` skill's
   `testing.md`), stand-in `herdr` socket and session files.
 - [ ] D2 Idle cost measured: zero spawns per minute with nothing changing;
-  CPU with 15+ agents.
+  CPU with 15+ agents. Rig half done 2026-12-03 (`tests/measure.sh`, sealed,
+  16 Herdr agents + 2 Claude outside Herdr): idle with the panel closed,
+  5 min: 0 processes, 0.00 s CPU; a status change every 5 s, 2 min: 0
+  processes per change (3 = the "finished" notifications), 0.01 s CPU;
+  idle with the panel open, 1 min: 0 processes, 0.00 s CPU. A panel opening
+  costs one `herdr api snapshot` per Herdr session and one transcript tail
+  per Claude session. Left: the live half, on the maintainer's shell after
+  a restart (read-only sampling of its children, by command).
 - [ ] D3 Strict review (the `strict-review` skill) until clean; mutation
   checks.
 
@@ -153,6 +160,36 @@ service (teardown must be idempotent and cheap).
   the names live; a toast with the tile is still to be seen.
 
 ### Known gaps (decide before release)
+
+Findings from live tests outside Herdr (2026-12-03: Grok 1.0.100, Codex
+0.173 in a private tmux with every HERDR_* unset, so Herdr's own hooks did
+nothing; one short session each is left in their histories):
+- **Grok** has a live registry: `$GROK_HOME/active_sessions.json`, a list
+  of `{session_id, pid, pid_start (= /proc stat field 22), cwd,
+  opened_at}`, entry removed on exit. State streams to
+  `sessions/<cwd, URL-encoded>/<id>/events.jsonl`: `turn_started` /
+  `phase_changed` = working, `permission_requested` with no
+  `permission_resolved` after it = blocked, `turn_ended` (outcome
+  completed / cancelled) = idle. Title: `summary.json`
+  (`generated_title`); model, effort: `summary.json` +
+  `prompt_context.json` (`system_prompt_label`, e.g. "Grok 4.7"); exact
+  context: `signals.json` (`contextTokensUsed / contextWindowTokens`);
+  the pending command: the last `tool_call` in `updates.jsonl`
+  (`rawInput.command`). Liveness, state, title and request without hooks.
+- **Codex** has no live registry: its TUI starts an app-server daemon that
+  holds an flock on `thread-writer-locks/<thread>.lock` and keeps running
+  (and holding it) after the TUI exits, so lock files can't tell an open
+  session. The rollout (`sessions/YYYY/MM/DD/rollout-<ts>-<thread>.jsonl`)
+  has `task_started` / `task_complete` / `turn_aborted` but no record of an
+  approval wait. Its terminal title has all three states: `<folder>`
+  (fresh), `<braille spinner> <thread name> | <folder>` (working),
+  `[ . ] Action Required | <thread name> | <folder>` (blocked),
+  `<thread name> | <folder>` (idle). Outside Herdr that title is the
+  terminal window's title, which Hyprland pushes as events; thread names
+  are in `session_index.jsonl`.
+- **Claude outside Herdr, "done":** Claude puts its own title in the
+  terminal title, so "on screen" = the focused window's title contains the
+  session's title (known when transcripts are read).
 
 - [ ] Codex and Grok outside Herdr aren't covered (only through Herdr).
 - [ ] Codex / Grok row details from their own files (Earmark's readers are
