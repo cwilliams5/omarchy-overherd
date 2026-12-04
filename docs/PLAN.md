@@ -272,7 +272,16 @@ session woken by background jobs toasted on every wake).
   (safety M4). Fix: the focused tab (`focused_tab_id`).
 - [x] S6 (medium, honesty) An editor's built-in terminal decides "on screen"
   while the editor is in front, not "can't tell" (safety M5): README says so.
-- [ ] S7 (medium, honesty) D2 measured before `where`; `measure.sh` can't
+- [ ] S7 MEASURED, docs not yet updated (2026-12-04, live after the restart,
+  10 min, ~12 agents, Cody working; 50 Hz /proc sample of the shell's
+  children, so sub-20 ms processes can be missed): Overherd 15 processes
+  (1.5/min): 5 `overherd-jump where` (decisions), 7 `herdr api snapshot`
+  (lifecycle events and decisions), 2 usage updater `--limits-only` (near a
+  limit: the 3-min cadence), 1 `herdr session list`. The other plugins on
+  that bar: 970 (551 of them `omarchy-shell media status`). Whole shell CPU
+  7.1 % (every plugin; not attributable). Next: put these in D2 and the
+  README, and add `where`/decisions to `tests/measure.sh` if possible.
+  (medium, honesty) D2 measured before `where`; `measure.sh` can't
   see window events or pending decisions; `overherd-jump` says it runs only
   on a click (fit F3). Fix: re-measure live after the lean change; words.
 - [x] S8 (low, cost) Every Herdr tab or workspace switch spawned a snapshot
