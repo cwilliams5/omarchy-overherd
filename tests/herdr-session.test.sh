@@ -1,31 +1,37 @@
 #!/bin/bash
 # HerdrSession.qml against a THROWAWAY Herdr server (scratch HOME, every
 # HERDR_* / XDG_*_HOME variable unset), offscreen. Prints PASS/FAIL per check.
+# Sealed (tests/sealed.sh): a private D-Bus that starts nothing, no display,
+# no GTK platform theme; the suite checks its own seals.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+source "$ROOT/tests/sealed.sh"            # read the real bus before anything changes
 D=$(mktemp -d -t ovh-hs.XXXXXX)
 ET=$D/home; mkdir -p "$ET" "$D/cfg"
 cp "$ROOT/src/HerdrSession.qml" "$ROOT/src/Model.js" "$ROOT/tests/herdr/shell.qml" "$D/cfg/"
 SOCK=$ET/.config/herdr/herdr.sock
 LOG=$D/qs.log
 FAILS=0
-clean() {
-  local a=() v
-  for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|TMUX|TMUX_PANE)$'); do a+=(-u "$v"); done
-  env "${a[@]}" HOME="$ET" "$@"
-}
-H() { clean herdr "$@"; }
 SPID="" QPID=""
 cleanup() {
   [ -n "$QPID" ] && kill "$QPID" 2>/dev/null
   [ -S "$SOCK" ] && H server stop >/dev/null 2>&1
   [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
   wait 2>/dev/null
+  sealed_bus_stop
   if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
 }
 trap cleanup EXIT
+sealed_bus_start "$ROOT/tests/nested-bus.conf" || { echo "FAIL no private bus"; FAILS=1; exit 1; }
+# The scratch environment, as a command prefix. Background programs start as
+# "${CLEANV[@]}" prog ... & so $! is the program itself.
+CLEANV=(env)
+for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE)$'); do CLEANV+=(-u "$v"); done
+CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET")
+clean() { "${CLEANV[@]}" "$@"; }
+H() { clean herdr "$@"; }
 start_server() {
-  clean herdr server >> "$D/server.log" 2>&1 &
+  "${CLEANV[@]}" herdr server >> "$D/server.log" 2>&1 &
   SPID=$!
   for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && return 0; sleep 0.1; done
   return 1
@@ -47,7 +53,7 @@ H workspace create --cwd "$ET" --label alpha >/dev/null
 P1=$(pane_of 0)
 H pane report-agent --source test --agent claude --state working "$P1" >/dev/null
 
-clean OVERHERD_TEST_SOCK="$SOCK" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+"${CLEANV[@]}" OVERHERD_TEST_SOCK="$SOCK" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 expect 10 "first snapshot finds the agent" "s['live'] and a == ['$P1=working@alpha']"
 
@@ -80,6 +86,12 @@ RESTARTS=$(grep -c . "$LOG")
 start_server
 H pane report-agent --source test --agent claude --state working "$(pane_of 0)" >/dev/null 2>&1
 expect 20 "after a server restart it reconnects and re-reads" "s['live'] and any(x.endswith('=working@alpha') for x in a)"
+
+for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
+  SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")
+  if [ -z "$SEALS" ]; then echo "PASS sealed: the test's ${who%%:*} is on the private bus (which starts nothing), scratch HOME, no real display"
+  else echo "FAIL ${who%%:*} seals: $SEALS"; FAILS=$((FAILS + 1)); fi
+done
 
 if grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable' "$LOG" | head -3 | grep -q .; then
   echo "FAIL QML errors:"; grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable' "$LOG" | head -3; FAILS=$((FAILS + 1))

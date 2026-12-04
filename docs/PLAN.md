@@ -168,6 +168,18 @@ service (teardown must be idempotent and cheap).
   shows only at the agent's next change. Likely fix: a (debounced)
   snapshot once the subscription is acknowledged. Confirm first.
 
+### Findings fixed
+
+- [x] Test isolation (low; the 2026-12-03 test-rig audit): the three QML
+  suites ran Quickshell on the user's real session bus, and
+  `claude-sessions.test.sh` used the real HOME and XDG folders. Now sealed
+  (CLAUDE.md, Working on it) and each suite asserts its seals; a planted
+  "drop the private bus" on a scratch copy failed the check. Found doing it:
+  the widget and Herdr-session suites started Quickshell through a shell
+  function, so `$!` (and the idle-CPU checks) measured a sleeping subshell;
+  they now measure Quickshell itself (0 ticks idle). Isolation check over
+  `tests/run`: clean.
+
 ### Release prep (go-public)
 
 - [ ] README written from the skeleton ("Why another?" kept factual)

@@ -334,6 +334,18 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   `tests/claude-sessions.test.sh`, `tests/widget.test.sh` (the real service
   and widget together). A failing suite keeps its scratch folder and prints
   `kept: <path>`; delete that exact path when done.
+- **The QML tests are sealed off the user's session** (`tests/sealed.sh`
+  and `tests/nested-bus.conf`, copied from the `omarchy-plugin` skill's
+  `rig/`): every Quickshell and Herdr server a test starts runs on a
+  private D-Bus that can start nothing, with a scratch HOME and XDG
+  folders, no `WAYLAND_DISPLAY` / `DISPLAY` and no `QT_QPA_PLATFORMTHEME`
+  (the GTK theme would reach the real compositor or Xwayland). Each suite
+  ends by checking its own seals (`sealed_problems` on the real PIDs). Start
+  background programs as a plain command (`"${ENVV[@]}" qs ... &`), never
+  through a shell function: `$!` would be the subshell around it, and the
+  seal and idle-CPU checks would measure the wrong process. `qs ipc` calls
+  need `--any-display`. Anything new Overherd runs needs a stand-in first
+  on PATH in the widget test.
 - **Traps the tests already hit:** a test run inside Herdr inherits
   `HERDR_SOCKET_PATH` (unset every `HERDR_*` for anything a test starts);
   `$(...)` around a background process waits on its output; the Write tool

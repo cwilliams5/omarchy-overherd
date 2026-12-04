@@ -8,10 +8,15 @@
 # - HOME and every XDG folder point into a scratch folder; every HERDR_*
 #   variable is unset (this may run inside Herdr), so the real `herdr` only
 #   ever sees the scratch server.
+# - Sealed (tests/sealed.sh): everything it starts runs on a private D-Bus
+#   that can start nothing, with no display and no GTK platform theme (which
+#   would reach the real compositor or Xwayland). The suite checks its own
+#   seals at the end.
 # - Logging stand-ins first on PATH for hyprctl, notifications, launchers and
 #   Omarchy's usage updater.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+source "$ROOT/tests/sealed.sh"            # read the real bus before anything changes
 D=$(mktemp -d -t ovh-w.XXXXXX)
 H=$D/home
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
@@ -28,19 +33,23 @@ cleanup() {
   [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
   wait 2>/dev/null
+  sealed_bus_stop
   if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
 }
 trap cleanup EXIT
+sealed_bus_start "$ROOT/tests/nested-bus.conf" || { echo "FAIL no private bus"; FAILS=1; exit 1; }
 
-E() { # run with the scratch environment
-  local a=() v
-  for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR)$'); do a+=(-u "$v"); done
-  env "${a[@]}" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share" \
-    XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH" "$@"
-}
+# The scratch environment, as a command prefix. Background programs start as
+# "${ENVV[@]}" prog ... & (a plain command, so $! is the program itself; a
+# function run with & would make $! the subshell around it).
+ENVV=(env)
+for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR)$'); do ENVV+=(-u "$v"); done
+ENVV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share"
+       XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH")
+E() { "${ENVV[@]}" "$@"; }   # run with the scratch environment
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
-ipc() { E QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" call -- "$@" 2>/dev/null; }
+ipc() { E QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" --any-display call -- "$@" 2>/dev/null; }
 eventually() { # eventually <seconds> <description> <shell condition>
   local i
   for ((i = 0; i < $1 * 10; i++)); do eval "$3" && { pass "$2"; return 0; }; sleep 0.1; done
@@ -90,7 +99,7 @@ echo '{"schemaVersion":1,"ready":true,"name":"Claude","limitsStale":false,"limit
   > "$H/.local/state/omarchy/agents/usage/claude.json"
 
 # ---- a throwaway Herdr server with one agent, blocked
-E herdr server >> "$D/server.log" 2>&1 &
+"${ENVV[@]}" herdr server >> "$D/server.log" 2>&1 &
 SPID=$!
 for ((i = 0; i < 100; i++)); do [ -S "$SOCK" ] && break; sleep 0.1; done
 E herdr workspace create --cwd "$H" --label alpha >/dev/null
@@ -153,7 +162,7 @@ ShellRoot {
 }
 EOF
 
-E QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+"${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 
 state() { ipc io.github.cwilliams5.overherd.control state; }
@@ -237,6 +246,11 @@ eventually 3 "...and says so once" '[ "$(grep -c "settings not saved" "$CALLS")"
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
 [ $((C1 - C0)) -le 3 ] && pass "idle: $((C1 - C0)) cpu ticks in 10 s" || fail "idle: $((C1 - C0)) cpu ticks in 10 s"
+
+SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS")
+[ -z "$SEALS" ] && pass "sealed: the test's Quickshell is on the private bus (which starts nothing), scratch HOME and XDG, no real display" || fail "seals: $SEALS"
+SEALS=$(sealed_problems "$SPID" "$H" "$SEALED_BUS")
+[ -z "$SEALS" ] && pass "sealed: ...and so is the scratch Herdr server" || fail "Herdr server seals: $SEALS"
 
 if grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable|Required property|Cannot read' "$LOG" | grep -v 'IPC call' | head -5 | grep -q .; then
   fail "QML errors:"; grep -E 'ReferenceError|TypeError|is not defined|Cannot assign|Unable to assign|Failed to load|unavailable|Required property|Cannot read' "$LOG" | head -5
