@@ -144,7 +144,99 @@ service (teardown must be idempotent and cheap).
   change, the 15-minute usage refresh), against 386 from the other plugins
   on that bar.
 - [ ] D3 Strict review (the `strict-review` skill) until clean; mutation
-  checks.
+  checks. Round 1 (2026-12-03, reports `~/Work/overherd-review/overherd-review1-{safety,fit}.md`)
+  below, verified by me (H1 reproduced on a throwaway server: the active
+  tab's agent finishes as `idle` with no client; H3: Omarchy's autostart
+  starts the shell before `herdr server`). Mutation kill rate before fixes:
+  19 of 31 meaningful (fit reviewer).
+
+#### Round 1 findings
+
+The "on screen" and "inside Herdr" findings share one cause (titles used to
+guess windows); one rule replaces them: **an agent is on screen when the
+window the jump would focus is the active window (and, in Herdr, it's the
+focused pane); an agent is inside Herdr when its process runs under a Herdr
+server.** `overherd-jump where` answers both (read-only, the jump's own
+process-tree code), run on window open/close, on a new agent session and at
+an outside agent's turn end.
+
+- [ ] R1 (high) Started before Herdr's server (login: autostart order),
+  never connects until a panel opens; same after a relist while the server
+  is down or a named session restarts (safety H3, fit F1.1).
+- [ ] R2 (high) Herdr reports `idle`, not `done`, for the active tab's
+  agent finishing with no client attached: no count, no toast in "prompt,
+  close Herdr, wait" (safety H1, reproduced). Fix: derived finished-unseen
+  for Herdr agents too, with the on-screen rule.
+- [ ] R3 (high at release) Claude/Grok joined to Herdr agents by session id
+  only; without Herdr's official integration (not installed by Omarchy) a
+  second "outside Herdr" row: doubled count and toasts, false finished
+  (safety H2). Fix: inside Herdr by process ancestry.
+- [ ] R4 (medium) On screen for Herdr agents wrong both ways: focus only from
+  snapshots (no focus events), window title substring of any app (safety
+  M2, fit F2); toasts doubled with Herdr's own while its window is in front
+  (fit F3, safety L11). Fix: the rule; focus events take a snapshot; no
+  desktop toast for a session whose Herdr window is active.
+- [ ] R5 (medium) Claude/Grok outside Herdr in tmux / zellij / an IDE
+  terminal: title never matches, confident "not on screen", false finished
+  every turn (safety M4). Fix: the rule (no owning window = can't tell).
+- [ ] R6 (medium, security) Toast body rendered as markup (live links from
+  an agent's question); a headline starting `--opt=` read as an option
+  (safety M5, fit L2). Fix: escape & < > in the body; never start a
+  headline or body with "-".
+- [ ] R7 (medium) Toasts not transient: restored after every shell restart,
+  24 h of history with stale click targets (fit F4, safety L10).
+- [ ] R8 (medium, cost) A Grok inside Herdr also watched by GrokSessions
+  (a tail every 2 s while it works, thrown away) (fit F5).
+- [ ] R9 (medium, rare) A status event during an in-flight snapshot is
+  overwritten by the older snapshot (safety M1). Fix: snapAgain.
+- [ ] R10 (medium, security-flavoured) Any window's title can make a Codex
+  row and toast (safety M3). Fix: only windows owned by a process with a
+  `codex` descendant (`overherd-jump where`).
+- [ ] R11 (medium) Crashed agents linger: Claude until a panel opens, Grok
+  until its registry changes (safety M6, fit L6). Fix: recheck Grok too;
+  README says a crash shows until the panel opens.
+- [ ] R12 (low) Herdr server down: its last agents and count stay (fit
+  F1.2, safety L1). Fix: drop a session's agents when it disconnects.
+- [ ] R13 (low) Retries forever at 8 s (journal noise), no backoff on a
+  rejected agents subscription (fit F1.3, safety L7). Fix: backoff to 60 s;
+  backoff on reject; reconnect at once when the socket file reappears.
+- [ ] R14 (medium honesty) The usage updater Overherd runs (23 collectors,
+  network, stored sign-ins, every 15 min) vs "never touches credentials" /
+  "does nothing"; `usageAgents` not passed; `omarchy.agents` matched as
+  text (fit F6, safety L4). Fix: pass the agent list, parse the bar layout,
+  say it plainly.
+- [ ] R15 (low) The keyboard cursor is a row index; reorders move it (fit L1).
+- [ ] R16 (low) Instantiator over a JS array for Herdr sessions (fit L3,
+  safety L2).
+- [ ] R17 (low) Non-interactive Claude sessions (bg, daemon) not filtered,
+  though a comment says so (safety L3).
+- [ ] R18 (low) Settings writer: "" re-read as "no file"; a failed write's
+  error never clears (fit L5, safety L5).
+- [ ] R19 (low, cost) Every focus/title change re-merges and reassigns;
+  Codex scan runs with no Codex installed (fit L4).
+- [ ] R20 (low) ClaudeSessions' FileViews log every gone pid (fit L9).
+- [ ] R21 (low) `detailsWanted` defined twice; notifications and IPC state
+  name agents with Claude's details only (fit design).
+- [ ] R22 (claims) README stale (Codex/Grok "through Herdr", Keys TODO);
+  rule 5/8 overstated; caption "Off: none are read" (Grok's event log and
+  Codex's thread index are state, read regardless); "only transcript read
+  with the panel closed"; B3 "suspended"; PLAN "never a JS array model",
+  `src/Panel.qml`; Model.js "not an interactive session"; D2's panel-open
+  window starts 2 s late; CLAUDE.md's "no personal details" line (go-public
+  scrub). Known limits to add: tmux/zellij/IDE terminals for Claude and
+  Grok, agent homes set only in a shell rc, crashed sessions, agents
+  installed after Overherd starts (their folder isn't watched until a
+  restart), the jump's `hyprctl dispatch` clearing `hyprctl configerrors`.
+- [ ] R23 (tests) Survivors and false confidence: on-screen never exercised
+  (no Hyprland); notify switches; safe start-up in the service; usage
+  "auto" with the built-in on the bar; PlainText unchecked; CodexWindows
+  uncovered; server-down agents; backoff; the crash test touches the file
+  after the kill; herdr-session accepts done or idle. Add
+  `tests/mutate.js` + `tests/mutations.json`.
+- Accepted: the finished-unseen set lives in the service, lost on a plugin
+  reload or shell restart (safety L8: a restart is a "seen"); a stale socket
+  left by a crashed server retries at the backoff cap (journal line per
+  minute).
 
 ### E. Live use
 
