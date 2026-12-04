@@ -163,9 +163,11 @@ Omarchy facts behind each answer.
    a shell string, ids checked against a strict pattern before they reach
    argv. Why: QML's default `AutoText` renders HTML, so an `<img>` in a title
    fetches a remote URL. Toasts too (`Model.toastText`): Omarchy renders a
-   toast's body as markup (a link in an agent's question would be live), so
-   `& < >` are escaped; it reads a headline that starts like an option
-   (`--app-name=...`) as that option, so a headline never starts with `-`.
+   toast's body as markup, decoding entities first (so escaping comes undone)
+   and linking bare URLs, so the text is defanged: lookalike characters for
+   `< > &` and a word joiner inside `://` (tested through Omarchy's own
+   Markup.js); a headline or body that starts like an option
+   (`--app-name=...`) is read as that option, so neither starts with `-`.
 6. **Notifications: `omarchy-notification-send ... --exec <program> <args...>`,
    with `--exec` last and the click command as separate argv words.** Why:
    Omarchy 4.5 takes everything after `--exec` as the command and rejects a
@@ -201,10 +203,10 @@ Omarchy facts behind each answer.
   `herdr api snapshot` per snapshot (a short process: a socket Herdr closes
   after its reply makes Quickshell log a warning each time). Backoff 0.5 s
   doubling to 60 s (also after a rejected status subscription). A
-  disconnected session's agents go with it. Focus events (`pane.focused`,
-  `tab.focused`, `workspace.focused`) take a snapshot: which pane Herdr shows
-  decides "on screen". A status change while a snapshot is out asks for
-  another (the snapshot read Herdr before it). Opening the panel takes a fresh snapshot too (titles and
+  disconnected session's agents go with it. Focus changes take no snapshot
+  (a snapshot per tab switch was the cost): which tab Herdr shows is read
+  when a decision needs it (On screen). A status change while a snapshot is
+  out asks for another (the snapshot read Herdr before it). Opening the panel takes a fresh snapshot too (titles and
   Earmark's tokens change without a lifecycle event). Each subscription's
   `subscription_started` takes one (debounced) snapshot: a status change
   between the snapshot that found the panes and the subscription going live
@@ -245,8 +247,9 @@ Omarchy facts behind each answer.
   reads one tail per outside-Herdr session for its title.
 - **`readTranscripts`** (default on; off on a broken file's start-up
   defaults) gates every transcript read: the waiting request, details,
-  titles. `ClaudeSessions.readTranscripts` is the one gate every `tail`
-  passes; switched off it drops what was read (rows fall back to folder
+  titles. Each source (ClaudeSessions, GrokSessions, CodexWindows) gates
+  every transcript read on its own `readTranscripts`, the one place that
+  decides for it; switched off it drops what was read (rows fall back to folder
   names and the wait's category), switched on it re-checks the sessions so
   a waiting one gets its request read at once. `showRequests` and the
   `transcripts` details mode refine it (Cody, 2026-12-03: one off switch for
@@ -265,30 +268,37 @@ Omarchy facts behind each answer.
   names from `session_index.jsonl`; jump = focus that window
   (`overherd-jump window`). Details from the rollout tail (found by the
   thread id's UUIDv7 day), behind `readTranscripts`.
-- **On screen, and inside Herdr** (`Model.onScreenOf`, `overherd-jump
-  where`): an agent is on screen when the window the jump would focus is
-  the active one (and, in Herdr, it's the pane Herdr shows); it's inside
-  Herdr when its process runs under a Herdr server (its row is Herdr's,
-  session id or not: Herdr only reports one with its official integration).
-  `where` (read-only, the jump's own process walk) gives attached Herdr
-  clients' windows, each agent pid's windows and whether it's under a
-  server, and Codex's windows; it runs at start, when a window opens or
-  closes, for a new agent pid or an unknown Codex-titled window, and when a
-  decision waits on it. Never on a timer. No window of its own (tmux,
-  zellij) = can't tell; one terminal with several windows = its own title
-  picks the window.
+- **On screen** (`Model.onScreenOf`): an agent is on screen when the
+  window the jump would focus is the active one (in Herdr: and it's in the
+  tab Herdr shows, `focused_tab_id`, as Herdr counts its active tab seen).
+  The facts are looked up only when a decision needs them (an agent
+  finished, or a toast is due) and reused for 3 s: `overherd-jump where`
+  (read-only, the jump's own process walk: attached Herdr clients' windows
+  by session, each agent pid's windows) and, only when a Herdr window is
+  the one in front, a fresh snapshot of that session. Never on window
+  events, focus changes or a timer. A terminal that keeps several windows in
+  one process (Omarchy starts Herdr in the shared Ghostty): Herdr's window is
+  the one titled with its workspace, an agent's the one showing its own
+  title. No window of its own (tmux, zellij) = can't tell. A decision that
+  can't be told waits up to 1.5 s for the facts; a toast still unsure then
+  goes out (better than silence), a finished mark doesn't. A Claude or Grok
+  in Herdr is joined by the session id Herdr reports (Herdr's integration
+  for that agent; the README says to install it). Codex outside Herdr is
+  known by its window title only (any window can pose as one; README).
 - **Finished, not seen** (`Model.deriveDone`): working -> idle while not on
   screen = done until seen (on screen, jumped to) or working again. For
   every source, Herdr's agents too: Herdr finishes its active tab's agent as
   `idle` when no client is attached (it counts the active tab as seen), and
-  its own `done` passes through. Can't tell = wait up to 10 s for the facts,
-  then drop. Never guessed.
+  its own `done` passes through. Can't tell = wait up to 1.5 s for the
+  facts, then drop. Never guessed.
 - **Notifications**: `Model.transitions` (an agent newly blocked or done),
-  `Model.shouldToast` (its kind switched on, not on screen; with
-  `quietInHerdr` (default off, Cody's call), not for agents of a Herdr
-  session whose window is in front: Herdr shows its own pop-ups there).
-  Not transient: they wait in Omarchy's history for a user away from the
-  machine (Cody). Each carries `--image <plugin>/icon.svg`
+  `Model.toastDecision` (send / skip / wait: its kind switched on, not on
+  screen, and one "finished" per agent until it's been seen (`told`: an
+  agent woken by background jobs finishes again and again); seen = shown,
+  jumped to, or Herdr's own done turning idle). Needs-you always tells.
+  Herdr's own pop-ups may show too while its window is in front (README:
+  turn them off in Herdr). Not transient: they wait in Omarchy's history
+  for a user away from the machine (Cody). Each carries `--image <plugin>/icon.svg`
   (the tile): Omarchy's card shows a sender's picture only from the
   `image-path` hint, and Qt paints an SVG's `currentColor` black, so
   `build.py` writes the tile's colours out.
@@ -299,8 +309,9 @@ Omarchy facts behind each answer.
 - **Usage**: one watched `FileView` per Omarchy usage record; Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
-  `refreshUsage: auto`), on that widget's cadence, for `usageAgents` when
-  set. It reads stored sign-ins and calls each provider, as the widget does.
+  `refreshUsage: auto`), on that widget's cadence, `--limits-only` (the bars
+  show only limits), for `usageAgents` when set. It reads stored sign-ins
+  and calls each provider, as the widget does.
 - **The widget** (`BarWidget.qml`, root `Panel` like Omarchy's own Agents
   widget): `BarIconButton` with `OverherdMark` as its `iconComponent` (the
   sweep and lit sheep turn urgent with the count) and the count as its

@@ -61,7 +61,7 @@ Panel {
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor: the toggles, then the details choice.
-  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "quietInHerdr", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
   readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
   // Transcripts mode with reading off shows (and acts) as Earmark.
   readonly property string shownDetails: !readTranscripts && detailsMode === "transcripts" ? "earmark" : detailsMode
@@ -254,8 +254,8 @@ Panel {
 
           SettingsProblem { visible: root.view === "agents" && root.service && (root.service.settingsError !== "" || root.service.saveError !== "") }
 
-          Section { width: column.width; shown: root.view === "agents"; title: "NEEDS YOU"; list: root.needing; offset: 0 }
-          Section { width: column.width; shown: root.view === "agents"; title: "WORKING"; list: root.working; offset: root.needing.length }
+          Section { width: column.width; shown: root.view === "agents"; title: "NEEDS YOU"; list: root.needing }
+          Section { width: column.width; shown: root.view === "agents"; title: "WORKING"; list: root.working }
 
           Item {
             visible: root.view === "agents" && root.idle.length > 0
@@ -269,7 +269,7 @@ Panel {
             }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.idleOpen = !root.idleOpen }
           }
-          Section { width: column.width; shown: root.view === "agents" && root.idleOpen; title: ""; list: root.idle; offset: root.needing.length + root.working.length }
+          Section { width: column.width; shown: root.view === "agents" && root.idleOpen; title: ""; list: root.idle }
 
           Column {
             visible: root.view === "agents" && root.usage.length > 0
@@ -367,10 +367,6 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
             SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
-            SettingToggle {
-              key: "quietInHerdr"; label: "Quiet while Herdr is in front"
-              description: "No Overherd toast for agents of the Herdr session whose window is in front: Herdr shows its own pop-ups there, if they're on (Overherd doesn't check). Off: toasts as usual, kept in Omarchy's history"
-            }
 
             PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "showUsage"; label: "Usage bars" }
@@ -385,21 +381,19 @@ Panel {
     id: section
     property string title: ""
     property var list: []
-    property int offset: 0
     property bool shown: true
     visible: shown && list.length > 0
     spacing: Style.space(2)
     PanelSectionHeader { visible: section.title !== ""; text: section.title; foreground: root.foreground; fontFamily: root.fontFamily }
     Repeater {
       model: ScriptModel { values: section.list; objectProp: "key" }
-      delegate: AgentRow { required property var modelData; required property int index; width: section.width; agent: modelData; row: section.offset + index }
+      delegate: AgentRow { required property var modelData; width: section.width; agent: modelData }
     }
   }
 
   component AgentRow: Rectangle {
     id: rowItem
     property var agent: null
-    property int row: -1
     readonly property bool lit: (agent && root.cursorKey === agent.key) || hover.hovered
     readonly property var texts: root.texts(agent)
     implicitHeight: textCol.implicitHeight + Style.space(10)

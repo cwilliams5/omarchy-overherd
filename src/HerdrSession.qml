@@ -28,7 +28,7 @@ Item {
   property var agents: []           // Model.herdrAgents records
   property bool live: false         // life subscribed and the first snapshot in
   property int snapshots: 0
-  property string lastError: ""
+  property double snapAt: 0          // when the last snapshot landed (which tab Herdr shows, as of then)
   signal agentsUpdated()
 
   readonly property bool wanted: socketPath !== ""
@@ -69,7 +69,7 @@ Item {
         try { m = JSON.parse(data) } catch (e) { return }
         if (!m) return
         if (m.id === "life" && m.result && m.result.type === "subscription_started") { root.requestSnapshot(); return }
-        if (m.id === "life" && m.error) { root.lastError = Model.clean(m.error.code || m.error.message, 60); return } // events_lost: Herdr closes; we resubscribe
+        if (m.id === "life" && m.error) return        // events_lost: Herdr closes; we resubscribe
         if (Model.needsSnapshot(m.event)) snapDebounce.restart()
       }
     }
@@ -112,8 +112,8 @@ Item {
     snapBackoff.delay = 500
     agents = Model.herdrAgents(s, sessionName)
     snapshots++
+    snapAt = Date.now()
     live = life.connected
-    lastError = ""
     setPanes(agents.map(function(a) { return a.paneId }))
     agentsUpdated()
     return true

@@ -27,7 +27,7 @@ Item {
   property bool readRequests: true
   property bool detailsWanted: false
   property var detailsFor: []                // [{ sessionId, cwd }] Grok agents in Herdr
-  property var skipPids: ({})                // pid -> true: runs under a Herdr server (Herdr's row covers it)
+  property var skipSids: ({})                // session id -> true: Herdr reports it (Herdr's row covers it)
 
   property var sessions: []                  // [{ sessionId, pid, cwd, status, title, request }]
   property var details: ({})                 // session id -> { model, effort, percent }
@@ -91,7 +91,7 @@ Item {
   // the merge, by session id).
   Instantiator {
     id: live
-    model: ScriptModel { values: root.active.filter(function(g) { return !root.skipPids[g.pid] }); objectProp: "sessionId" }
+    model: ScriptModel { values: root.active.filter(function(g) { return !root.skipSids[String(g.sessionId).toLowerCase()] }); objectProp: "sessionId" }
     onObjectRemoved: collectSoon.restart()
     delegate: QtObject {
       id: s

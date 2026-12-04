@@ -25,10 +25,6 @@ Item {
   property bool readTranscripts: true
   property bool detailsWanted: false
   property var detailsFor: []                // thread ids of Codex agents in Herdr
-  // Windows owned by a process with a `codex` descendant (overherd-jump
-  // where): only those count, so another program's title can't pose as Codex.
-  property var owned: []
-  signal unverified()                        // a Codex-titled window not in `owned`: look again
 
   property var windows: []                   // [{ address, status, name, folder, threadId }]
   property var details: ({})                 // thread id -> { model, effort, percent }
@@ -45,19 +41,14 @@ Item {
     onFileChanged: reload()
     onLoaded: { var t = text(); root.installed = true; root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); collectSoon.restart() }
   }
-  property var asked: ({})                   // addresses already reported as unverified
 
   function collect() {
-    var r = Model.codexWindowsOf(Hyprland.toplevels.values, names, owned)
-    var fresh = r.unverified.filter(function(a) { return !asked[a] })
-    fresh.forEach(function(a) { asked[a] = true })
-    if (fresh.length) unverified()
-    if (JSON.stringify(r.windows) === JSON.stringify(windows)) return
-    windows = r.windows
+    var list = Model.codexWindowsOf(Hyprland.toplevels.values, names)
+    if (JSON.stringify(list) === JSON.stringify(windows)) return
+    windows = list
     windowsUpdated()
   }
   Timer { id: collectSoon; interval: 80; onTriggered: root.collect() }
-  onOwnedChanged: { asked = ({}); collectSoon.restart() }
   Instantiator {
     model: root.installed ? Hyprland.toplevels : null
     delegate: QtObject {

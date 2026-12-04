@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
-"""Overherd's jump: land the user on an agent. Runs only on a click (the
-panel, the bar, a notification) or a bound key, never on its own.
+"""Overherd's jump: land the user on an agent. Acts only on a click (the
+panel, the bar, a notification) or a bound key; the read-only `where` is
+the service's question "which window is this agent in?".
 
   overherd-jump herdr <socket> <pane-id> [<workspace-label>]
       Focus the agent in that Herdr session, then raise the window of a
@@ -13,11 +14,11 @@ panel, the bar, a notification) or a bound key, never on its own.
   overherd-jump window <address>
       A Codex outside Herdr (found by its window's title): focus that window.
   overherd-jump where [<pid>...]
-      Read-only, for the service: the windows of attached Herdr clients by
-      session; for each pid, whether it runs under a Herdr server and the
-      windows its terminal owns; the windows owned by a `codex` process. The
-      same process-tree walk the jump acts on, so "on screen" means "the
-      window the jump would focus is the active one".
+      Read-only, run by the service when a decision needs it (an agent
+      finished or a toast is due): the windows of attached Herdr clients by
+      session, and for each pid the windows its terminal owns. The same
+      process-tree walk the jump acts on, so "on screen" means "the window
+      the jump would focus is the active one".
 
 Every argument is checked against a strict pattern, every command runs as an
 argument list (no shell), and hyprctl and herdr run under a timeout. Prints
@@ -141,6 +142,8 @@ def is_client(argv):
     """`herdr`, `herdr --session x` (options only), or `herdr session attach x`.
     Anything else (`herdr agent ...`, `herdr server`) is a CLI call or the server."""
     rest = argv[1:]
+    if "server" in rest:              # `herdr server`, `herdr --session x server`
+        return False
     return not rest or rest[0].startswith("-") or rest[:2] == ["session", "attach"]
 
 
@@ -181,43 +184,17 @@ def where(pid_args):
         return out(ok=False, error="bad arguments")
     cls = clients()
     home = os.environ.get("HOME", "")
-    servers, client_pids, codex_pids = set(), [], []
-    for p in os.listdir("/proc"):
-        if not p.isdigit():
-            continue
-        name = comm(p)
-        if name == "herdr":
-            if env_of(p).get("HOME", "") != home:
-                continue
-            a = argv_of(p)
-            if a[1:2] == ["server"]:
-                servers.add(int(p))
-            elif is_client(a):
-                client_pids.append(int(p))
-        elif name == "codex":
-            codex_pids.append(int(p))
     attached = {}
-    for cp in client_pids:
-        session = client_session(cp)
+    for p in os.listdir("/proc"):
+        if not p.isdigit() or comm(p) != "herdr" or env_of(p).get("HOME", "") != home:
+            continue
+        if not is_client(argv_of(p)):
+            continue
+        session = client_session(int(p))
         if session != "?":
-            attached.setdefault(session, []).extend(w["address"] for w in windows_of(cp, cls))
-
-    def under_server(pid):
-        for _ in range(64):
-            if pid <= 1:
-                return False
-            if pid in servers:
-                return True
-            pid = ppid(pid)
-        return False
-
-    info = {}
-    for pid in pids:
-        inside = under_server(pid)
-        ws = [] if inside else windows_of(pid, cls)
-        info[str(pid)] = {"herdr": inside, "windows": [w["address"] for w in ws]}
-    codex = sorted({w["address"] for cp in codex_pids for w in windows_of(cp, cls)})
-    return out(ok=True, clients=attached, pids=info, codex=codex)
+            attached.setdefault(session, []).extend(w["address"] for w in windows_of(int(p), cls))
+    info = {str(pid): {"windows": [w["address"] for w in windows_of(pid, cls)]} for pid in pids}
+    return out(ok=True, clients=attached, pids=info)
 
 
 def herdr_env(socket):

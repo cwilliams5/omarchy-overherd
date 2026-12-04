@@ -90,6 +90,9 @@ done
 # One window, owned by this script: the terminal the stand-in Claude and Grok
 # (its children) run in, as `overherd-jump where` and the jump find it.
 printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1}]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$$" "$CALLS" > "$D/bin/hyprctl"
+# timeout: logged (it runs `overherd-jump where` and Herdr snapshots), then the real one.
+WHERES=$D/timeouts.txt; : > "$WHERES"
+printf '#!/bin/sh\necho "timeout $*" >> "%s"\nexec /usr/bin/timeout "$@"\n' "$WHERES" > "$D/bin/timeout"
 # tail: every transcript read is logged, then the real tail runs.
 TAILS=$D/tails.txt; : > "$TAILS"
 printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"
@@ -155,6 +158,7 @@ ShellRoot {
     function toggle(key: string): string { return svc.saveSetting(key, svc.setting(key) !== true) ? "saved" : "refused" }
     function usage(): string { return JSON.stringify(svc.usage) }
     function settingsError(): string { return svc.settingsError }
+    function saveError(): string { return svc.saveError }
     function runUpdater(): string { return String(svc.runUpdater) }
   }
 }
@@ -201,37 +205,6 @@ eventually 3 "...with a finished toast" 'grep -q "^omarchy-notification-send .*f
 E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
 eventually 5 "(back to waiting)" '[ "$(agent_status "default/$P1")" = blocked ]'
 
-# A Claude running in a Herdr pane, with no session id for Herdr to report
-# (Herdr's own Claude integration not installed): Herdr's row only, not a
-# second "outside Herdr" one.
-E herdr pane run "$P2" "exec sleep 600" >/dev/null
-INPID=""
-for ((i = 0; i < 50; i++)); do
-  INPID=$(python3 -I -c '
-import os, sys
-server = int(sys.argv[1])
-def ppid(p):
-    try: return int(open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[1])
-    except Exception: return 0
-for p in os.listdir("/proc"):
-    if not p.isdigit(): continue
-    try: argv = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
-    except Exception: continue
-    if argv[:2] != [b"sleep", b"600"]: continue
-    q = int(p)
-    for _ in range(10):
-        q = ppid(q)
-        if q == server: print(p); sys.exit()
-' "$SPID"); [ -n "$INPID" ] && break; sleep 0.1
-done
-INSID=$(cat /proc/sys/kernel/random/uuid)
-if [ -n "$INPID" ]; then
-  echo "{\"pid\":$INPID,\"sessionId\":\"$INSID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-2\",\"nameSource\":\"derived\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$(awk '{sub(/.*\) /, ""); print $20}' /proc/$INPID/stat)\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$INPID.json"
-  sleep 3
-  [ "$(agent_status "claude/$INSID")" = "(none)" ] && [ "$(ipc test label)" = "2" ] \
-    && pass "a Claude inside Herdr with no session id isn't counted twice" || fail "Claude inside Herdr: $(agent_status "claude/$INSID"), label $(ipc test label)"
-  rm -f "$H/.claude/sessions/$INPID.json"
-else fail "no process started in the Herdr pane"; fi
 
 details_reads() { grep -c -- "-c 131072" "$TAILS"; }
 request_reads() { grep -- "-c 262144" "$TAILS" | grep -c -- "$SID.jsonl"; }   # the outside session's own transcript
@@ -289,6 +262,28 @@ ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.a
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
 eventually 3 "...jumping to it marks it seen (idle again, folded away)" '[ "$(claude_status)" = idle ]'
+# The window lookup runs when a decision needs it, once per decision (facts
+# under 3 s old are reused, so wait those out first).
+sleep 3.5
+W0=$(grep -c " where" "$WHERES"); F0=$(grep -c "finished" "$CALLS")
+set_status busy; sleep 1; set_status idle
+eventually 5 "(it finishes again)" '[ "$(claude_status)" = done ]'
+sleep 2
+W1=$(grep -c " where" "$WHERES")
+[ $((W1 - W0)) -ge 1 ] && [ $((W1 - W0)) -le 2 ] && pass "a finish looks the windows up once ($((W1 - W0)) lookups)" || fail "a finish made $((W1 - W0)) window lookups"
+# Woken again and finishing again, never seen in between: no second toast.
+set_status busy; sleep 1; set_status idle
+eventually 5 "(and again, unseen)" '[ "$(claude_status)" = done ]'
+sleep 1
+[ "$(grep -c "finished" "$CALLS")" = $((F0 + 1)) ] && pass "one finished toast until it's seen (woken and finishing again: no repeat)" || fail "finished toasts: $(( $(grep -c finished "$CALLS") - F0 ))"
+ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
+[ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
+eventually 3 "(seen: jumped to)" '[ "$(claude_status)" = idle ]'
+set_status busy; sleep 1; set_status idle
+eventually 5 "seen, then finishing again: toasted again" '[ "$(grep -c "finished" "$CALLS")" = $((F0 + 2)) ]'
+ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
+[ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
+eventually 3 "(seen again)" '[ "$(claude_status)" = idle ]'
 # Transcripts off, its title unknown: its window is still known by the process
 # tree (overherd-jump where), and it isn't the active one, so finished holds.
 # (No window of its own, or several unnamed ones, is "can't tell": the node
@@ -343,6 +338,15 @@ echo '{broken' > "$H/.config/omarchy/overherd.json"
 eventually 5 "a broken settings file pauses saving" '[ -n "$(ipc test settingsError)" ]'
 [ "$(ipc test toggle notifyDone)" = refused ] && grep -q '{broken' "$H/.config/omarchy/overherd.json" && pass "...a click saves nothing over it" || fail "saved over a broken file"
 eventually 3 "...and says so once" '[ "$(grep -c "settings not saved" "$CALLS")" = 1 ]'
+# A write that fails (the folder read-only), then succeeds: the next click saves.
+echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
+chmod a-w "$H/.config/omarchy"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a failed write is reported" '[ -n "$(ipc test saveError)" ]'
+chmod u+w "$H/.config/omarchy"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "...and the next click saves for real" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+
 
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)

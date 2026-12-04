@@ -103,16 +103,6 @@
     ]
   },
   {
-    "name": "grok-in-herdr-twice",
-    "file": "src/Model.js",
-    "find": "    if (!g || herdrSids[String(g.sessionId).toLowerCase()] || (inside && inside[g.pid])) return",
-    "replace": "    if (!g || (inside && inside[g.pid])) return",
-    "why": "a Grok Herdr reports by session id is listed twice",
-    "suites": [
-      "model"
-    ]
-  },
-  {
     "name": "safe-reads-transcripts",
     "file": "src/Settings.js",
     "find": "  readTranscripts: false,\n",
@@ -255,37 +245,6 @@
     ]
   },
   {
-    "name": "r3-inside-by-session-only",
-    "file": "src/Model.js",
-    "find": "    if (!s || used[s.sessionId] || (inside && inside[s.pid])) return",
-    "replace": "    if (!s || used[s.sessionId]) return",
-    "why": "a Claude in Herdr without a session id counted twice",
-    "suites": [
-      "model",
-      "widget"
-    ]
-  },
-  {
-    "name": "r4-no-focus-events",
-    "file": "src/Model.js",
-    "find": "                       \"pane.focused\", \"tab.focused\", \"workspace.focused\"]",
-    "replace": "                       ]",
-    "why": "Herdr's focused pane goes stale after a tab switch",
-    "suites": [
-      "model"
-    ]
-  },
-  {
-    "name": "r4-herdr-any-window",
-    "file": "src/Model.js",
-    "find": "    if (((c.clients || {})[a.session || \"\"] || []).indexOf(active) >= 0) return true",
-    "replace": "    return true",
-    "why": "any window counts as Herdr's (an editor titled like the workspace)",
-    "suites": [
-      "model"
-    ]
-  },
-  {
     "name": "r5-no-window-is-off-screen",
     "file": "src/Model.js",
     "find": "  if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell",
@@ -296,36 +255,6 @@
     ]
   },
   {
-    "name": "r6-markup-body",
-    "file": "src/Model.js",
-    "find": "  return { head: head, body: body.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\") }",
-    "replace": "  return { head: head, body: body }",
-    "why": "an agent's question becomes live markup in a toast",
-    "suites": [
-      "model"
-    ]
-  },
-  {
-    "name": "r6-dash-head",
-    "file": "src/Model.js",
-    "find": "  if (head.charAt(0) === \"-\") head = \"\\u2009\" + head\n",
-    "replace": "",
-    "why": "a title starting with an option rewrites or drops the toast",
-    "suites": [
-      "model"
-    ]
-  },
-  {
-    "name": "r8-grok-in-herdr-watched",
-    "file": "src/GrokSessions.qml",
-    "find": "values: root.active.filter(function(g) { return !root.skipPids[g.pid] })",
-    "replace": "values: root.active",
-    "why": "a Grok in Herdr also watched (tails every 2 s for nothing)",
-    "suites": [
-      "grok"
-    ]
-  },
-  {
     "name": "r9-stale-snapshot",
     "file": "src/HerdrSession.qml",
     "find": "    if (snapProc.running) snapAgain = true\n",
@@ -333,16 +262,6 @@
     "why": "a status change during a snapshot is undone by it",
     "suites": [
       "herdr"
-    ]
-  },
-  {
-    "name": "r10-codex-unowned",
-    "file": "src/Model.js",
-    "find": "    if (own.indexOf(addr) < 0) { unverified.push(addr); return }\n",
-    "replace": "",
-    "why": "a web page's title poses as a Codex",
-    "suites": [
-      "model"
     ]
   },
   {
@@ -396,9 +315,180 @@
     ]
   },
   {
+    "name": "request-reread",
+    "file": "src/ClaudeSessions.qml",
+    "find": "          if (root.requestRead[r.sessionId] !== key) {",
+    "replace": "          if (true) {",
+    "why": "a waiting session's request re-read on every re-evaluation",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "s3-markup-not-defanged",
+    "file": "src/Model.js",
+    "find": ".replace(/</g, \"\\u2039\").replace(/>/g, \"\\u203a\").replace(/&/g, \"\\uff06\")",
+    "replace": "",
+    "why": "an agent's question renders as live markup in a toast",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s3-url-not-broken",
+    "file": "src/Model.js",
+    "find": "      .replace(/:\\/\\//g, \":\\u2060//\")",
+    "replace": "      ",
+    "why": "a bare URL in a toast is a live link",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s3-dash-head",
+    "file": "src/Model.js",
+    "find": "  function lead(x) { return x.charAt(0) === \"-\" ? \"\\u2009\" + x : x }",
+    "replace": "  function lead(x) { return x }",
+    "why": "a title or body starting like an option rewrites or drops the toast",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s4-shared-terminal",
+    "file": "src/Model.js",
+    "find": "      if (!named(active)) return wins.some(named) ? false : null\n",
+    "replace": "",
+    "why": "any window of Herdr's single-instance terminal counts as Herdr",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s5-focused-pane-only",
+    "file": "src/Model.js",
+    "find": "shown: typeof snapshot.focused_tab_id === \"string\" ? a.tab_id === snapshot.focused_tab_id : a.focused === true,",
+    "replace": "shown: a.focused === true,",
+    "why": "a split pane in Herdr's shown tab is marked finished while watched",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s5-focus-stale-trusted",
+    "file": "src/Model.js",
+    "find": "    if (!(c.focusFresh || {})[a.session || \"\"]) return null\n",
+    "replace": "",
+    "why": "which tab Herdr shows trusted from a stale snapshot",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "s14-told-ignored",
+    "file": "src/Model.js",
+    "find": "(s.notifyDone !== true || told === true)",
+    "replace": "(s.notifyDone !== true)",
+    "why": "a woken agent toasts 'finished' every time",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "s14-told-never-set",
+    "file": "src/Service.qml",
+    "find": "    if (status === \"done\") { var t = {}; for (var k in told) t[k] = told[k]; t[a.key] = true; told = t }\n",
+    "replace": "",
+    "why": "the finished toast isn't remembered",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "s2-ask-every-merge",
+    "file": "src/Service.qml",
+    "find": "    var fresh = Object.keys(dd.pending).filter(function(k) { return !pendingDone[k] })",
+    "replace": "    var fresh = Object.keys(dd.pending)",
+    "why": "a waiting decision looks the windows up on every merge",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "s9-retry-skipped",
+    "file": "src/Service.qml",
+    "find": "    if (saveError !== \"\") { saver.path = \"\"; saver.path = root.settingsPath }\n",
+    "replace": "",
+    "why": "after a failed write the next click says saved and writes nothing",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "s11-server-is-client",
+    "file": "bin/overherd-jump",
+    "find": "    if \"server\" in rest:              # `herdr server`, `herdr --session x server`\n        return False\n",
+    "replace": "",
+    "why": "a Herdr server counted as a client",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "where-other-home",
+    "file": "bin/overherd-jump",
+    "find": "        if not p.isdigit() or comm(p) != \"herdr\" or env_of(p).get(\"HOME\", \"\") != home:",
+    "replace": "        if not p.isdigit() or comm(p) != \"herdr\":",
+    "why": "another user's Herdr clients counted",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "r2-wait-not-told",
+    "file": "src/Model.js",
+    "find": "  return shown === false ? \"send\" : \"wait\"",
+    "replace": "  return \"send\"",
+    "why": "can't tell is toasted at once instead of looked up",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "grok-in-herdr-twice",
+    "file": "src/Model.js",
+    "find": "    if (!g || herdrSids[String(g.sessionId).toLowerCase()]) return",
+    "replace": "    if (!g) return",
+    "why": "a Grok Herdr reports by session id is listed twice",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "herdr-any-window",
+    "file": "src/Model.js",
+    "find": "    if (wins.indexOf(active) < 0) return false      // no Herdr window of its session in front\n",
+    "replace": "",
+    "why": "any window counts as Herdr's",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "grok-in-herdr-watched",
+    "file": "src/GrokSessions.qml",
+    "find": "values: root.active.filter(function(g) { return !root.skipSids[String(g.sessionId).toLowerCase()] })",
+    "replace": "values: root.active",
+    "why": "a Grok in Herdr also watched (tails for nothing)",
+    "suites": [
+      "grok"
+    ]
+  },
+  {
     "name": "toast-switch-blocked",
     "file": "src/Model.js",
-    "find": "  if (status === \"blocked\" && s.notifyBlocked !== true) return false\n",
+    "find": "  if (status === \"blocked\" && s.notifyBlocked !== true) return \"skip\"\n",
     "replace": "",
     "why": "needs-you toasts switched off still sent",
     "suites": [
@@ -408,8 +498,8 @@
   {
     "name": "toast-switch-done",
     "file": "src/Model.js",
-    "find": "  if (status === \"done\" && s.notifyDone !== true) return false\n",
-    "replace": "",
+    "find": "(s.notifyDone !== true || told === true)",
+    "replace": "(told === true)",
     "why": "finished toasts switched off still sent",
     "suites": [
       "model"
@@ -418,31 +508,11 @@
   {
     "name": "toast-on-screen",
     "file": "src/Model.js",
-    "find": "  if (onScreenOf(a, f) === true) return false\n",
+    "find": "  if (shown === true) return \"skip\"\n",
     "replace": "",
     "why": "a toast for an agent already in front of the user",
     "suites": [
       "model"
-    ]
-  },
-  {
-    "name": "toast-quiet-ignored",
-    "file": "src/Model.js",
-    "find": "  if (a.source === \"herdr\" && s.quietInHerdr === true",
-    "replace": "  if (false && a.source === \"herdr\" && s.quietInHerdr === true",
-    "why": "Quiet while Herdr is in front ignored",
-    "suites": [
-      "model"
-    ]
-  },
-  {
-    "name": "request-reread",
-    "file": "src/ClaudeSessions.qml",
-    "find": "          if (root.requestRead[r.sessionId] !== key) {",
-    "replace": "          if (true) {",
-    "why": "a waiting session's request re-read on every re-evaluation",
-    "suites": [
-      "widget"
     ]
   }
 ]

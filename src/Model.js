@@ -48,9 +48,9 @@ function eventName(raw) {
 // its agents, so it would take a snapshot on nearly every status change.
 var SNAPSHOT_EVENTS = ["pane.created", "pane.closed", "pane.exited", "pane.agent_detected", "pane.moved",
                        "workspace.created", "workspace.closed", "workspace.renamed",
-                       "tab.created", "tab.closed", "tab.renamed", "tab.moved",
-                       // Focus moved: which pane Herdr shows decides "on screen".
-                       "pane.focused", "tab.focused", "workspace.focused"]
+                       "tab.created", "tab.closed", "tab.renamed", "tab.moved"]
+// (Not focus changes: which tab Herdr shows is read when a decision needs it,
+// not on every switch.)
 function needsSnapshot(name) { return SNAPSHOT_EVENTS.indexOf(eventName(name)) >= 0 }
 
 // The global subscriptions (one connection) and the per-pane status ones.
@@ -89,6 +89,8 @@ function herdrAgents(snapshot, session) {
       sessionId: sid,
       tokens: plainTokens(a.tokens),
       focused: a.focused === true,
+      // In the tab Herdr is showing: Herdr counts its whole active tab as seen.
+      shown: typeof snapshot.focused_tab_id === "string" ? a.tab_id === snapshot.focused_tab_id : a.focused === true,
       cwd: typeof a.cwd === "string" ? a.cwd : ""
     })
   }
@@ -479,29 +481,38 @@ function codexDetails(tail, catalog) {
 //   titles         window address -> its title, now
 //   clients        Herdr session name ("" = default) -> windows of its
 //                  attached clients (`overherd-jump where`)
-//   clientsFresh   `clients` was read just now (a client can attach inside
-//                  an existing window without a window event)
-//   pids           pid -> { herdr, windows }: runs under a Herdr server; the
-//                  windows its terminal owns (`overherd-jump where`)
+//   clientsFresh   `clients` and `pids` were read just now (looked up when a
+//                  decision needs them, never on window events)
+//   focusFresh     Herdr session name -> its snapshot (which tab it shows)
+//                  was taken just now
+//   pids           pid -> { windows }: the windows its terminal owns
 function onScreenOf(a, ctx) {
   var c = ctx || {}
   if (!a) return false
   var active = c.activeAddress || ""
+  var t = c.titles || {}
   if (a.source === "herdr") {
-    if (!a.focused) return false                 // Herdr shows another pane
-    if (((c.clients || {})[a.session || ""] || []).indexOf(active) >= 0) return true
-    return c.clientsFresh ? false : null
+    if (!c.clientsFresh) return null
+    var wins = (c.clients || {})[a.session || ""] || []
+    if (wins.indexOf(active) < 0) return false      // no Herdr window of its session in front
+    // A terminal that keeps several windows in one process (Omarchy starts
+    // Herdr in the shared Ghostty): Herdr's is the one titled with its workspace.
+    if (wins.length > 1) {
+      var named = function(w) { return !!a.workspace && (t[w] || "").indexOf(a.workspace) >= 0 }
+      if (!named(active)) return wins.some(named) ? false : null
+    }
+    if (!(c.focusFresh || {})[a.session || ""]) return null
+    return a.shown === true
   }
   if (a.source === "codex") return active !== "" && active === a.address
-  var info = (c.pids || {})[String(a.pid)]
-  if (!info) return null                          // not looked up yet
+  var info = c.clientsFresh ? (c.pids || {})[String(a.pid)] : null
+  if (!info) return null                          // not looked up for this decision yet
   var ws = Array.isArray(info.windows) ? info.windows : []
   if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell
   if (ws.indexOf(active) < 0) return false
   if (ws.length === 1) return true
   // One terminal, several windows (a single-instance terminal): the one that
   // shows the agent's own title.
-  var t = c.titles || {}
   if (titleShows(t[active] || "", a.title)) return true
   return ws.some(function(w) { return titleShows(t[w] || "", a.title) }) ? false : null
 }
@@ -572,28 +583,27 @@ function notifyText(a, kind, opts) {
   return { head: r.name + " finished", body: other }
 }
 
-// A toast for this agent's new status? Not when that kind is switched off,
-// not for an agent already in front of the user, and with quietInHerdr not
-// for agents of a Herdr session whose window is in front (Herdr shows its
-// own pop-ups there). `facts` as for onScreenOf.
-function shouldToast(a, status, settings, facts) {
-  var s = settings || {}, f = facts || {}
-  if (!a) return false
-  if (status === "blocked" && s.notifyBlocked !== true) return false
-  if (status === "done" && s.notifyDone !== true) return false
-  if (onScreenOf(a, f) === true) return false
-  if (a.source === "herdr" && s.quietInHerdr === true
-      && ((f.clients || {})[a.session || ""] || []).indexOf(f.activeAddress || "") >= 0) return false
-  return true
+// A toast for this agent's new status: "send", "skip" or "wait" (whether
+// it's in front of the user can't be told yet: look it up, then decide).
+// Not when that kind is switched off, not for an agent in front of the user,
+// and one "finished" per agent until it's been seen (`told`: a finished toast
+// went out and it hasn't been seen since; an agent woken by background jobs
+// finishes again and again). `facts` as for onScreenOf.
+function toastDecision(a, status, settings, facts, told) {
+  var s = settings || {}
+  if (!a) return "skip"
+  if (status === "blocked" && s.notifyBlocked !== true) return "skip"
+  if (status === "done" && (s.notifyDone !== true || told === true)) return "skip"
+  var shown = onScreenOf(a, facts)
+  if (shown === true) return "skip"
+  return shown === false ? "send" : "wait"
 }
 
 // CodexWindows' rows from Hyprland's windows: a title that is Codex's
-// (codexTitle) on a window a `codex` process owns (`owned`, from
-// overherd-jump where). Returns { windows, unverified: [addresses with a
-// Codex title not known to be Codex's] }.
-function codexWindowsOf(tops, names, owned) {
-  var list = [], unverified = []
-  var own = Array.isArray(owned) ? owned : []
+// (codexTitle). Any program can set its window's title, so a window can pose
+// as Codex: it gets a row and its toast jumps to that window, nothing more.
+function codexWindowsOf(tops, names) {
+  var list = []
   ;(tops || []).forEach(function(t) {
     if (!t || list.length >= 50) return
     var c = codexTitle(String(t.title || ""), names)
@@ -601,21 +611,26 @@ function codexWindowsOf(tops, names, owned) {
     var addr = String(t.address || "")
     if (addr.indexOf("0x") !== 0) addr = "0x" + addr
     if (!/^0x[0-9a-fA-F]{1,16}$/.test(addr)) return
-    if (own.indexOf(addr) < 0) { unverified.push(addr); return }
     list.push({ address: addr, status: c.status, name: c.name, folder: c.folder,
                 threadId: names && Object.prototype.hasOwnProperty.call(names, c.name) ? names[c.name] : "" })
   })
   list.sort(function(a, b) { return a.address < b.address ? -1 : (a.address > b.address ? 1 : 0) })
-  return { windows: list, unverified: unverified }
+  return list
 }
 
-// What reaches omarchy-notification-send: Omarchy renders a toast's body as
-// markup (a link in an agent's question would be live), and reads a
-// headline that starts with an option (`--app-name=...`) as that option.
+// What reaches omarchy-notification-send. Omarchy renders a toast's body as
+// markup: it decodes entities first (so escaping comes undone), keeps
+// <a href> links and links bare URLs. So the text is defanged, not escaped:
+// lookalike characters for < > &, and a word joiner inside "://", leave it
+// nothing to render. A headline or body that starts like an option
+// (`--app-name=...`) would be read as one: they never start with "-".
 function toastText(n) {
-  var head = String(n && n.head || ""), body = String(n && n.body || "")
-  if (head.charAt(0) === "-") head = "\u2009" + head
-  return { head: head, body: body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
+  function defang(x) {
+    return String(x || "").replace(/</g, "\u2039").replace(/>/g, "\u203a").replace(/&/g, "\uff06")
+      .replace(/:\/\//g, ":\u2060//")
+  }
+  function lead(x) { return x.charAt(0) === "-" ? "\u2009" + x : x }
+  return { head: lead(defang(n && n.head)), body: lead(defang(n && n.body)) }
 }
 
 // ------------------------------------------------------------- the merge
@@ -628,10 +643,9 @@ function toastText(n) {
 // `grok`: GrokSessions' sessions (those Herdr also reports, by session id,
 // are Herdr's rows); `codex`: CodexWindows' windows (outside Herdr by
 // construction: a Codex in Herdr titles Herdr's pane, not a window).
-// `inside` maps pid -> true for agents whose process runs under a Herdr
-// server: Herdr's rows cover them even when Herdr has no session id to join
-// by (its official integration isn't installed).
-function mergeAgents(herdr, claude, requests, titles, grok, codex, inside) {
+// (A Claude or Grok in Herdr is joined by the session id Herdr reports,
+// which needs Herdr's own integration for that agent: the README says so.)
+function mergeAgents(herdr, claude, requests, titles, grok, codex) {
   var bySid = {}
   ;(claude || []).forEach(function(s) { if (s && s.sessionId) bySid[s.sessionId] = s })
   var used = {}
@@ -650,7 +664,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex, inside) {
     return r
   })
   ;(claude || []).forEach(function(s) {
-    if (!s || used[s.sessionId] || (inside && inside[s.pid])) return
+    if (!s || used[s.sessionId]) return
     out.push({
       key: "claude/" + s.sessionId,
       source: "claude",
@@ -673,7 +687,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex, inside) {
   var herdrSids = {}
   ;(herdr || []).forEach(function(a) { if (a.sessionId) herdrSids[a.sessionId] = true })
   ;(grok || []).forEach(function(g) {
-    if (!g || herdrSids[String(g.sessionId).toLowerCase()] || (inside && inside[g.pid])) return
+    if (!g || herdrSids[String(g.sessionId).toLowerCase()]) return
     out.push({
       key: "grok/" + g.sessionId, source: "grok", session: "", paneId: "", workspace: "", tab: "", agent: "grok",
       status: g.status === "working" || g.status === "blocked" || g.status === "idle" ? g.status : "unknown",

@@ -118,5 +118,24 @@ check "a malformed window address is refused and nothing runs" "r.get('ok') is F
 ARGS=(window 0xdead); go
 check "a window that isn't there: nothing focused" "r.get('ok') is False and not any('dispatch' in x for x in c)"
 
+# where (read-only): Herdr clients' windows by session, an agent's windows.
+term_with_client ""; T1=$TERM_PID          # (the first default client was stopped above)
+term_with_client "work"; T3=$TERM_PID
+env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID HOME=$D/elsewhere HERDR_SESSION="" bash -c "sleep 600 | '$D/fake/herdr'" > /dev/null 2>&1 & T4=$!; PIDS+=("$T4")
+env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID HOME=$D/home bash -c "sleep 600 | '$D/fake/herdr' - server" > /dev/null 2>&1 & T5=$!; PIDS+=("$T5")
+for ((i = 0; i < 50; i++)); do pgrep -P "$T4" -x herdr > /dev/null && pgrep -P "$T5" -x herdr > /dev/null && break; sleep 0.05; done
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"x\",\"focusHistoryID\":7},
+ {\"address\":\"0xc1\",\"pid\":$T3,\"title\":\"Herdr: work\",\"focusHistoryID\":2},
+ {\"address\":\"0xd1\",\"pid\":$T4,\"title\":\"other user\",\"focusHistoryID\":3},
+ {\"address\":\"0xe1\",\"pid\":$T5,\"title\":\"a server\",\"focusHistoryID\":4}]" > "$FIX"
+ARGS=(where "$S2"); go
+check "where: each session's client windows (another HOME's and a server's left out)" \
+  "r.get('ok') is True and r.get('clients')=={'': ['0xa1'], 'work': ['0xc1']}"
+check "...and each agent pid's windows (its terminal's)" "r.get('pids')=={'$S2': {'windows': ['0xb1']}}"
+check "...read-only: nothing dispatched" "not any('dispatch' in x for x in c)"
+ARGS=(where "$S2" "1;reboot"); go
+check "where: a bad pid is refused" "r.get('ok') is False"
+
 echo "jump: $FAILS failed"
 exit $FAILS

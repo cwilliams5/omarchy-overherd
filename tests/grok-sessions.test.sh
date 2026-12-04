@@ -95,13 +95,13 @@ for ((i = 0; i < 50; i++)); do grep -q 'DETAILS {"01a23eca' "$LOG" && break; sle
 grep -q '"model":"Grok 4.7","effort":"high","percent":"8%"' "$LOG" && echo "PASS details: Grok's label, effort, exact context" || { echo "FAIL details ($(grep DETAILS "$LOG" | tail -1))"; FAILS=$((FAILS + 1)); }
 ipc setDetails false
 
-# A Grok running under a Herdr server is Herdr's row: not watched at all.
-ipc skip "$A"
+# A Grok Herdr reports (by its session id) is Herdr's row: not watched at all.
+ipc skip "$SID"
 expect 5 "a Grok inside Herdr isn't tracked here" "ss == []"
 E0=$(grep -c events.jsonl "$TAILS")
 ev '{"type":"turn_started"}' '{"type":"phase_changed","phase":"streaming_text"}'; sleep 3
 [ "$(grep -c events.jsonl "$TAILS")" = "$E0" ] && echo "PASS ...its event log isn't read" || { echo "FAIL a Grok inside Herdr had its event log read"; FAILS=$((FAILS + 1)); }
-ipc skip 0
+ipc skip ""
 expect 5 "...and back when it isn't" "len(ss) == 1"
 
 # Killed with its registry untouched: drops when the panel opens.
