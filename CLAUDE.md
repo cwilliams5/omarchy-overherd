@@ -8,17 +8,13 @@ name, logo and palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-03)
+## Status (2026-12-04)
 
-Phases A-C built and tested and installed on Cody's machine for live use
-(2026-12-02, in place of Omarchy's Agents widget on his bar). First round of
-his live feedback built (2026-12-03): Overherd's own mark on the bar and in
-the panel, the settings behind a gear, the brand tile on notifications, a
-"Use Herdr names" setting (on: Herdr agents named by workspace and tab;
-agents outside Herdr always keep their own title), and Claude's own title
-for sessions outside Herdr. D2 (idle
-cost) measured; D3 strict review round 1 found and fixed 23 findings
-(docs/PLAN.md); next: round 2, then release prep.
+Built, installed on the maintainer's machine for live use, D2 (idle cost)
+measured. D3 strict review: rounds 1 and 2 fixed (docs/PLAN.md R1-R23,
+S1-S14; mutation set 51 of 51); round 3's reports are collected and not
+yet fixed (one high: "seen" needs a fresh lookup). Next: round 3 fixes,
+round 4, then release prep.
 
 ## What Overherd is
 
@@ -419,7 +415,7 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 
 ## Working on it
 
-- **Tests:** `tests/run` (about 2 minutes). Node: `tests/model.test.js`,
+- **Tests:** `tests/run` (about 5 minutes). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; `--all` every suite per mutant). Node: `tests/model.test.js`,
   `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
   scratch HOMEs and stand-in commands (never the desktop or the user's
   Herdr): `tests/jump.test.sh`, `tests/herdr-session.test.sh`,

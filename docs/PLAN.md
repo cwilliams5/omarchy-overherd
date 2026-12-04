@@ -307,6 +307,17 @@ session woken by background jobs toasted on every wake).
   snapshots gone; `told` and `pendingToasts` added for the one-toast rule
   and decision-time toasts). S7 (live cost of `where`) waits on a shell
   restart.
+#### Round 3 (2026-12-04): collected, not yet recorded or fixed
+
+Reports: `~/Work/overherd-review/overherd-review3-{safety,fit}.md`,
+harnesses in `~/Work/overherd-review/round3-harness/` (README.txt). Both
+agree on one high: "seen" only counts within 3 s of a `where` lookup, so a
+finished agent the user returns to by Alt-Tab stays done and `told` never
+clears; a toast click never reaches `Service.jump()`. Next session: record
+T1..Tn here, verify, fix (see the reports' suggested fix: freshness gates
+only setting finished; clearing uses the last-known windows and Herdr's
+focus-event payloads), then round 4.
+
 - Accepted: a Herdr client detached inside a terminal that stays open still
   counts as Herdr's window until the next decision's lookup (safety L2); a
   disconnect forgets transitions from the gap (safety L3).
@@ -455,3 +466,9 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   (default off), his call: turning titles off everywhere cost the sessions
   outside Herdr their only useful name. The omarchy-plugin skill now makes
   the QML mark a plan item (dotfiles 6d48f08).
+- 2026-12-03/04: D3 strict review rounds 1-2 fixed and deployed (08e0cca):
+  on screen = the window the jump would focus; Cody's lean call (no quiet
+  toggle, no process ancestry, no Codex ownership; helper only at decision
+  time); one finished toast until seen; toast text defanged; 51/51 mutants.
+  S7 live: 15 Overherd processes in 10 min. Round 3 collected (one high on
+  "seen"), not acted on.
