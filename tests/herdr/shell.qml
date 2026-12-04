@@ -2,6 +2,7 @@
 // (tests/herdr-session.test.sh). Logs "STATE <json>" on every update.
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 ShellRoot {
   HerdrSession {
@@ -13,5 +14,9 @@ ShellRoot {
       agents: agents.map(function(a) { return a.paneId + "=" + a.status + "@" + a.workspace + (a.title ? "" : "") })
     }))
     onLiveChanged: console.log("LIVE " + live)
+  }
+  IpcHandler {
+    target: "test"
+    function setSubscribeDelay(ms: int): string { s.subscribeDelay = ms; return "ok" }
   }
 }

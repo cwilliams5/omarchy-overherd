@@ -137,6 +137,15 @@ Item {
   property var panes: []             // pane ids subscribed (or about to be)
   property bool rebuild: false       // our own close, to resubscribe with `panes`
   property bool rejected: false
+  // Tests widen the gap between connecting and subscribing, to prove a
+  // status change inside it isn't lost (tests/herdr-session.test.sh).
+  property int subscribeDelay: 0
+  Timer { id: subscribeLater; interval: Math.max(1, root.subscribeDelay); onTriggered: root.subscribeStatus() }
+  function subscribeStatus() {
+    if (!status.connected) return
+    status.write(JSON.stringify({ id: "agents", method: "events.subscribe", params: { subscriptions: Model.statusSubscriptions(root.panes) } }) + "\n")
+    status.flush()
+  }
   Backoff { id: agentsBackoff }
   Timer { id: agentsRetry; onTriggered: if (root.panes.length > 0) status.connected = true }
 
@@ -172,6 +181,10 @@ Item {
         try { m = JSON.parse(data) } catch (e) { return }
         if (!m) return
         if (m.id === "agents" && m.error) { root.rejected = true; return }   // a pane went away: Herdr closes
+        // Subscribed: a status change between the snapshot that found these
+        // panes and now sent no event to us; one snapshot catches it. (Same
+        // panes again, so it doesn't resubscribe: no loop.)
+        if (m.id === "agents" && m.result && m.result.type === "subscription_started") { snapDebounce.restart(); return }
         var ev = Model.statusEvent(m)
         if (ev) root.applyStatus(ev)
       }
@@ -180,8 +193,8 @@ Item {
       if (connected) {
         agentsBackoff.up()
         root.rejected = false
-        write(JSON.stringify({ id: "agents", method: "events.subscribe", params: { subscriptions: Model.statusSubscriptions(root.panes) } }) + "\n")
-        flush()
+        if (root.subscribeDelay > 0) subscribeLater.restart()
+        else root.subscribeStatus()
         return
       }
       agentsBackoff.down()

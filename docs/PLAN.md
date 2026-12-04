@@ -161,14 +161,16 @@ service (teardown must be idempotent and cheap).
   done; could be derived: busy -> idle while its window isn't focused).
 - [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
   model).
-- [ ] For D3: `tests/herdr-session.test.sh` "a status change arrives as an
-  event" fails about one run in two, on the 2026-12-02 code too. Likely
-  the status change lands before the `agents` subscription is live, and
-  nothing reconciles. The same gap exists for real: a change in that window
-  shows only at the agent's next change. Likely fix: a (debounced)
-  snapshot once the subscription is acknowledged. Confirm first.
 
 ### Findings fixed
+
+- [x] Status race (2026-12-03): a status change between the snapshot that
+  found a pane and its status subscription going live was lost until the
+  agent's next change (it made "a status change arrives as an event" fail
+  about one run in two). Confirmed in the code: the `agents` subscription's
+  `subscription_started` was ignored. Now it takes one snapshot. Regression
+  check: the gap widened to 1.5 s by a test-only `subscribeDelay`; with the
+  fix removed on a scratch copy it fails every time.
 
 - [x] Transcript reads had no single off switch (a side note, 2026-12-03):
   outside-Herdr titles were read in Earmark / Off details mode too. Now

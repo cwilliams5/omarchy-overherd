@@ -71,6 +71,7 @@ expect 5 "the new agent's status changes arrive (resubscribed)" "'$P2=done@bravo
 H pane close "$P2" >/dev/null 2>&1
 expect 5 "a closed agent pane disappears" "a == ['$P1=blocked@alpha']"
 
+sleep 1.5   # let the change settle: the resubscription it caused takes one follow-up snapshot
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat)
 sleep 15
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
@@ -86,6 +87,18 @@ RESTARTS=$(grep -c . "$LOG")
 start_server
 H pane report-agent --source test --agent claude --state working "$(pane_of 0)" >/dev/null 2>&1
 expect 20 "after a server restart it reconnects and re-reads" "s['live'] and any(x.endswith('=working@alpha') for x in a)"
+
+# A status change between the snapshot that found a pane and its status
+# subscription going live sends no event to us: the snapshot taken when the
+# subscription starts must catch it. The gap is widened to 1.5 s to hit it
+# every time (it's milliseconds in real use).
+clean QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" --any-display call test setSubscribeDelay 1500 >/dev/null 2>&1
+H workspace create --cwd "$ET" --label charlie >/dev/null
+P3=$(H pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print([p["pane_id"] for p in ps if p["workspace_id"]!=ps[0]["workspace_id"]][-1])')
+H pane report-agent --source test --agent claude --state working "$P3" >/dev/null
+expect 5 "a new agent in the gap is found" "'$P3=working@charlie' in a"
+H pane report-agent --source test --agent claude --state blocked "$P3" >/dev/null
+expect 6 "a status change before its subscription starts isn't lost" "'$P3=blocked@charlie' in a"
 
 for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
   SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")

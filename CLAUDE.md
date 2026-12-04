@@ -187,7 +187,10 @@ Omarchy facts behind each answer.
   `herdr api snapshot` per snapshot (a short process: a socket Herdr closes
   after its reply makes Quickshell log a warning each time). Backoff 0.5 s
   doubling to 8 s. Opening the panel takes a fresh snapshot too (titles and
-  Earmark's tokens change without a lifecycle event).
+  Earmark's tokens change without a lifecycle event). Each subscription's
+  `subscription_started` takes one (debounced) snapshot: a status change
+  between the snapshot that found the panes and the subscription going live
+  sends no event (the test widens that gap with `subscribeDelay`).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
   watched `FileView` per file, `/proc/<pid>/stat` read on each change; for a
   waiting session, `tail -c 256K` of its transcript, once per wait. Every
