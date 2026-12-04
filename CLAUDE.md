@@ -16,8 +16,9 @@ his live feedback built (2026-12-03): Overherd's own mark on the bar and in
 the panel, the settings behind a gear, the brand tile on notifications, a
 "Use Herdr names" setting (on: Herdr agents named by workspace and tab;
 agents outside Herdr always keep their own title), and Claude's own title
-for sessions outside Herdr. Next:
-docs/PLAN.md (E1 live use, D2 measure, D3 strict review, release prep).
+for sessions outside Herdr. D2 (idle
+cost) measured; D3 strict review round 1 found and fixed 23 findings
+(docs/PLAN.md); next: round 2, then release prep.
 
 ## What Overherd is
 
@@ -161,7 +162,10 @@ Omarchy facts behind each answer.
    (agents read web pages and repos): `Text.PlainText` everywhere, never in
    a shell string, ids checked against a strict pattern before they reach
    argv. Why: QML's default `AutoText` renders HTML, so an `<img>` in a title
-   fetches a remote URL.
+   fetches a remote URL. Toasts too (`Model.toastText`): Omarchy renders a
+   toast's body as markup (a link in an agent's question would be live), so
+   `& < >` are escaped; it reads a headline that starts like an option
+   (`--app-name=...`) as that option, so a headline never starts with `-`.
 6. **Notifications: `omarchy-notification-send ... --exec <program> <args...>`,
    with `--exec` last and the click command as separate argv words.** Why:
    Omarchy 4.5 takes everything after `--exec` as the command and rejects a
@@ -173,9 +177,12 @@ Omarchy facts behind each answer.
    the usage bars, never the agent list. Why: one usage plugin refreshes
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
-8. **Bounded reads.** Cap total bytes and per-message size, but no small
-   fixed line limit. Why: a full Herdr snapshot is already ~40 KB with 15
-   agents; one plugin's 64 KiB line cap silently drops Herdr past that.
+8. **Bounded reads where size grows with use.** Transcripts and logs are
+   read as fixed-size tails (`tail -c`); JSON files are size-checked before
+   they're parsed. No small fixed line limit on Herdr's socket or snapshot
+   (they aren't capped at all: local, from Herdr). Why: a full Herdr
+   snapshot is already ~40 KB with 15 agents; one plugin's 64 KiB line cap
+   silently drops Herdr past that.
 9. **No network listeners.** Why: Tailscale traffic bypasses ufw; a phone
    pairing plugin in the review exposed agent control on the tailnet.
 
@@ -184,13 +191,20 @@ Omarchy facts behind each answer.
 - **The service** (`Service.qml`, one per shell; `Registry.js` makes a copy
   made on another plugin's bar defer to it) runs `herdr session list --json`
   once (and again when Herdr's sessions folder changes), then keeps one
-  `HerdrSession` per running session and one `ClaudeSessions`.
+  `HerdrSession` per running session and one `ClaudeSessions`. Every
+  listed session's socket file is watched, running or not: a server that
+  starts after the shell (Omarchy's login order) or comes back is found and
+  connected at once, with no panel opened.
 - **`HerdrSession`**: a long-lived socket subscribed to lifecycle events
   (any of them triggers a debounced snapshot), a long-lived socket
   subscribed to each agent pane's status (rebuilt when the set changes), and
   `herdr api snapshot` per snapshot (a short process: a socket Herdr closes
   after its reply makes Quickshell log a warning each time). Backoff 0.5 s
-  doubling to 8 s. Opening the panel takes a fresh snapshot too (titles and
+  doubling to 60 s (also after a rejected status subscription). A
+  disconnected session's agents go with it. Focus events (`pane.focused`,
+  `tab.focused`, `workspace.focused`) take a snapshot: which pane Herdr shows
+  decides "on screen". A status change while a snapshot is out asks for
+  another (the snapshot read Herdr before it). Opening the panel takes a fresh snapshot too (titles and
   Earmark's tokens change without a lifecycle event). Each subscription's
   `subscription_started` takes one (debounced) snapshot: a status change
   between the snapshot that found the panes and the subscription going live
@@ -208,8 +222,12 @@ Omarchy facts behind each answer.
   session once when it opens, then a session again only when its state
   changes; never on a timer. `tail -c` seeks to the end (measured: 4.6 ms on
   an 86 MB transcript, against 75 ms to read it whole); parsing a 128 KB tail
-  takes about 1 ms. With the panel closed, the only transcript read is one
-  256 KB tail when a session starts waiting (its request).
+  takes about 1 ms. With the panel closed, transcripts are read only when a
+  session starts waiting (one 256 KB tail, its request) and when a Claude
+  outside Herdr finishes in a terminal with several windows and its title
+  isn't known (one 128 KB tail, to pick its window). Only interactive Claude
+  sessions count (`kind`); a request already read for a wait isn't read
+  again (`requestRead`, kept on ClaudeSessions, not per delegate).
 - **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
   joined by session id (its wait category and request added); Claude
   sessions Herdr doesn't know become their own rows, titled by Claude's own
@@ -247,29 +265,49 @@ Omarchy facts behind each answer.
   names from `session_index.jsonl`; jump = focus that window
   (`overherd-jump window`). Details from the rollout tail (found by the
   thread id's UUIDv7 day), behind `readTranscripts`.
-- **Finished, not seen, outside Herdr** (`Model.deriveDone`): working ->
-  idle while not on screen = done until focused, jumped to or working
-  again. On screen: Codex by its window; Claude and Grok by their own title
-  in the focused window's title; no title = can't tell = wait up to 10 s for
-  one (Claude: one title read), then drop. Never guessed.
-- **Notifications**: `Model.transitions` (an agent newly blocked or done);
-  none for a new agent or one on screen (Herdr has it focused and the active
-  window's title names its workspace). Each carries `--image <plugin>/icon.svg`
+- **On screen, and inside Herdr** (`Model.onScreenOf`, `overherd-jump
+  where`): an agent is on screen when the window the jump would focus is
+  the active one (and, in Herdr, it's the pane Herdr shows); it's inside
+  Herdr when its process runs under a Herdr server (its row is Herdr's,
+  session id or not: Herdr only reports one with its official integration).
+  `where` (read-only, the jump's own process walk) gives attached Herdr
+  clients' windows, each agent pid's windows and whether it's under a
+  server, and Codex's windows; it runs at start, when a window opens or
+  closes, for a new agent pid or an unknown Codex-titled window, and when a
+  decision waits on it. Never on a timer. No window of its own (tmux,
+  zellij) = can't tell; one terminal with several windows = its own title
+  picks the window.
+- **Finished, not seen** (`Model.deriveDone`): working -> idle while not on
+  screen = done until seen (on screen, jumped to) or working again. For
+  every source, Herdr's agents too: Herdr finishes its active tab's agent as
+  `idle` when no client is attached (it counts the active tab as seen), and
+  its own `done` passes through. Can't tell = wait up to 10 s for the facts,
+  then drop. Never guessed.
+- **Notifications**: `Model.transitions` (an agent newly blocked or done),
+  `Model.shouldToast` (its kind switched on, not on screen; with
+  `quietInHerdr` (default off, Cody's call), not for agents of a Herdr
+  session whose window is in front: Herdr shows its own pop-ups there).
+  Not transient: they wait in Omarchy's history for a user away from the
+  machine (Cody). Each carries `--image <plugin>/icon.svg`
   (the tile): Omarchy's card shows a sender's picture only from the
   `image-path` hint, and Qt paints an SVG's `currentColor` black, so
   `build.py` writes the tile's colours out.
-- **Jump**: `bin/overherd-jump` through Omarchy's `bash -lc 'exec "$@"'`
+- **Jump**: `bin/overherd-jump` (`herdr`, `pid <pid> [<title>]`, `window
+  <address>`, read-only `where`) through Omarchy's `bash -lc 'exec "$@"'`
   pattern (`Util.execArgv`); the custom launch command passes as
   `env OVERHERD_LAUNCH=<json>`.
 - **Usage**: one watched `FileView` per Omarchy usage record; Omarchy's
-  updater runs from here only when `shell.json` doesn't hold `omarchy.agents`
-  (`refreshUsage: auto`).
+  updater runs from here only when Omarchy's Agents widget isn't on a bar
+  (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
+  `refreshUsage: auto`), on that widget's cadence, for `usageAgents` when
+  set. It reads stored sign-ins and calls each provider, as the widget does.
 - **The widget** (`BarWidget.qml`, root `Panel` like Omarchy's own Agents
   widget): `BarIconButton` with `OverherdMark` as its `iconComponent` (the
   sweep and lit sheep turn urgent with the count) and the count as its
   label; `KeyboardPanel` with two views: agents (sections from
   `ScriptModel`s) and settings (the gear, or `g`; Esc or the back arrow
-  returns; arrows move through the settings, Enter toggles).
+  returns; arrows move through the settings, Enter toggles). The keyboard
+  cursor follows an agent (`cursorKey`), not a row position.
 
 ## Platform facts this depends on (re-check after updates)
 
