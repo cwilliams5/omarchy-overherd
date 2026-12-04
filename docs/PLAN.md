@@ -134,15 +134,15 @@ service (teardown must be idempotent and cheap).
 
 - [x] D1 Offscreen widget and service tests (the `omarchy-plugin` skill's
   `testing.md`), stand-in `herdr` socket and session files.
-- [ ] D2 Idle cost measured: zero spawns per minute with nothing changing;
-  CPU with 15+ agents. Rig half done 2026-12-03 (`tests/measure.sh`, sealed,
-  16 Herdr agents + 2 Claude outside Herdr): idle with the panel closed,
-  5 min: 0 processes, 0.00 s CPU; a status change every 5 s, 2 min: 0
-  processes per change (3 = the "finished" notifications), 0.01 s CPU;
-  idle with the panel open, 1 min: 0 processes, 0.00 s CPU. A panel opening
-  costs one `herdr api snapshot` per Herdr session and one transcript tail
-  per Claude session. Left: the live half, on the maintainer's shell after
-  a restart (read-only sampling of its children, by command).
+- [x] D2 Idle cost measured (2026-12-03). Rig (`tests/measure.sh`, sealed,
+  16 Herdr agents + 2 Claude outside Herdr, exact counts by wrappers): idle,
+  panel closed 5 min or open 1 min: 0 processes, 0.00 s CPU; a status change
+  every 5 s: 0 processes per change (3 = "finished" notifications), 0.01 s
+  CPU in 2 min. Live (the maintainer's shell, 10 min, read-only /proc sample
+  at 50 Hz, so processes under ~20 ms can be missed): Overherd 3 processes
+  (a title read at the end of a test turn, one Herdr snapshot after a Herdr
+  change, the 15-minute usage refresh), against 386 from the other plugins
+  on that bar.
 - [ ] D3 Strict review (the `strict-review` skill) until clean; mutation
   checks.
 
