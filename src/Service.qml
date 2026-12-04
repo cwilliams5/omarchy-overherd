@@ -217,8 +217,9 @@ Item {
   }
 
   // Model / effort / context read from agents' files: only while a panel is
-  // open in "transcripts" mode, with transcript reading on.
-  readonly property bool detailsWanted: owner && panelsOpen > 0 && settings.details === "transcripts" && settings.readTranscripts === true
+  // open in "transcripts" mode. (Each source gates every transcript read on
+  // its own readTranscripts: the one place that decides.)
+  readonly property bool detailsWanted: owner && panelsOpen > 0 && settings.details === "transcripts"
 
   // ========================================== Grok and Codex outside Herdr
   GrokSessions {
@@ -346,7 +347,7 @@ Item {
     var asked = waiting.filter(function(k) { return !pendingDone[k] && k.indexOf("claude/") === 0 })
     pendingDone = dd.pending
     if (waiting.length) { askWhere(); pendingCheck.restart() }
-    if (asked.length && settings.readTranscripts === true) claude.readTitlesFor(asked.map(function(k) { return k.slice(7) }))
+    if (asked.length) claude.readTitlesFor(asked.map(function(k) { return k.slice(7) }))
     merged.forEach(function(a) { if (dd.unseen[a.key]) a.status = "done" })
     var now = Date.now(), status = {}, nextSince = {}
     merged.forEach(function(a) {
@@ -435,7 +436,7 @@ Item {
     refreshDetails()
   }
   function refreshDetails() {               // the panel is open: model / effort / tokens per Claude session
-    if (!owner || settings.readTranscripts !== true) return        // switched off: no transcript is read at all
+    if (!owner) return                                             // (readTranscripts is gated in each source)
     if (settings.details === "transcripts") claude.readDetails()   // titles come with them
     else claude.readTitlesFor(agents.filter(function(a) { return a.source === "claude" }).map(function(a) { return a.sessionId }))   // only the titles of sessions outside Herdr
   }

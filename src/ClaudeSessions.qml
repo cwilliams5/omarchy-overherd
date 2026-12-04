@@ -119,14 +119,10 @@ Item {
     nextDetail()
   }
   function readDetailsFor(s) {               // one session whose state just changed
-    if (!detailsWanted || !readTranscripts || !s) return
-    var p = Model.transcriptPath(root.claudeDir, s.cwd, s.sessionId)
-    if (p === "" || detailQueue.some(function(q) { return q.sid === s.sessionId })) return
-    detailQueue = detailQueue.concat([{ sid: s.sessionId, path: p }])
-    nextDetail()
+    if (detailsWanted && s) readTails([s])
   }
   function nextDetail() {
-    if (detailProc.running || detailQueue.length === 0 || !readTranscripts) return
+    if (detailProc.running || detailQueue.length === 0) return
     var q = detailQueue[0]
     detailQueue = detailQueue.slice(1)
     detailProc.sid = q.sid

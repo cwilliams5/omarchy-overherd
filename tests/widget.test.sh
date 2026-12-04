@@ -160,8 +160,12 @@ ShellRoot {
 }
 EOF
 
+mkdir -p "$H/.config/herdr"    # Herdr used before (its folder exists), its server not started yet
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
+# Wait until the service is up and has asked Herdr once (no server yet).
+for ((i = 0; i < 100; i++)); do ipc io.github.cwilliams5.overherd.control state | grep -q '"herdrLive":false' && break; sleep 0.1; done
+sleep 1
 
 # ---- a throwaway Herdr server, started after the shell (as at login, where
 # Omarchy starts the shell before `herdr server`): the service must find it

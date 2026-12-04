@@ -442,7 +442,7 @@ t('toast text: no markup, no option', () => {
 
 t("Omarchy's Agents widget: on a bar, not just named", () => {
   assert.ok(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'omarchy.agents' }] } } })));
-  assert.ok(!M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'io.github.cwilliams5.overherd' }] } }, disabledPlugins: ['omarchy.agents'] })), 'named elsewhere');
+  assert.ok(!M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'io.github.cwilliams5.overherd' }] } }, plugins: [{ id: 'omarchy.agents', enabled: false }] })), 'listed elsewhere (not on a bar)');
   assert.ok(!M.builtinAgentsOnBar('{broken'));
 });
 
@@ -454,6 +454,8 @@ t('inside Herdr: by process, not only session id', () => {
   assert.deepEqual(m.map(a => a.key), ['default/w1:p1'], "a Claude running under Herdr's server is Herdr's row, session id or not");
   const grok = [{ sessionId: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 77, status: 'idle', cwd: '/h', title: 'g' }];
   assert.equal(plain(M.mergeAgents([], [], {}, {}, grok, [], { 77: true })).length, 0, 'same for Grok');
+  const herdrGrok = [{ key: 'default/w3:p1', source: 'herdr', status: 'idle', sessionId: '01a23eca-1971-7ee3-babd-e63162e8d0ba', agent: 'grok' }];
+  assert.deepEqual(plain(M.mergeAgents(herdrGrok, [], {}, {}, grok, [], {})).map(a => a.key), ['default/w3:p1'], 'a Grok Herdr reports by session id: Herdr\'s row only');
   const stat = '2 (claude) S ' + '1 '.repeat(18) + '9 0';
   const base = { pid: 2, sessionId: 'b7eaecf5-78c5-4bf2-96be-9b830d3e8219', procStart: '9', status: 'idle', cwd: '/h' };
   assert.equal(M.claudeSession(JSON.stringify({ ...base, kind: 'bg' }), stat), null, 'background sessions have no terminal');
@@ -471,6 +473,7 @@ t('every Text in the widget is plain text (rule 5)', () => {
       for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) { end = i; break; } }
       const block = src.slice(m.index, end);
       assert.ok(/textFormat:\s*Text\.PlainText/.test(block), f + ': a Text without textFormat: Text.PlainText at offset ' + m.index);
+      assert.ok(!/textFormat:\s*Text\.(AutoText|RichText|StyledText|MarkdownText)/.test(block), f + ': a Text that may render markup at offset ' + m.index);
       n++;
     }
     assert.ok(n >= 5, 'found the Texts');
