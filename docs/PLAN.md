@@ -497,57 +497,70 @@ test seam `screenOverride`.
 
 No critical. Shipped mutation set 82 of 82; the fit reviewer's own: 6 of 27
 killed (survivors listed in its appendix). Fix unless marked accepted.
-- [ ] U1 (high) A Claude in Herdr that switches session (`/clear`,
+- [x] U1 (high) A Claude in Herdr that switches session (`/clear`,
   `/resume`) shows twice until a lifecycle event: Claude rewrites its state
   file with the new id at once, Herdr's `report_agent_session` sends no event
   (safety H1, reproduced on a throwaway server). The phantom row takes the
   wait and a toast whose click lands nowhere. Fix: a Claude or Grok session
   id no Herdr row has asks the live Herdr sessions for one snapshot, and one
   retry 2 s later (once per id).
-- [ ] U2 (medium) The accepted "Herdr reopened" gap is wider than PLAN said:
+  Fixed (ba64daf, `askAboutSessions`). Widget: a joined Herdr Claude's file and Herdr's report (as its hook sends a /clear) move to a new id: still one row.
+- [x] U2 (medium) The accepted "Herdr reopened" gap is wider than PLAN said:
   background Herdr agents never look up, so a mark from "Herdr closed" and
   its `told` can stick until the agent works again, and its later finished
   toasts are skipped (safety C1, fit M1, both reproduced). Cody's call
   (2026-12-04): one lookup when a window opens while a Herdr agent is marked
   and its session had no Herdr window in the kept map (1.5 s after the open,
   for Herdr's client to attach).
-- [ ] U3 (medium) Two Herdr windows on one session can show different tabs;
+  Fixed (`windowOpened`, 1.5 s after the open). Widget: a fake Herdr client appears, the window opens: looked up, seen.
+- [x] U3 (medium) Two Herdr windows on one session can show different tabs;
   Overherd tracks one shown tab, so an agent finishing in the other window's
   tab is marked and toasted (safety M1, from Herdr's docs). Fix: Herdr
   finishes as idle only what some client shows, so a Herdr agent finishing
   idle outside the tracked tab isn't marked.
-- [ ] U4 (low) A window address in the kept map reused by a new window counts
+  Fixed (`Model.step`). Node.
+- [x] U4 (low) A window address in the kept map reused by a new window counts
   as seen (safety L1, reproduced). Fix: a closed window leaves the kept map.
-- [ ] U5 (low) A settings click whose text equals the saver's last write
+  Fixed (`forgetWindow` on closewindow). Widget: the closed address in front: not seen.
+- [x] U5 (low) A settings click whose text equals the saver's last write
   after an outside edit says "saved" and writes nothing (safety L2,
   reproduced). Fix: point the saver at the path afresh before every write.
-- [ ] U6 (low) A failed lookup decides pending finishes from the old map
+  Fixed. Widget: off, an outside edit back on, off again: written.
+- [x] U6 (low) A failed lookup decides pending finishes from the old map
   (safety L3); a not-ok answer's handling in the service is untested (fit
   m14). Fix: a failed lookup doesn't count; retry once.
-- [ ] U7 (low) `whereLooked` can take a newer lookup's start (safety L4).
+  Fixed (`whereAnswered`, `whereRetried`). Widget: a lookup failing once for a new session: still marked.
+- [x] U7 (low) `whereLooked` can take a newer lookup's start (safety L4).
   Fix: capture it at exit.
-- [ ] U8 (low) Transcript and event tails have no time limit (safety L5).
+  Fixed (start captured in `onExited`). No test (one event-loop turn).
+- [x] U8 (low) Transcript and event tails have no time limit (safety L5).
   Fix: `timeout 5`.
-- [ ] U9 (low) Usage bars keep a limit's value after its reset for up to
+  Fixed. No test (needs a FIFO or a hung filesystem).
+- [x] U9 (low) Usage bars keep a limit's value after its reset for up to
   15 min; the built-in shows 0 (fit L1). Fix: a past `resetsAt` is 0, and
   one timer to the next reset re-draws.
-- [ ] U10 (low) The bar's count spills out of its one-icon slot (fit L2,
+  Fixed (`usageBars(record, now)`, one timer to the next reset). Node.
+- [x] U10 (low) The bar's count spills out of its one-icon slot (fit L2,
   measured). Fix: widen the slot while a label shows, as Omarchy's power
   widget does.
-- [ ] U11 (low) The usage folder created after start is never noticed (fit
+  Fixed. Widget: the slot is two icon slots wide with a count.
+- [x] U11 (low) The usage folder created after start is never noticed (fit
   L3). Fix: look again after Overherd's own updater run finds none.
-- [ ] U12 (medium, tests) Core rules survive one-line mutants (fit M2: m1,
+  Fixed (after Overherd's own updater run). No test (needs a fresh start with no folder).
+- [x] U12 (medium, tests) Core rules survive one-line mutants (fit M2: m1,
   m2, m6, m8, m13, m14, m15, m16) and fixes ticked without a failing test
   (fit L7: T22, T27, T13's wiring, the panel-open snapshot, Grok reads); the
   jump suite keeps the real display and bus (fit L6). Fix: tests and mutants
   for each that a suite can reach.
-- [ ] U13 (medium, honesty) CLAUDE.md and PLAN describe a usage ring, a dim
+  Done: node (m1, m2, m6, m8, m38, U3, U9), widget (m13, m14, m15, m16, m41, T27's delay, T13's wiring, the panel-open snapshot, U1-U6, U10), Herdr suite (m22, m23), jump suite sealed + m28. Not reached: m3, m25, m27, m29, m40 (low; accepted).
+- [x] U13 (medium, honesty) CLAUDE.md and PLAN describe a usage ring, a dim
   working count beside the needs-you count, and "pace": none exist (fit M3).
   Cost figures leave out the processes' CPU and the panel's opening; the
   README draft drops S7's caveats and counts the whole test shell's memory.
   "Never writes to Herdr" (a click runs `herdr agent focus`); "a stale map
   can only miss windows" (U4); "one place" (Service.seen also clears).
   Fix: the words, and measure.sh reports children's CPU and the opening.
+  Fixed in CLAUDE.md, PLAN B4/C2, Settings.js, the README drafts; measure.sh reports its processes' CPU and times the opening.
 - Accepted: a failed write with an empty re-read, and a deleted settings
   file, fall back to the defaults (safety L6: rare; deleting it is a reset);
   `is_client` misreads `herdr --session x <command>` (brief) and a session
@@ -647,14 +660,18 @@ nothing; one short session each is left in their histories):
 
 ### Release prep (go-public)
 
-- [ ] What ships: the repo is the plugin folder, so every install gets
+- [x] What ships: the repo is the plugin folder, so every install gets
   `branding/alternatives/` (about 5 MB of rejected logos) and `spikes/`
   (`spikes/a3b-live/live.sh` drives a real desktop). Remove or move them
-  before release (round 3, fit D4).
-- [ ] T21: after `omarchy plugin update`, the old QML runs against the new
+  before release (round 3, fit D4). Accepted (2026-12-04): Cody's released
+  plugins (Kumiko, Locus) keep `branding/alternatives/` in the repo too; the
+  spike scripts run only by hand.
+- [x] T21: after `omarchy plugin update`, the old QML runs against the new
   helper until a shell restart. A version handshake or a "restart the shell
-  to finish" notice, from the second release on.
-- [ ] The `i` key (fold idle agents) is shown nowhere (fit D5): a hint, Cody's call.
+  to finish" notice, from the second release on. Done: `Model.VERSION`
+  (compiled in) against manifest.json on disk; one notice 10 s later (a
+  reload burst sends one). Node: the two match; widget: one notice.
+- [x] The `i` key (fold idle agents) is shown nowhere (fit D5). Done (8fb2416, Cody's call): the IDLE header's tooltip names it.
 - [ ] README written from the skeleton ("Why another?" kept factual)
 - [ ] CLAUDE.md current: status, rules, platform facts, Credits
 - [ ] Then run the `go-public` skill

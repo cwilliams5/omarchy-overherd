@@ -1060,5 +1060,15 @@
     "suites": [
       "jump"
     ]
+  },
+  {
+    "name": "t21-update-notice-gone",
+    "file": "src/Service.qml",
+    "find": "    running: root.owner && root.updatePending",
+    "replace": "    running: false",
+    "why": "after an update the old code runs on with no word to restart the shell (T21)",
+    "suites": [
+      "widget"
+    ]
   }
 ]

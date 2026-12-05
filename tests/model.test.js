@@ -587,6 +587,11 @@ t("usage updater: 3 minutes only near an account switch (Omarchy's own rule)", (
   assert.equal(M.nearAccountSwitch(null), false);
 });
 
+t("the compiled-in version is manifest.json's (a release bumps both)", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
+  assert.equal(M.VERSION, manifest.version);
+});
+
 t('every Text in the widget is plain text (rule 5)', () => {
   for (const f of ['BarWidget.qml']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');

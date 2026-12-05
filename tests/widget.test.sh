@@ -21,6 +21,9 @@ D=$(mktemp -d -t ovh-w.XXXXXX)
 H=$D/home
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
 cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
+# The files on disk one version ahead of the running code (an update the
+# shell hasn't restarted for).
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["version"]="9.9.9"; json.dump(m, open(sys.argv[2],"w"))' "$ROOT/manifest.json" "$D/repo/manifest.json"
 CALLS=$D/calls.txt; : > "$CALLS"
 LOG=$D/qs.log
 SOCK=$H/.config/herdr/herdr.sock
@@ -237,6 +240,8 @@ grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys
 eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 [ "$(ipc test barFits)" = true ] && pass "...in a slot wide enough for the mark and the count" || fail "the count spills out of the bar slot: $(ipc test barFits)"
+eventually 15 "an update the shell hasn't restarted for: one notice to restart it" 'grep -q "^omarchy-notification-send .*Overherd updated Version 9.9.9 is installed: run omarchy restart shell" "$CALLS"'
+sleep 1; [ "$(grep -c "Overherd updated" "$CALLS")" = 1 ] && pass "...just one" || fail "update notices: $(grep -c "Overherd updated" "$CALLS")"
 
 agent_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key']==sys.argv[1]]; print(a[0]['status'] if a else '(none)')" "$1"; }
 # Herdr finishes its active tab's agent as idle when no client is attached

@@ -641,6 +641,29 @@ Item {
   // folder appear, so after a run that found none, look again.
   Process { id: updater; onExited: if (usageFiles.count === 0) { root.usageFolderOn = false; Qt.callLater(function() { root.usageFolderOn = true }) } }
 
+  // ============================================================== updates
+  // An update replaces the files, but the shell keeps this (compiled) code
+  // until it restarts: say so once. 10 s later, so a burst of plugin reloads
+  // sends one notice (each reload makes a new copy of this service).
+  property string diskVersion: ""
+  FileView {
+    path: root.owner ? decodeURIComponent(Qt.resolvedUrl("../manifest.json").toString().replace(/^file:\/\//, "")) : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var m = Model.readJson(text())
+      root.diskVersion = m && typeof m.version === "string" ? m.version : ""
+    }
+  }
+  readonly property bool updatePending: diskVersion !== "" && diskVersion !== Model.VERSION
+  Timer {
+    interval: 10000
+    running: root.owner && root.updatePending
+    onTriggered: Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
+                                "Overherd updated", "Version " + Model.clean(root.diskVersion, 20) + " is installed: run omarchy restart shell to finish."])
+  }
+
   // ================================================================== IPC
   Loader {
     active: root.owner
