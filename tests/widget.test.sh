@@ -24,12 +24,14 @@ cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
 CALLS=$D/calls.txt; : > "$CALLS"
 LOG=$D/qs.log
 SOCK=$H/.config/herdr/herdr.sock
+WSOCK=$H/.config/herdr/sessions/work/herdr.sock
 FAILS=0
 PIDS=() SPID="" QPID=""
 
 cleanup() {
   [ -n "$QPID" ] && kill "$QPID" 2>/dev/null
   [ -S "$SOCK" ] && E herdr server stop >/dev/null 2>&1
+  [ -S "$WSOCK" ] && E herdr --session work server stop >/dev/null 2>&1
   [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
   wait 2>/dev/null
@@ -43,7 +45,7 @@ sealed_bus_start "$ROOT/tests/nested-bus.conf" || { echo "FAIL no private bus"; 
 # "${ENVV[@]}" prog ... & (a plain command, so $! is the program itself; a
 # function run with & would make $! the subshell around it).
 ENVV=(env)
-for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR)$'); do ENVV+=(-u "$v"); done
+for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR|GROK_HOME|CODEX_HOME)$'); do ENVV+=(-u "$v"); done
 ENVV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share"
        XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH")
 E() { "${ENVV[@]}" "$@"; }   # run with the scratch environment
@@ -148,6 +150,15 @@ ShellRoot {
     function showTooltip(item, text) {}
   }
   Loader { id: wl; sourceComponent: Component { O.BarWidget { bar: fakeBar } } }
+  property int publishCount: 0              // times the service published a new agent list
+  Connections { target: svc; function onAgentsChanged() { publishCount++ } }
+  function findIn(item, name) {
+    if (!item) return null
+    if (item.objectName === name) return item
+    var ch = item.children || []
+    for (var i = 0; i < ch.length; i++) { var r = findIn(ch[i], name); if (r) return r }
+    return null
+  }
   IpcHandler {
     target: "test"
     function label(): string { return wl.item ? wl.item.barLabel : "(no widget)" }
@@ -167,12 +178,26 @@ ShellRoot {
     // Offscreen there's no Hyprland: the windows in view, set by the test.
     function setScreen(json: string): string { svc.screenOverride = json === "" ? null : JSON.parse(json); return "ok" }
     function setSetting(key: string, value: string): string { return svc.saveSetting(key, value) ? "saved" : "refused" }
+    function updateUsage(): string { svc.updateUsage(); return "ok" }
+    function panelsOpen(): string { return String(svc.panelsOpen) }
+    function dropWidget(): string { wl.active = false; return String(svc.panelsOpen) }
+    function restoreWidget(): string { wl.active = true; return wl.item ? "ok" : "none" }
+    function published(): string { return String(publishCount) }
+    function remerge(): string { svc.merge(); return "ok" }
+    function cursorKey(): string { return wl.item.cursorKey }
+    function rowKeys(): string { return JSON.stringify(wl.item.rows.map(function(r) { return r.key })) }
+    function settingsCursor(): string { return String(wl.item.settingsCursor) + "/" + (wl.item.settingKeys[wl.item.settingsCursor] || "") }
+    function move(dy: int): string { wl.item.panelKeys.moveRequested(0, dy); return "ok" }
+    function moveX(dx: int): string { wl.item.panelKeys.moveRequested(dx, 0); return "ok" }
+    function enter(): string { wl.item.panelKeys.activateRequested(); return "ok" }
+    function clickToggle(key: string): string { var t = findIn(wl.item.panelKeys, "toggle-" + key); if (!t) return "none"; t.clicked(); return "ok" }
+    function setting(key: string): string { return JSON.stringify(svc.setting(key)) }
     function saveTwo(): string { return (svc.saveSetting("notifyBlocked", false) && svc.saveSetting("showWorking", false)) ? "saved" : "refused" }
   }
 }
 EOF
 
-mkdir -p "$H/.config/herdr"    # Herdr used before (its folder exists), its server not started yet
+mkdir -p "$H/.config/herdr/sessions"    # Herdr used before (named sessions too: its folders exist), its server not started yet
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 # Wait until the service is up and has asked Herdr once (no server yet).
@@ -422,6 +447,83 @@ chmod u+w "$H/.config/omarchy"
 ipc test toggle notifyDone >/dev/null
 eventually 3 "...and the next click saves for real" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 
+
+# ---- what earlier rounds fixed, and the panel's keys
+rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+echo '{"usageAgents": ["claude"]}' > "$H/.config/omarchy/overherd.json"
+eventually 3 "(usage narrowed to Claude)" '[ "$(ipc test setting usageAgents)" = "[\"claude\"]" ]'
+ipc test updateUsage >/dev/null
+eventually 3 "Omarchy's usage updater runs for limits only, for the agents shown" 'grep -q "^omarchy-agent-usage-update --limits-only claude\$" "$CALLS"'
+rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+P0=$(ipc test published); ipc test remerge >/dev/null; ipc test remerge >/dev/null; sleep 0.3
+[ "$(ipc test published)" = "$P0" ] && pass "a merge that changes nothing publishes nothing" || fail "unchanged merges published $(( $(ipc test published) - P0 )) times"
+# The agents view: arrows move the cursor, Enter jumps to the agent under it.
+ipc test open >/dev/null; sleep 0.5
+KEYS=$(ipc test rowKeys); K0=$(python3 -I -c "import json,sys; print(json.loads(sys.argv[1])[0])" "$KEYS"); K1=$(python3 -I -c "import json,sys; print(json.loads(sys.argv[1])[1])" "$KEYS")
+[ "$(ipc test cursorKey)" = "$K0" ] && pass "the panel opens with the cursor on the first agent" || fail "cursor at open: $(ipc test cursorKey), wanted $K0"
+ipc test move 1 >/dev/null
+[ "$(ipc test cursorKey)" = "$K1" ] && pass "Down moves the cursor to the next agent" || fail "after Down: $(ipc test cursorKey), wanted $K1"
+ipc test move -1 >/dev/null
+[ "$(ipc test cursorKey)" = "$K0" ] && pass "...Up back" || fail "after Up: $(ipc test cursorKey)"
+J0=$(grep -cE '^(hyprctl dispatch|omarchy-launch)' "$CALLS")
+ipc test move 1 >/dev/null; ipc test enter >/dev/null
+eventually 3 "Enter on an agent jumps to it" '[ "$(grep -cE "^(hyprctl dispatch|omarchy-launch)" "$CALLS")" -gt "$J0" ]'
+# The settings view: arrows move through the settings, Enter toggles or steps a choice.
+ipc test open >/dev/null; sleep 0.3
+ipc test pressKey g >/dev/null
+ipc test move 1 >/dev/null
+[ "$(ipc test settingsCursor)" = "0/herdrNames" ] && pass "settings: Down lands on the first setting" || fail "settings cursor: $(ipc test settingsCursor)"
+ipc test enter >/dev/null
+eventually 3 "settings: Enter toggles it (saved)" '[ "$(ipc test setting herdrNames)" = true ]'
+ipc test enter >/dev/null
+eventually 3 "...Enter again turns it back" '[ "$(ipc test setting herdrNames)" = false ]'
+for ((i = 0; i < 6; i++)); do ipc test move 1 >/dev/null; done
+[ "$(ipc test settingsCursor)" = "6/seenWhen" ] && pass "settings: down to Count as seen" || fail "settings cursor: $(ipc test settingsCursor)"
+ipc test moveX 1 >/dev/null
+eventually 3 "settings: Right steps a choice (Visible -> Focused)" '[ "$(ipc test setting seenWhen)" = "\"focused\"" ]'
+ipc test moveX 1 >/dev/null; sleep 0.5
+[ "$(ipc test setting seenWhen)" = '"focused"' ] && pass "...Right at the last choice stays" || fail "Right at the end: $(ipc test setting seenWhen)"
+ipc test enter >/dev/null
+eventually 3 "...Enter goes round (Focused -> Visible)" '[ "$(ipc test setting seenWhen)" = "\"visible\"" ]'
+[ "$(ipc test clickToggle notifyBlocked)" = ok ] || fail "no notifyBlocked toggle found"
+eventually 3 "clicking a settings toggle saves the other value" '[ "$(ipc test setting notifyBlocked)" = false ]'
+ipc test clickToggle notifyBlocked >/dev/null
+eventually 3 "...and back" '[ "$(ipc test setting notifyBlocked)" = true ]'
+rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+ipc test pressEscape >/dev/null
+# A Claude session starting while the panel is open: only it is read, not
+# every session again (its folder's delegates are all rebuilt).
+ipc test close >/dev/null; sleep 0.3; ipc test open >/dev/null; sleep 1.5
+N2=$(details_reads)
+sleep 600 > /dev/null 2>&1 < /dev/null & NEWP=$!; PIDS+=("$NEWP")
+NEWSID=$(cat /proc/sys/kernel/random/uuid)
+printf '%s\n' '{"type":"ai-title","aiTitle":"Another task","sessionId":"x"}' > "$H/.claude/projects/-home-u-proj/$NEWSID.jsonl"
+echo "{\"pid\":$NEWP,\"sessionId\":\"$NEWSID\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-2\",\"status\":\"idle\",\"kind\":\"interactive\",\"procStart\":\"$(awk '{sub(/.*\) /, ""); print $20}' /proc/$NEWP/stat)\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$NEWP.json"
+eventually 5 "(a new Claude session appears)" '[ "$(agent_status "claude/$NEWSID")" = idle ]'
+sleep 1
+[ "$(details_reads)" = $((N2 + 1)) ] && pass "a session starting with the panel open reads only its own transcript" || fail "a new session made $(( $(details_reads) - N2 )) transcript reads"
+ipc test close >/dev/null
+rm -f "$H/.claude/sessions/$NEWP.json"; kill "$NEWP" 2>/dev/null
+# A widget destroyed with its panel open leaves no panel counted open (or
+# transcripts would be read on every state change from then on).
+ipc test open >/dev/null; sleep 0.3
+ipc test dropWidget >/dev/null
+eventually 3 "a widget removed with its panel open: no panel counted open" '[ "$(ipc test panelsOpen)" = 0 ]'
+[ "$(ipc test restoreWidget)" = ok ] || fail "widget not restored"
+# A Grok that Herdr also reports (Herdr's Grok integration: same session id) is Herdr's row only.
+E herdr workspace create --cwd "$H" --label grokws >/dev/null
+P4=$(E herdr pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print(ps[-1]["pane_id"])')
+E herdr pane report-agent --source test --agent grok --state idle "$P4" >/dev/null
+E herdr pane report-agent-session --source herdr:grok --agent grok --agent-session-id "$GSID" "$P4" >/dev/null   # (kept only from the integration's own source)
+eventually 8 "a Grok Herdr reports by session id is Herdr's row, not a second one" '[ "$(grok_row)" = "(none)" ] && [ "$(agent_status "default/$P4")" = idle ]'
+# A named Herdr session started later is found (its folder appears), no panel opened.
+"${ENVV[@]}" herdr --session work server >> "$D/server-work.log" 2>&1 &
+PIDS+=("$!")
+for ((i = 0; i < 100; i++)); do [ -S "$WSOCK" ] && break; sleep 0.1; done
+E herdr --session work workspace create --cwd "$H" --label wsession >/dev/null
+P5=$(E herdr --session work pane list | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["panes"][0]["pane_id"])')
+E herdr --session work pane report-agent --source test --agent claude --state blocked "$P5" >/dev/null
+eventually 15 "a named Herdr session started later is found and read" '[ "$(agent_status "work/$P5")" = blocked ]'
 
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)

@@ -718,7 +718,6 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
       sessionId: s.sessionId,
       cwd: s.cwd,
       tokens: {},
-      focused: false,
       pid: s.pid,
       waitingFor: s.waitingFor,
       request: s.status === "waiting" && requests && requests[s.sessionId] ? requests[s.sessionId] : ""
@@ -731,7 +730,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
     out.push({
       key: "grok/" + g.sessionId, source: "grok", session: "", paneId: "", workspace: "", tab: "", agent: "grok",
       status: g.status === "working" || g.status === "blocked" || g.status === "idle" ? g.status : "unknown",
-      title: clean(g.title), sessionId: String(g.sessionId).toLowerCase(), cwd: g.cwd, tokens: {}, focused: false,
+      title: clean(g.title), sessionId: String(g.sessionId).toLowerCase(), cwd: g.cwd, tokens: {},
       pid: g.pid, waitingFor: g.status === "blocked" ? "permission prompt" : "", request: g.status === "blocked" ? clean(g.request) : ""
     })
   })
@@ -740,7 +739,7 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
     out.push({
       key: "codex/" + w.address, source: "codex", session: "", paneId: "", workspace: "", tab: "", agent: "codex",
       status: w.status, title: clean(w.name), folder: w.folder, address: w.address, sessionId: w.threadId || "",
-      tokens: {}, focused: false, waitingFor: w.status === "blocked" ? "action required" : "", request: ""
+      tokens: {}, waitingFor: w.status === "blocked" ? "action required" : "", request: ""
     })
   })
   return out

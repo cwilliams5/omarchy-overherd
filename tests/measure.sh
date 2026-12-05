@@ -36,7 +36,7 @@ trap cleanup EXIT
 sealed_bus_start "$ROOT/tests/nested-bus.conf" || exit 1
 REAL_HERDR=$(command -v herdr)
 ENVV=(env)
-for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR)$'); do ENVV+=(-u "$v"); done
+for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR|GROK_HOME|CODEX_HOME)$'); do ENVV+=(-u "$v"); done
 ENVV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share"
        XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH")
 E() { "${ENVV[@]}" "$@"; }
@@ -69,9 +69,11 @@ QML
 for c in herdr tail timeout; do
   printf '#!/bin/sh\necho "$(date +%%s.%%N) %s $*" >> "%s"\nexec %s "$@"\n' "$c" "$SPAWNS" "$(command -v $c)" > "$D/bin/$c"
 done
-for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui hyprctl; do
+for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui; do
   printf '#!/bin/sh\necho "$(date +%%s.%%N) %s $*" >> "%s"\n' "$c" "$SPAWNS" > "$D/bin/$c"
 done
+# hyprctl: no windows (an empty list, as Hyprland answers; empty output is a failure)
+printf '#!/bin/sh\necho "$(date +%%s.%%N) hyprctl $*" >> "%s"\n[ "$1" = clients ] && echo "[]"\n' "$SPAWNS" > "$D/bin/hyprctl"
 chmod +x "$D/bin/"*
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[]}' > "$H/.config/omarchy/shell.json"
 echo '{"schemaVersion":1,"ready":true,"name":"Claude","limitsStale":false,"limits":[{"label":"Weekly (7-day)","percent":0.42,"resetsAt":"2099-01-01T00:00:00Z"}]}' > "$H/.local/state/omarchy/agents/usage/claude.json"
@@ -155,13 +157,21 @@ print(f'{name:<34} {secs:6.0f} s  spawns {int(n):4d} ({int(n)/secs*60:5.2f}/min,
 
 echo "Overherd idle cost: 16 Herdr agents + 2 Claude outside Herdr, sealed offscreen rig"
 t0=$(date +%s.%N); c0=$(ticks); sleep "$IDLE"; phase "idle, panel closed" "$IDLE" "$t0" "$c0"
+# Every report flips that pane's state, so each one is a real change: six
+# agents in background workspaces (Herdr's own done: no lookup needed) and
+# the last one, in the workspace Herdr shows (its finishes look the windows up).
+declare -A cur; for i in 3 4 5 6 7 8; do cur[$i]=working; done; cur[15]=idle
+ROT=(3 4 5 6 7 8 15)
 t0=$(date +%s.%N); c0=$(ticks); n=0
 end=$(( $(date +%s) + CHURN ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  i=$(( 3 + n % 6 )); st=$([ $((n % 2)) = 0 ] && echo idle || echo working)
+  i=${ROT[$((n % 7))]}; st=$([ "${cur[$i]}" = working ] && echo idle || echo working); cur[$i]=$st
   H_ pane report-agent --source test --agent claude --state "$st" "${PANES[$i]}" >/dev/null; n=$((n + 1)); sleep 5
 done
+t1=$(date +%s.%N)
 phase "a status change every 5 s ($n)" "$CHURN" "$t0" "$c0"
+inwin() { awk -v a="$t0" -v b="$t1" '$1 >= a && $1 < b' "$SPAWNS"; }
+echo "  per change ($n real changes): $(inwin | grep -c ' timeout .*overherd-jump where') window lookups, $(inwin | grep -c ' herdr api snapshot') snapshots, $(inwin | grep -c ' omarchy-notification-send') toasts"
 sleep 3
 ipc open >/dev/null; sleep 2
 t0=$(date +%s.%N); c0=$(ticks); sleep "$OPEN"; phase "idle, panel open" "$OPEN" "$t0" "$c0"

@@ -150,7 +150,8 @@ Panel {
 
   readonly property string summary: {
     if (!service) return ""
-    if (counts.total === 0) return service.herdrLive ? "No agents running" : "No agents running · Herdr isn't connected"
+    // (Herdr not connected matters only to someone who has Herdr sessions.)
+    if (counts.total === 0) return service.herdrLive || service.herdrSockets.length === 0 ? "No agents running" : "No agents running · Herdr isn't connected"
     var p = []
     if (counts.needs) p.push(counts.needs + (counts.needs === 1 ? " needs you" : " need you"))
     if (counts.working) p.push(counts.working + " working")
@@ -554,6 +555,7 @@ Panel {
 
   component SettingToggle: Toggle {
     property string key: ""
+    objectName: "toggle-" + key
     width: parent ? parent.width : 0
     hasCursor: root.settingKeys[root.settingsCursor] === key
     onHovered: function(h) { if (h) root.settingsCursor = root.settingKeys.indexOf(key) }

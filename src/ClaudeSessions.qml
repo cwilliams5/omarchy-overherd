@@ -44,6 +44,10 @@ Item {
   // Session id -> the wait whose request was read ("<id>@<statusUpdatedAt>"),
   // kept here rather than per file so a rebuilt delegate doesn't read again.
   property var requestRead: ({})
+  // Session id -> the state its details were last asked for: a session
+  // starting or ending rebuilds every file's delegate (FolderListModel), and
+  // that alone mustn't read every transcript again.
+  property var stateSeen: ({})
 
   readonly property int maxFileBytes: 65536
   readonly property int tailBytes: 262144     // the waiting request: the end of the transcript only
@@ -64,8 +68,9 @@ Item {
     list.sort(function(a, b) { return a.pid - b.pid })
     if (JSON.stringify(list) === JSON.stringify(sessions)) return
     sessions = list
-    var keep = {}, keepDetails = {}, keepTitles = {}
+    var keep = {}, keepDetails = {}, keepTitles = {}, keepSeen = {}
     list.forEach(function(s) {
+      if (stateSeen[s.sessionId]) keepSeen[s.sessionId] = stateSeen[s.sessionId]
       if (s.status === "waiting" && requests[s.sessionId]) keep[s.sessionId] = requests[s.sessionId]
       if (details[s.sessionId]) keepDetails[s.sessionId] = details[s.sessionId]
       if (titles[s.sessionId]) keepTitles[s.sessionId] = titles[s.sessionId]
@@ -73,6 +78,7 @@ Item {
     requests = keep
     details = keepDetails
     titles = keepTitles
+    stateSeen = keepSeen
     sessionsUpdated()
   }
   Timer { id: collectSoon; interval: 50; onTriggered: root.collect() }
@@ -180,9 +186,11 @@ Item {
         var text = fileReady ? file.text() : ""
         var r = text !== "" && text.length <= root.maxFileBytes && statReady ? Model.claudeSession(text, stat.text()) : null
         if (r && r.pid !== pid) r = null
-        var changed = !record || !r || record.status !== r.status || record.statusUpdatedAt !== r.statusUpdatedAt
         record = r
-        if (r && changed) root.readDetailsFor(r)
+        if (r) {
+          var state = r.status + "@" + r.statusUpdatedAt
+          if (root.stateSeen[r.sessionId] !== state) { root.stateSeen[r.sessionId] = state; root.readDetailsFor(r) }
+        }
         collectSoon.restart()
         if (r && r.status === "waiting" && root.readRequests && root.readTranscripts) {
           var key = r.sessionId + "@" + r.statusUpdatedAt

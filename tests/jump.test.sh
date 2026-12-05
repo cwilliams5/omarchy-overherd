@@ -28,6 +28,7 @@ EOF
 cat > "$D/bin/herdr" <<'EOF'
 #!/bin/bash
 echo "herdr $* SOCK=${HERDR_SOCKET_PATH:-}" >> "$OVH_CALLS"
+[ -n "${HERDR_SESSION:-}${HERDR_PANE_ID:-}${HERDR_TAB_ID:-}" ] && echo "herdr-env-leak" >> "$OVH_CALLS"
 echo '{"result":{}}'
 EOF
 for l in omarchy-launch-terminal-herdr omarchy-launch-tui myterm; do
@@ -89,6 +90,9 @@ check "no client open: Omarchy's own Herdr launcher" "r.get('action')=='launched
 go OVERHERD_LAUNCH='["myterm","-e","herdr","--session","{session}"]'
 check "a custom launch command; --session dropped for the default session" "any(x.strip()=='myterm -e herdr' for x in c)"
 
+ARGS=(herdr "$SOCK" w1:p1); go HERDR_SESSION=leak HERDR_PANE_ID=w9:p9 HERDR_TAB_ID=w9:t9
+check "the caller's HERDR_* (a jump run from inside Herdr) never reach herdr: only the socket it was given" \
+  "'herdr agent focus w1:p1 SOCK=$SOCK' in c and not any('herdr-env-leak' in x for x in c)"
 ARGS=(herdr "$SOCK" 'w1:p1;rm'); go
 check "a bad pane id is refused and nothing runs" "r.get('ok') is False and c==[]"
 ARGS=(herdr "relative/herdr.sock" w1:p1); go

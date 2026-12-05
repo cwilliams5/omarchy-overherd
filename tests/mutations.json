@@ -700,5 +700,135 @@
     "suites": [
       "model"
     ]
+  },
+  {
+    "name": "jump-keeps-herdr-env",
+    "file": "bin/overherd-jump",
+    "find": "    env = {k: v for k, v in os.environ.items() if not k.startswith(\"HERDR_\")}",
+    "replace": "    env = dict(os.environ)",
+    "why": "the jump passes the caller's HERDR_* on to herdr",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "usage-limits-only-dropped",
+    "file": "src/Service.qml",
+    "find": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"omarchy-agent-usage-update\"].concat(only)",
+    "why": "the updater walks every transcript though only limits are shown (S10)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "usage-agents-not-passed",
+    "file": "src/Service.qml",
+    "find": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"]",
+    "why": "usageAgents not passed to the updater (R14)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "panel-count-leak",
+    "file": "src/BarWidget.qml",
+    "find": "  Component.onDestruction: if (opened && service) service.panelOpen(false)\n",
+    "replace": "",
+    "why": "a widget destroyed with its panel open leaves a panel counted open (transcripts read on every change)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "republish-every-merge",
+    "file": "src/Service.qml",
+    "find": "    if (text !== lastAgentsText) {",
+    "replace": "    if (true) {",
+    "why": "every merge republishes the agent list (R19)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "named-sessions-not-relisted",
+    "file": "src/Service.qml",
+    "find": "    onCountChanged: relistSoon.restart()\n",
+    "replace": "",
+    "why": "a named Herdr session started later isn't found",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "grok-skip-not-wired",
+    "file": "src/Service.qml",
+    "find": "    skipSids: root.herdrSids",
+    "replace": "    skipSids: ({})",
+    "why": "a Grok Herdr also reports shows twice (R8, the service's wiring)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "arrow-keys-reversed",
+    "file": "src/BarWidget.qml",
+    "find": "root.rows[Math.max(0, Math.min(root.rows.length - 1, root.cursor + dy))].key",
+    "replace": "root.rows[Math.max(0, Math.min(root.rows.length - 1, root.cursor - dy))].key",
+    "why": "Down moves the agents-view cursor up",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "enter-ignored",
+    "file": "src/BarWidget.qml",
+    "find": "        else if (root.cursor >= 0) root.jumpTo(root.cursorKey)\n",
+    "replace": "",
+    "why": "Enter on an agent does nothing",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "settings-enter-ignored",
+    "file": "src/BarWidget.qml",
+    "find": "        if (root.view === \"settings\") root.activateSetting()",
+    "replace": "        if (root.view === \"settings\") {}",
+    "why": "Enter on a setting does nothing",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "toggle-click-inverted",
+    "file": "src/BarWidget.qml",
+    "find": "    onClicked: if (root.service && enabled) root.service.saveSetting(key, !checked)",
+    "replace": "    onClicked: if (root.service && enabled) root.service.saveSetting(key, checked)",
+    "why": "clicking a toggle saves the value it already has",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "choice-arrows-wrap",
+    "file": "src/BarWidget.qml",
+    "find": "    var i = round && at === modes.length - 1 ? 0",
+    "replace": "    var i = at === modes.length - 1 ? 0",
+    "why": "Right at a choice's last value goes round",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "t16-reread-on-rebuild",
+    "file": "src/ClaudeSessions.qml",
+    "find": "          if (root.stateSeen[r.sessionId] !== state) {",
+    "replace": "          if (true) {",
+    "why": "a session starting re-reads every transcript (its folder's delegates are rebuilt) (T16)",
+    "suites": [
+      "widget"
+    ]
   }
 ]

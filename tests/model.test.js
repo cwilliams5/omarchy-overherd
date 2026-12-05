@@ -495,7 +495,9 @@ t('one step: finished, told, waiting for the windows, seen', () => {
   cx = M.step(cx, [x('blocked')], { ...away, visible: { '0xq': true } }, 0, 1300, on);
   assert.deepEqual(plain(cx.told), {}, '...its window in view: seen');
   // New agents make no news; gone agents take their marks with them.
-  assert.deepEqual(plain(M.step({ raw: {} }, [c('blocked')], away, 0, 1, on).toasts), [], 'new to us: no toast for what was already so');
+  const fresh = M.step({ raw: {} }, [c('blocked'), x('blocked')], away, 10, 1, on);   // (a lookup already in: nothing would wait)
+  assert.deepEqual(plain(fresh.toasts), [], 'new to us: no toast for what was already so');
+  assert.deepEqual(plain(fresh.pending), {}, '...and nothing waits to decide one');
   assert.deepEqual(plain(M.step({ raw: { c: 'idle' }, unseen: { c: true }, told: { c: true } }, [], away, 0, 1, on)), { raw: {}, unseen: {}, told: {}, pending: {}, toasts: [], ask: [] });
 });
 

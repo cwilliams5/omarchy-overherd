@@ -39,7 +39,7 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: { var t = text(); root.installed = true; root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); collectSoon.restart() }
+    onLoaded: { var t = text(); root.installed = true; root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); root.collectSoon() }
   }
 
   function collect() {
@@ -48,15 +48,22 @@ Item {
     windows = list
     windowsUpdated()
   }
-  Timer { id: collectSoon; interval: 80; onTriggered: root.collect() }
+  // Started, never restarted: a window retitling faster than this (a
+  // terminal's spinner) can't hold the collect back.
+  Timer { id: collectTimer; interval: 80; onTriggered: root.collect() }
+  function collectSoon() { if (!collectTimer.running) collectTimer.start() }
+  // Only Codex windows matter: a title change of one, or a window becoming
+  // or ceasing to be one. Every other window's titles change for nothing.
   Instantiator {
     model: root.installed ? Hyprland.toplevels : null
     delegate: QtObject {
       required property var modelData
       readonly property string title: modelData ? String(modelData.title || "") : ""
-      onTitleChanged: collectSoon.restart()
-      Component.onCompleted: collectSoon.restart()
-      Component.onDestruction: collectSoon.restart()
+      readonly property bool codex: Model.codexTitle(title, root.names) !== null
+      onTitleChanged: if (codex) root.collectSoon()
+      onCodexChanged: root.collectSoon()
+      Component.onCompleted: if (codex) root.collectSoon()
+      Component.onDestruction: if (codex) root.collectSoon()
     }
   }
 
