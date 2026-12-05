@@ -275,7 +275,17 @@ Panel {
               foreground: root.foreground
               fontFamily: root.fontFamily
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.idleOpen = !root.idleOpen }
+            MouseArea {
+              id: idleMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: root.idleOpen = !root.idleOpen
+            }
+            PanelToolTip {
+              visible: idleMouse.containsMouse
+              text: root.idleOpen ? "Hide idle agents (i)" : "Show idle agents (i)"
+            }
           }
           Section { width: column.width; shown: root.view === "agents" && root.idleOpen; title: ""; list: root.idle }
 
