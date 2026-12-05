@@ -90,6 +90,8 @@ a network listener. It is not a session manager and doesn't replace Herdr.
 manifest.json          kinds service + bar-widget; entry points in src/
 src/Service.qml        the one working copy: settings, Herdr sessions, Claude
                        sessions, the merge, notifications, usage, jump, IPC
+src/Windows.qml        what's in view (Hyprland's state) and which windows are each
+                       agent's (`overherd-jump where`, kept between lookups)
 src/HerdrSession.qml   one Herdr session: life / per-pane status / snapshot sockets
 src/ClaudeSessions.qml Claude's sessions folder, one watched file each, /proc check,
                        the waiting request from the transcript's tail
@@ -285,8 +287,9 @@ Omarchy facts behind each answer.
   where` (read-only, the jump's own process walk: attached Herdr clients'
   windows by session, each agent pid's windows), run only when a decision
   needs it (an agent finished, or a toast is due) and never on window
-  events, focus changes or a timer (Cody's call). Its answer is kept
-  (`whereInfo`): marking a finish waits for a lookup that started after it
+  events, focus changes or a timer (Cody's call). `Windows.qml` holds all
+  of it: the lookup, its kept answer (`info`), what's in view (`facts()`),
+  Hyprland's events. Its answer is kept: marking a finish waits for a lookup that started after it
   (up to 10 s, then the kept answer decides); seeing an agent later uses the
   kept answer (a terminal's window keeps its address while it's open; a
   closed window leaves the kept answer, since Hyprland gives its address to

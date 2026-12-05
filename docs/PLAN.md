@@ -626,9 +626,10 @@ Model.js killed; survivors in service wiring, listed in its report).
   even where Earmark's exact numbers win (fit: ~34 processes at 16
   sessions). Fix: skip sessions whose Herdr row has Earmark's numbers.
   Fixed (`detailsSkip`). Widget: no tail for an Earmark-covered session on opening.
-- [ ] V11 (low) The bar slot jumps between one and two icon widths as the
+- [x] V11 (low) The bar slot jumps between one and two icon widths as the
   count comes and goes (fit). Cody's call (Omarchy's power widget does the
   same on its toggle).
+  Cody (2026-12-05): keep it.
 - [x] V12 (low) A plugin reload resets "waiting since" (fit). Accepted (as the
   marks: C3).
   Accepted.
@@ -652,8 +653,11 @@ Model.js killed; survivors in service wiring, listed in its report).
   set is 113, all killed. The review loop ends (no critical or high).
 - Weight (fit): Model.js has settled; Service.qml grew 471 -> 683 lines and
   22 -> 38 properties over rounds 1-4, the window lookup alone 7 fields and 3
-  timers. Next: move the lookup into its own component (no behaviour change)
-  before release.
+  timers. Done (Cody's OK, 2026-12-05): `src/Windows.qml` holds the lookup,
+  its kept answer, what's in view and Hyprland's events (127 lines); the
+  service keeps the two decisions that need agents (`viewChanged`,
+  `windowOpened`) and is 602 lines. No behaviour change: every suite green,
+  the moved mutants retargeted and re-run.
 
 ### E. Live use
 

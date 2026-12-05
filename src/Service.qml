@@ -249,124 +249,35 @@ Item {
 
   // ============================================================ in view
   // One rule (Model.onScreenOf): an agent is in view when a window the jump
-  // would focus is (the seenWhen setting: any visible window, or only the
-  // focused one) and, in Herdr, it's in the tab Herdr shows (HerdrSession
-  // keeps that from Herdr's events). Which windows are an agent's comes from
-  // `overherd-jump where` (the jump's own process walk), run only when a
-  // decision needs it (an agent finished, or a toast is due), never on window
-  // events or a timer. Its answer is kept: marking a finish waits for a fresh
-  // one, seeing an agent later uses the kept one (a terminal's window keeps
-  // its address while it's open; a closed window leaves it: forgetWindow).
-  property var whereInfo: ({ clients: {}, pids: {} })
-  property bool whereOk: false              // a lookup has answered at least once
-  property double whereStarted: 0
-  property double whereLooked: 0            // when the last finished lookup started, answered or not
-  property bool whereAgain: false
-  property bool whereAnswered: false        // the running lookup answered
-  property bool whereRetried: false         // a failed lookup was looked up again (once)
-  function askWhere() { if (owner) whereSoon.restart() }
-  Timer { id: whereSoon; interval: 50; onTriggered: root.runWhere() }
-  function runWhere() {
-    if (whereProc.running) { whereAgain = true; return }
-    var pids = {}
-    claude.sessions.forEach(function(c) { if (Model.isPid(c.pid)) pids[c.pid] = true })
-    grok.sessions.forEach(function(g) { if (Model.isPid(g.pid)) pids[g.pid] = true })
-    whereProc.command = ["timeout", "5", jumpPath, "where"].concat(Object.keys(pids).slice(0, 200))
-    whereStarted = Date.now()
-    whereAnswered = false
-    whereProc.running = true
+  // would focus is (the seenWhen setting) and, in Herdr, it's in the tab
+  // Herdr shows (HerdrSession keeps that from Herdr's events). What's in view
+  // and which windows are each agent's: Windows.qml.
+  Windows {
+    id: win
+    active: root.owner
+    jumpPath: root.jumpPath
+    seenWhen: root.settings.seenWhen
+    pids: claude.sessions.concat(grok.sessions).map(function(s) { return s.pid })
+    onLookupEnded: mergeSoon.restart()
+    onViewChanged: root.viewChanged()
+    onOpened: root.windowOpened()
   }
-  Process {
-    id: whereProc
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var d = null
-        try { d = JSON.parse(text) } catch (e) { d = null }
-        if (!d || d.ok !== true) return             // failed: the kept answer stands
-        root.whereInfo = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
-                           pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
-        root.whereOk = true
-        root.whereAnswered = true
-      }
-    }
-    // The exit can be reported before the output has been read: a tick later.
-    // A failed lookup decides nothing: it's tried once more, and a decision
-    // still unanswered at its time limit takes the kept answer.
-    onExited: {
-      var started = root.whereStarted
-      Qt.callLater(function() {
-        if (root.whereAnswered) { root.whereLooked = started; root.whereRetried = false }
-        else if (!root.whereRetried) { root.whereRetried = true; root.whereAgain = true }
-        mergeSoon.restart()
-        if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
-      })
-    }
-  }
-
-  // Tests set this (offscreen there's no Hyprland): { windows: [{ address,
-  // active, shown, covered }], titles: { address: title } }.
-  property var screenOverride: null
-  function addressOf(t) { var a = t ? String(t.address || "") : ""; return a === "" ? "" : (a.indexOf("0x") === 0 ? a : "0x" + a) }
-  // The facts Model.onScreenOf decides from, as they are now.
-  function screenFacts() {
-    var wins = [], titles = {}
-    if (screenOverride) {
-      wins = screenOverride.windows || []
-      titles = screenOverride.titles || {}
-    } else {
-      var active = addressOf(Hyprland.activeToplevel)
-      Hyprland.toplevels.values.forEach(function(t) {
-        var addr = root.addressOf(t), ws = t.workspace, wl = t.wayland
-        titles[addr] = String(t.title || "")
-        wins.push(Model.windowRecord({ address: addr, active: addr !== "" && addr === active,
-                                       workspaceShown: !!(ws && ws.active), workspaceHasFullscreen: !!(ws && ws.hasFullscreen),
-                                       fullscreen: !!(wl && wl.fullscreen), maximized: !!(wl && wl.maximized), minimized: !!(wl && wl.minimized) }))
-      })
-    }
-    return { visible: Model.visibleWindows(wins, settings.seenWhen), titles: titles, mapped: whereOk,
-             clients: whereInfo.clients, pids: whereInfo.pids }
-  }
+  property alias screenOverride: win.override                   // (tests)
+  function windowEvent(name, data) { win.event(name, data) }    // (tests: offscreen there are no Hyprland events)
   // What's in view changed: a marked agent may now be seen. Decided in
   // memory (no process), and only while something is marked.
   function viewChanged() { if (owner && (Object.keys(unseen).length || Object.keys(told).length)) mergeSoon.restart() }
-  readonly property var viewEvents: ["workspacev2", "focusedmonv2", "movewindowv2", "moveworkspacev2", "fullscreen",
-                                     "openwindow", "closewindow", "activespecial"]
-  Connections {
-    target: Hyprland
-    function onActiveToplevelChanged() { root.viewChanged() }
-    function onRawEvent(ev) { if (ev) root.windowEvent(ev.name, ev.data) }
-  }
-  // Hyprland's window events (the tests call this directly: offscreen there
-  // are none). Data: the window's address first.
-  function windowEvent(name, data) {
-    var addr = String(data || "").split(",")[0]
-    if (name === "closewindow" && addr !== "") forgetWindow(addressOf({ address: addr }))
-    if (name === "openwindow") windowOpened()
-    if (viewEvents.indexOf(name) >= 0) viewChanged()
-  }
-  // A closed window leaves the kept answer: Hyprland gives its address to
-  // the next window, which mustn't count as the agent's.
-  function forgetWindow(addr) {
-    var c = {}, p = {}, gone = false, k
-    var drop = function(list) { var l = (list || []).filter(function(w) { return w !== addr }); gone = gone || l.length !== (list || []).length; return l }
-    for (k in whereInfo.clients) c[k] = drop(whereInfo.clients[k])
-    for (k in whereInfo.pids) p[k] = { windows: drop(whereInfo.pids[k] && whereInfo.pids[k].windows) }
-    if (gone) whereInfo = { clients: c, pids: p }
-  }
   // A window opening while a Herdr agent is marked finished and its session
   // had no Herdr window at the last lookup: Herdr may have just been opened
   // (by its own key), so look again once its client has attached (Cody,
   // 2026-12-04). Nothing else looks up on a window event.
-  Timer { id: whereOnOpen; interval: 1500; onTriggered: root.askWhere() }
   function windowOpened() {
     if (!owner) return
     for (var i = 0; i < agents.length; i++) {
       var a = agents[i]
-      if (a.source === "herdr" && unseen[a.key] && ((whereInfo.clients || {})[a.session || ""] || []).length === 0) { whereOnOpen.restart(); return }
+      if (a.source === "herdr" && unseen[a.key] && ((win.info.clients || {})[a.session || ""] || []).length === 0) { win.askLater(); return }
     }
   }
-  property string seenWhen: settings.seenWhen
-  onSeenWhenChanged: viewChanged()
 
   // ================================================================ merge
   property var since: ({})                  // key -> when it entered its status (ms)
@@ -407,13 +318,13 @@ Item {
     // Finished and not seen, toasts, seen (Model.step). A decision that needs
     // the windows asks for a lookup once and waits for it.
     var now = Date.now()
-    var r = Model.step({ raw: rawStatus, unseen: unseen, told: told, pending: pending }, merged, screenFacts(), whereLooked, now, settings, waitMs)
+    var r = Model.step({ raw: rawStatus, unseen: unseen, told: told, pending: pending }, merged, win.facts(), win.looked, now, settings, waitMs)
     rawStatus = r.raw
     unseen = r.unseen
     told = r.told
     pending = r.pending
     if (r.ask.length) {
-      askWhere()
+      win.ask()
       // A Claude outside Herdr whose title isn't known yet: read it (its
       // window is the one showing it, in a terminal with several windows).
       var untitled = merged.filter(function(a) { return a.source === "claude" && !a.title && r.ask.indexOf(a.key) >= 0 })

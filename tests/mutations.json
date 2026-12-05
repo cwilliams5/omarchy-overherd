@@ -833,9 +833,9 @@
   },
   {
     "name": "u2-open-no-lookup",
-    "file": "src/Service.qml",
-    "find": "    if (name === \"openwindow\") windowOpened()",
-    "replace": "    if (false) windowOpened()",
+    "file": "src/Windows.qml",
+    "find": "    if (name === \"openwindow\") opened()",
+    "replace": "    if (false) opened()",
     "why": "Herdr reopened by its own key never clears a mark made while it was closed (U2)",
     "suites": [
       "widget"
@@ -853,8 +853,8 @@
   },
   {
     "name": "u4-closed-window-kept",
-    "file": "src/Service.qml",
-    "find": "    if (name === \"closewindow\" && addr !== \"\") forgetWindow(addressOf({ address: addr }))\n",
+    "file": "src/Windows.qml",
+    "find": "    if (name === \"closewindow\" && addr !== \"\") forget(addressOf({ address: addr }))\n",
     "replace": "",
     "why": "a closed window's address, given to a new window, counts as the agent's (U4)",
     "suites": [
@@ -873,9 +873,9 @@
   },
   {
     "name": "u6-failed-lookup-decides",
-    "file": "src/Service.qml",
-    "find": "        if (root.whereAnswered) { root.whereLooked = started; root.whereRetried = false }",
-    "replace": "        if (true) { root.whereLooked = started; root.whereRetried = false }",
+    "file": "src/Windows.qml",
+    "find": "        if (root.answered) { root.looked = startedAt; root.retried = false }",
+    "replace": "        if (true) { root.looked = startedAt; root.retried = false }",
     "why": "a failed lookup decides pending finishes from the old map (U6)",
     "suites": [
       "widget"
@@ -883,7 +883,7 @@
   },
   {
     "name": "m14-not-ok-trusted",
-    "file": "src/Service.qml",
+    "file": "src/Windows.qml",
     "find": "        if (!d || d.ok !== true) return             // failed: the kept answer stands",
     "replace": "        if (!d) return",
     "why": "a not-ok lookup empties the kept windows",
@@ -893,9 +893,9 @@
   },
   {
     "name": "m13-where-again-lost",
-    "file": "src/Service.qml",
-    "find": "    if (whereProc.running) { whereAgain = true; return }",
-    "replace": "    if (whereProc.running) return",
+    "file": "src/Windows.qml",
+    "find": "    if (proc.running) { again = true; return }",
+    "replace": "    if (proc.running) return",
     "why": "a finish during another lookup waits the full time limit",
     "suites": [
       "widget"
@@ -923,7 +923,7 @@
   },
   {
     "name": "m41-workspace-switch-ignored",
-    "file": "src/Service.qml",
+    "file": "src/Windows.qml",
     "find": "readonly property var viewEvents: [\"workspacev2\", ",
     "replace": "readonly property var viewEvents: [",
     "why": "a workspace switch bringing an agent into view doesn't count as seeing it",
