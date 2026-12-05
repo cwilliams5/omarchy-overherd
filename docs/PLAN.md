@@ -30,6 +30,10 @@ the built-in widget; the strict review is clean.
 - Keys: Overherd offers commands; users bind them (README shows the
   `bindings.lua` line). It never writes keybindings.
 - Ships on the Omarchy plugin marketplace.
+- Licence: MIT, copyright Cody Williams (Cody, 2026-12-04; `LICENSE`).
+- "On screen" counts a *visible* window, not only the focused one (Cody,
+  2026-12-04, round 3 fit F2): a Herdr tiled beside an editor or on a
+  second monitor shows its tab, as Herdr itself counts it seen.
 
 ## Phases
 
@@ -384,9 +388,6 @@ nothing; one short session each is left in their histories):
   Codex outside Herdr in real terminal windows (needs-you with the request,
   working, idle, toasts, jump), and Claude outside Herdr finished-unseen
   (toast while elsewhere, cleared by clicking it). All passed.
-- [ ] D3 needs a mutation runner (none yet; Transom's tests/mutate.js is the
-  model).
-
 ### Findings fixed
 
 - [x] Status race (2026-12-03): a status change between the snapshot that

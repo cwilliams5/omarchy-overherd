@@ -73,7 +73,7 @@ a network listener. It is not a session manager and doesn't replace Herdr.
 ## Identity
 
 - Name: Overherd. Repo: `cwilliams5/omarchy-overherd` (private until
-  go-public).
+  go-public). Licence: MIT (`LICENSE`).
 - Ids:
   - plugin id `io.github.cwilliams5.overherd`
   - settings file `~/.config/omarchy/overherd.json` (hand-editable, so
