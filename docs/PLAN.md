@@ -583,57 +583,73 @@ killed (survivors listed in its appendix). Fix unless marked accepted.
 No critical, no high: by the skill's stop rule the loop ends after these.
 Shipped mutation set 106 of 106; the fit reviewer's own 16 of 32 (all 12 in
 Model.js killed; survivors in service wiring, listed in its report).
-- [ ] V1 (medium) A fullscreen or maximized agent window counts as covered by
+- [x] V1 (medium) A fullscreen or maximized agent window counts as covered by
   itself, so on the monitor you're not using it's "not visible": false
   finished marks and toasts (both reviewers; Hyprland's maximize is a
   fullscreen mode). Fix: the window that is fullscreen or maximized
   (Quickshell's Wayland toplevel state, no process) isn't covered; a
   minimized one isn't shown.
-- [ ] V2 (medium) An agent in a background tab of a visible terminal window
+  Fixed (68363be, `Model.windowRecord`). Node.
+- [x] V2 (medium) An agent in a background tab of a visible terminal window
   counts as in view (safety M2). Accepted: telling tabs apart needs window
   titles, which round 1 dropped as unreliable; it doesn't touch Herdr.
   README limit.
-- [ ] V3 (low) A finish is judged by what's in view when the lookup answers,
+  Accepted; README limit added.
+- [x] V3 (low) A finish is judged by what's in view when the lookup answers,
   not when it finished (safety L1, reproduced). Fix: a decision keeps what
   was in view at its event.
-- [ ] V4 (low) A snapshot that read Herdr before a status event, landing after
+  Fixed (a pending decision keeps `visible` from its event). Node.
+- [x] V4 (low) A snapshot that read Herdr before a status event, landing after
   it, flips the status back for a moment: a second needs-you toast (safety
   L2). Fix: status events during a snapshot are laid over its result.
-- [ ] V5 (low) The window-open lookup looks only at marked agents, not
+  Fixed (`statusDuringSnap`). Herdr suite: no published state flips back.
+- [x] V5 (low) The window-open lookup looks only at marked agents, not
   told-only ones (safety L3). Accepted: a told-only Herdr agent with Herdr
   closed (woken by background jobs) would make every window opened while
   Herdr stays closed run a lookup.
-- [ ] V6 (low) The update notice repeats on every plugin reload until the
+  Accepted (reason above).
+- [x] V6 (low) The update notice repeats on every plugin reload until the
   shell restarts (both). Fix: once per shell run (state kept in Registry.js,
   which a reload keeps).
-- [ ] V7 (low) Omarchy's usage updater runs with no time limit (safety L5).
+  Fixed (`Registry.firstUpdateNotice`). Not testable without reloads.
+- [x] V7 (low) Omarchy's usage updater runs with no time limit (safety L5).
   Fix: `timeout`.
-- [ ] V8 (medium, honesty) The settings caption "Off: none are read" is false
+  Fixed (`timeout 300`).
+- [x] V8 (medium, honesty) The settings caption "Off: none are read" is false
   (fit): Grok's event logs (its state) and Codex's thread index are read
   with transcripts off. Fix: say what's read either way.
-- [ ] V9 (low) Omarchy's Agents widget on another bar (Transom) isn't seen,
+  Fixed (the caption names what's still read).
+- [x] V9 (low) Omarchy's Agents widget on another bar (Transom) isn't seen,
   so two updaters run (fit). Accepted: README (`refreshUsage: never`).
-- [ ] V10 (low) Every panel open reads a transcript tail per Claude session,
+  Accepted; README limit added.
+- [x] V10 (low) Every panel open reads a transcript tail per Claude session,
   even where Earmark's exact numbers win (fit: ~34 processes at 16
   sessions). Fix: skip sessions whose Herdr row has Earmark's numbers.
+  Fixed (`detailsSkip`). Widget: no tail for an Earmark-covered session on opening.
 - [ ] V11 (low) The bar slot jumps between one and two icon widths as the
   count comes and goes (fit). Cody's call (Omarchy's power widget does the
   same on its toggle).
-- [ ] V12 (low) A plugin reload resets "waiting since" (fit). Accepted (as the
+- [x] V12 (low) A plugin reload resets "waiting since" (fit). Accepted (as the
   marks: C3).
-- [ ] V13 (low, tests) The widget suite flaked once in 8 under load: a click
+  Accepted.
+- [x] V13 (low, tests) The widget suite flaked once in 8 under load: a click
   right after the settings file is deleted is refused (the in-place save
   guard). Fix: the suite waits for the reload.
-- [ ] V14 (honesty) Claims: README's live "2 vs 315" isn't in PLAN; "about 6
+  Fixed (`rmsettings` waits for the service to read the deletion).
+- [x] V14 (honesty) Claims: README's live "2 vs 315" isn't in PLAN; "about 6
   processes" per panel open; "logs read as fixed-size tails" (Codex's index
   is size-capped, read whole); a stale "a stale map can only miss windows"
   comment; "two popular plugins"; README limits missing terminal tabs and
   the Herdr-window title rule.
-- [ ] V15 (tests) Gaps worth closing from the fit reviewer's survivors: a Grok
+  Fixed in CLAUDE.md, README, PLAN D2.
+- [x] V15 (tests) Gaps worth closing from the fit reviewer's survivors: a Grok
   outside Herdr finishing, the updater off with usage bars off, the
   showWorking setting, the panel closing after a jump. The rest accepted
   (status-socket recovery timings, backoff against a flapping server, middle
   click, the cursor reset: low).
+  Done: widget checks for a Grok outside Herdr finishing, the updater off with the bars off, the panel closing after a jump.
+- Round 5 result (68363be): 10 of 10 new and retargeted mutants killed; the
+  set is 113, all killed. The review loop ends (no critical or high).
 - Weight (fit): Model.js has settled; Service.qml grew 471 -> 683 lines and
   22 -> 38 properties over rounds 1-4, the window lookup alone 7 fields and 3
   timers. Next: move the lookup into its own component (no behaviour change)
