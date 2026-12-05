@@ -132,7 +132,7 @@ Item {
     var q = detailQueue[0]
     detailQueue = detailQueue.slice(1)
     detailProc.sid = q.sid
-    detailProc.command = ["tail", "-c", "131072", "--", q.path]
+    detailProc.command = ["timeout", "5", "tail", "-c", "131072", "--", q.path]
     detailProc.running = true
   }
   Process {
@@ -197,7 +197,7 @@ Item {
           if (root.requestRead[r.sessionId] !== key) {
             root.requestRead[r.sessionId] = key
             var p = Model.transcriptPath(root.claudeDir, r.cwd, r.sessionId)
-            if (p !== "") { tail.sid = r.sessionId; tail.command = ["tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
+            if (p !== "") { tail.sid = r.sessionId; tail.command = ["timeout", "5", "tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
           }
         } else if (r) {
           delete root.requestRead[r.sessionId]   // not waiting (or reading off): its next wait is read

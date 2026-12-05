@@ -167,6 +167,7 @@ t('order, counts, most urgent', () => {
   assert.equal(M.mostUrgent(a, { b1: 100, b2: 50 }).key, 'b2');
   assert.equal(M.mostUrgent([{ key: 'w', status: 'working' }], {}), null, 'nobody needs you');
   assert.equal(M.mostUrgent([], {}), null);
+  assert.equal(M.mostUrgent([{ key: 'w', status: 'working' }, { key: 'd', status: 'done' }], {}).key, 'd', 'only a finished agent waits: the key still goes to it');
 });
 
 t('usage bars', () => {
@@ -174,9 +175,13 @@ t('usage bars', () => {
     { label: 'Weekly (7-day)', percent: 0.615, resetsAt: '2026-12-05T10:00:00Z' },
     { label: 'Fable Weekly', percent: 0.3, resetsAt: '2026-12-05T10:00:00Z' },
     { label: 'Session', percent: 1.4, resetsAt: '2026-12-02T23:00:00Z' }] };
-  assert.deepEqual(plain(M.usageBars(claude)), [
+  const before = Date.parse('2026-12-01T00:00:00Z');
+  assert.deepEqual(plain(M.usageBars(claude, before)), [
     { label: 'Weekly (7-day)', percent: 0.615, resetsAt: '2026-12-05T10:00:00Z', ticks: [{ label: 'Fable Weekly', percent: 0.3 }], stale: false },
     { label: 'Session', percent: 1, resetsAt: '2026-12-02T23:00:00Z', ticks: [], stale: false }], 'percent is a fraction, capped at 1');
+  const after = plain(M.usageBars(claude, Date.parse('2026-12-03T00:00:00Z')));
+  assert.equal(after[1].percent, 0, "past its reset a limit has started over: 0 until the next update (as Omarchy's panel shows it)");
+  assert.equal(after[0].percent, 0.615, '...a limit not reset yet keeps its value');
   const grok = { schemaVersion: 1, ready: true, limitsStale: true, limits: [{ label: 'Weekly', percent: 0.12 }] };
   assert.deepEqual(plain(M.usageBars(grok)), [{ label: 'Weekly', percent: 0.12, resetsAt: '', ticks: [], stale: true }]);
   assert.deepEqual(plain(M.usageBars({ ...claude, schemaVersion: 2 })), [], 'an unknown schema shows nothing');
@@ -307,6 +312,7 @@ t('Grok: registry, state, request, title, details', () => {
   assert.equal(M.grokState(['cut', ...turn].join('\n')), 'working');
   assert.equal(M.grokState([...turn, ev({ type: 'permission_requested', tool_name: 'run_terminal_command' })].join('\n')), 'blocked');
   assert.equal(M.grokState([...turn, ev({ type: 'permission_requested' }), ev({ type: 'permission_resolved', decision: 'allow' }), ev({ type: 'phase_changed', phase: 'tool_execution' })].join('\n')), 'working');
+  assert.equal(M.grokState([...turn, ev({ type: 'permission_requested' }), ev({ type: 'permission_resolved', decision: 'allow' })].join('\n')), 'working', 'a permission just answered: working again, not still blocked');
   assert.equal(M.grokState([...turn, ev({ type: 'turn_ended', outcome: 'completed' })].join('\n')), 'idle');
   assert.equal(M.grokState([...turn, ev({ type: 'turn_ended', outcome: 'cancelled' }), ''].join('\n')), 'idle');
   assert.equal(M.grokState(''), '');
@@ -494,6 +500,21 @@ t('one step: finished, told, waiting for the windows, seen', () => {
   assert.deepEqual(plain(cx.toasts), [], 'a Codex title flipping: one needs-you toast until its window is seen');
   cx = M.step(cx, [x('blocked')], { ...away, visible: { '0xq': true } }, 0, 1300, on);
   assert.deepEqual(plain(cx.told), {}, '...its window in view: seen');
+  // Herdr finishes as idle only what some client shows: outside the tab we
+  // track as shown, another Herdr window shows it (each client has its own tab).
+  let other = M.step({ raw: { h: 'working' } }, [h('idle', false)], away, 0, 1000, on);
+  assert.deepEqual(plain(other.unseen), {}); assert.deepEqual(plain(other.toasts), [], "Herdr idle outside the tracked tab: seen in another Herdr window, no mark");
+  // Needs-you tells every time (only Codex rows wait to be seen).
+  let nb = M.step({ raw: { c: 'working' } }, [c('blocked')], away, 2000, 1000, on);
+  nb = M.step(nb, [c('working')], away, 2000, 1100, on);
+  nb = M.step(nb, [c('blocked')], away, 3000, 1200, on);
+  assert.deepEqual(plain(nb.toasts), [{ key: 'c', status: 'blocked' }], 'a second wait on you, never seen in between: toasted again');
+  assert.deepEqual(plain(nb.told), {}, '...a needs-you toast sets no told (only finished, and Codex)');
+  // Can't tell never clears a mark.
+  const two = { ...away, pids: { 42: { windows: ['0xa', '0xb'] } }, titles: { '0xa': 'x', '0xb': 'y' }, visible: { '0xa': true } };
+  const keep = M.step({ raw: { c: 'idle' }, unseen: { c: true }, told: { c: true } }, [c('idle')], two, 0, 5000, on);
+  assert.deepEqual(plain(keep.unseen), { c: true }, "one terminal's windows, none showing its title, one in view: can't tell, still finished");
+  assert.deepEqual(plain(keep.told), { c: true });
   // New agents make no news; gone agents take their marks with them.
   const fresh = M.step({ raw: {} }, [c('blocked'), x('blocked')], away, 10, 1, on);   // (a lookup already in: nothing would wait)
   assert.deepEqual(plain(fresh.toasts), [], 'new to us: no toast for what was already so');
@@ -533,6 +554,15 @@ t("Omarchy's Agents widget: on a bar, not just named", () => {
   assert.ok(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'omarchy.agents' }] } } })));
   assert.ok(!M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'io.github.cwilliams5.overherd' }] } }, plugins: [{ id: 'omarchy.agents', enabled: false }] })), 'listed elsewhere (not on a bar)');
   assert.ok(!M.builtinAgentsOnBar('{broken'));
+});
+
+t("a Claude's wait makes its Herdr row blocked, whatever Herdr reads from the screen", () => {
+  const sid = '7fbba09e-995c-4c80-87f0-54c74961ba6e';
+  for (const hs of ['working', 'idle', 'unknown']) {
+    const m = plain(M.mergeAgents([{ key: 'default/p', source: 'herdr', status: hs, sessionId: sid }],
+      [{ sessionId: sid, pid: 42, status: 'waiting', waitingFor: 'permission prompt', cwd: '/x', kind: 'interactive' }], {}, {}, [], []));
+    assert.equal(m.length, 1); assert.equal(m[0].status, 'blocked', 'Herdr says ' + hs);
+  }
 });
 
 t('Herdr joins by session id; background Claude sessions dropped', () => {

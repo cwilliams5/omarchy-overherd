@@ -114,7 +114,7 @@ Item {
       }
       function read() {
         if (day.status !== FolderListModel.Ready || day.count === 0 || proc.running) return
-        proc.command = ["tail", "-c", "131072", "--", String(day.get(0, "filePath"))]
+        proc.command = ["timeout", "5", "tail", "-c", "131072", "--", String(day.get(0, "filePath"))]
         proc.running = true
       }
       property Process proc: Process {

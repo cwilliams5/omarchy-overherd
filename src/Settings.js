@@ -13,7 +13,7 @@ var DEFAULTS = {
   showUsage: true,           // compact usage bars in the panel
   usageAgents: [],           // which agents' usage to show; [] = every one with limits
   refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
-  showWorking: true,         // the dim working count beside the needs-you count
+  showWorking: true,         // with nobody waiting, the bar shows how many agents are working
   herdrNames: false,         // Herdr agents named by workspace and tab, not their own title (others keep their title)
   details: "transcripts",    // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
   launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own

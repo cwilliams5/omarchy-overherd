@@ -173,7 +173,10 @@ Panel {
         accentColor: button.active && button.useActiveColor ? button.activeColor : button.foreground
       }
     }
-    labelText: root.barLabel
+    // A count needs room beside the mark: a wider slot while one shows, none
+    // on a vertical bar (as Omarchy's power widget does with its percentage).
+    labelText: root.bar && root.bar.vertical ? "" : root.barLabel
+    slotSize: Style.bar.iconSlot * (labelText !== "" ? 2 : 1)
     active: root.counts.needs > 0
     tooltipText: root.summary
     onPressed: function(buttonCode) {

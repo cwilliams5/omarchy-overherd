@@ -141,22 +141,23 @@ SAMPLER=$!
 sleep 3   # start-up settles (snapshots, usage updater's first run)
 
 ticks() { awk '{print $14 + $15}' /proc/$QPID/stat; }
+cticks() { awk '{print $16 + $17}' /proc/$QPID/stat; }   # the processes it started and waited for (detached toasts aren't)
 rss() { awk '/VmRSS/ {print $2}' /proc/$QPID/status; }
 count() { awk -v a="$1" -v b="$2" '$1 >= a && $1 < b' "$SPAWNS" | wc -l; }
 kids() { [ -f "$D/children.txt" ] && awk -v a="$1" -v b="$2" '$1 >= a && $1 < b' "$D/children.txt" | wc -l || echo 0; }
 HZ=$(getconf CLK_TCK)
-phase() { # phase <name> <seconds> <t0> <ticks0>
-  local t1 c1; t1=$(date +%s.%N); c1=$(ticks)
+phase() { # phase <name> <seconds> <t0> <ticks0> [<child ticks0>]
+  local t1 c1 k1; t1=$(date +%s.%N); c1=$(ticks); k1=$(cticks)
   python3 -I -c "
 import sys
-name,secs,t0,t1,c0,c1,hz,n,k,rss=sys.argv[1:11]
-secs=float(t1)-float(t0); cpu=(int(c1)-int(c0))/int(hz)
-print(f'{name:<34} {secs:6.0f} s  spawns {int(n):4d} ({int(n)/secs*60:5.2f}/min, children seen {int(k)})  cpu {cpu:6.2f} s ({cpu/secs*100:5.3f} %)  rss {int(rss)//1024} MB')
-" "$1" "$2" "$3" "$t1" "$4" "$c1" "$HZ" "$(count "$3" "$t1")" "$(kids "$3" "$t1")" "$(rss)"
+name,secs,t0,t1,c0,c1,hz,n,k,rss,k0,k1=sys.argv[1:13]
+secs=float(t1)-float(t0); cpu=(int(c1)-int(c0))/int(hz); kcpu=(int(k1)-int(k0 or k1))/int(hz)
+print(f'{name:<34} {secs:6.0f} s  spawns {int(n):4d} ({int(n)/secs*60:5.2f}/min, children seen {int(k)})  cpu {cpu:6.2f} s ({cpu/secs*100:5.3f} %) + its processes {kcpu:5.2f} s  rss {int(rss)//1024} MB (the whole test shell)')
+" "$1" "$2" "$3" "$t1" "$4" "$c1" "$HZ" "$(count "$3" "$t1")" "$(kids "$3" "$t1")" "$(rss)" "${5:-}" "$k1"
 }
 
 echo "Overherd idle cost: 16 Herdr agents + 2 Claude outside Herdr, sealed offscreen rig"
-t0=$(date +%s.%N); c0=$(ticks); sleep "$IDLE"; phase "idle, panel closed" "$IDLE" "$t0" "$c0"
+t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks); sleep "$IDLE"; phase "idle, panel closed" "$IDLE" "$t0" "$c0" "$k0"
 # Every report flips that pane's state, so each one is a real change: six
 # agents in background workspaces (Herdr's own done: no lookup needed) and
 # the last one, in the workspace Herdr shows (its finishes look the windows up).
@@ -164,19 +165,20 @@ FP=$(H_ api snapshot | python3 -I -c 'import json,sys; print(json.load(sys.stdin
 SHOWN=15; for ((i = 0; i < 16; i++)); do [ "${PANES[$i]}" = "$FP" ] && SHOWN=$i; done
 declare -A cur; for i in 3 4 5 6 7 8; do cur[$i]=working; done; cur[$SHOWN]=${cur[$SHOWN]:-idle}
 ROT=(3 4 5 6 7 8 $SHOWN)
-t0=$(date +%s.%N); c0=$(ticks); n=0
+t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks); n=0
 end=$(( $(date +%s) + CHURN ))
 while [ "$(date +%s)" -lt "$end" ]; do
   i=${ROT[$((n % 7))]}; st=$([ "${cur[$i]}" = working ] && echo idle || echo working); cur[$i]=$st
   H_ pane report-agent --source test --agent claude --state "$st" "${PANES[$i]}" >/dev/null; n=$((n + 1)); sleep 5
 done
 t1=$(date +%s.%N)
-phase "a status change every 5 s ($n)" "$CHURN" "$t0" "$c0"
+phase "a status change every 5 s ($n)" "$CHURN" "$t0" "$c0" "$k0"
 inwin() { awk -v a="$t0" -v b="$t1" '$1 >= a && $1 < b' "$SPAWNS"; }
 echo "  per change ($n real changes): $(inwin | grep -c ' timeout .*overherd-jump where') window lookups, $(inwin | grep -c ' herdr api snapshot') snapshots, $(inwin | grep -c ' omarchy-notification-send') toasts"
 sleep 3
-ipc open >/dev/null; sleep 2
-t0=$(date +%s.%N); c0=$(ticks); sleep "$OPEN"; phase "idle, panel open" "$OPEN" "$t0" "$c0"
+t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks)
+ipc open >/dev/null; sleep 5; phase "the panel opening (first 5 s)" 5 "$t0" "$c0" "$k0"
+t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks); sleep "$OPEN"; phase "idle, panel open" "$OPEN" "$t0" "$c0" "$k0"
 ipc close >/dev/null
 echo "--- what was started during the churn and the panel opening:"
 awk '{ $1=""; sub(/^ /, ""); print }' "$SPAWNS" | sed -E 's/[0-9a-f-]{36}/<id>/g; s/w[0-9A-Za-z]+:p[0-9A-Za-z]+/<pane>/g; s|/[^ ]*/|…/|g' | sort | uniq -c | sort -rn | head -12

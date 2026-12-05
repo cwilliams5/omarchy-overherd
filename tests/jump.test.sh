@@ -47,7 +47,12 @@ term_with_client() { # term_with_client <HERDR_SESSION value or "">
   TERM_PID=$!; PIDS+=("$TERM_PID")
   for ((i = 0; i < 50; i++)); do pgrep -P "$TERM_PID" -x herdr > /dev/null && return; sleep 0.05; done
 }
-J() { env -u HERDR_SOCKET_PATH -u HERDR_SESSION -u HERDR_PANE_ID HOME="$D/home" PATH="$D/bin:$PATH" OVH_CALLS="$CALLS" OVH_FIX="$FIX" "$@" "$ROOT/bin/overherd-jump" "${ARGS[@]}"; }
+# The helper runs sealed: no display, no Hyprland socket, a session bus and
+# runtime folder that lead nowhere. Only the stand-ins answer, so a command
+# without one fails here instead of reaching the desktop.
+mkdir -p "$D/run"
+J() { env -u HERDR_SOCKET_PATH -u HERDR_SESSION -u HERDR_PANE_ID -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY -u QT_QPA_PLATFORMTHEME \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$D/run/no-bus" XDG_RUNTIME_DIR="$D/run" HOME="$D/home" PATH="$D/bin:$PATH" OVH_CALLS="$CALLS" OVH_FIX="$FIX" "$@" "$ROOT/bin/overherd-jump" "${ARGS[@]}"; }
 check() { # check <description> <python condition on r (result) and c (calls)>
   if python3 -I -c "import json,sys; r=json.loads(sys.argv[1] or '{}'); c=open(sys.argv[2]).read().splitlines() if sys.argv[2] else []; sys.exit(0 if ($2) else 1)" "$RESULT" "$CALLS"; then
     echo "PASS $1"; else echo "FAIL $1 (result: $RESULT; calls: $(tr '\n' '|' < "$CALLS"))"; FAILS=$((FAILS + 1)); fi
@@ -142,6 +147,14 @@ ARGS=(where "$S2" "1;reboot"); go
 check "where: a bad pid is refused" "r.get('ok') is False"
 ARGS=(where "$S2"); go OVH_HYPR_FAIL=1
 check "where: hyprctl failing is not-ok, never 'no windows' (the service keeps what it knew)" "r.get('ok') is False and 'clients' not in r"
+# A client pointed at a named session by HERDR_SOCKET_PATH (no --session) is that session's.
+env -u HERDR_SESSION -u HERDR_PANE_ID HOME=$D/home HERDR_SOCKET_PATH="$WORK" bash -c "sleep 600 | '$D/fake/herdr'" > /dev/null 2>&1 & T7=$!; PIDS+=("$T7")
+for ((i = 0; i < 50; i++)); do pgrep -P "$T7" -x herdr > /dev/null && break; sleep 0.05; done
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xf7\",\"pid\":$T7,\"title\":\"x: beta\",\"focusHistoryID\":1}]" > "$FIX"
+ARGS=(where); go
+check "where: a client given a named session's socket (HERDR_SOCKET_PATH) is that session's" "'0xf7' in r.get('clients', {}).get('work', []) and '0xf7' not in r.get('clients', {}).get('', [])"
+pkill -P "$T7" 2>/dev/null; kill "$T7" 2>/dev/null
 # A client of a remote machine isn't the local default session's.
 env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID HOME=$D/home HERDR_SESSION="" bash -c "sleep 600 | '$D/fake/herdr' -- - --remote box" > /dev/null 2>&1 & T6=$!; PIDS+=("$T6")
 for ((i = 0; i < 50; i++)); do pgrep -P "$T6" -x herdr > /dev/null && break; sleep 0.05; done

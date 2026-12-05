@@ -763,7 +763,8 @@ function shallow(o) { var r = {}; for (var k in o) r[k] = o[k]; return r }
 //           takes the windows last looked up.
 // Working -> idle is a finish: marked finished if not in view (Herdr
 // finishes its shown tab's agent as idle when no client is attached, so this
-// covers Herdr too). Can't tell is never "not in view": no mark. A change to
+// covers Herdr too; one finishing idle outside the shown tab was seen in
+// another Herdr window). Can't tell is never "not in view": no mark. A change to
 // blocked, or to Herdr's own done, is a toast. Seen: in view, or Herdr's own
 // done turning idle (Herdr marked it seen). A mark also ends when the agent
 // works again. Returns { raw, unseen, told, pending, toasts: [{ key, status }],
@@ -795,6 +796,9 @@ function step(state, list, facts, looked, now, settings, waitMs) {
     var shown = onScreenOf(a, facts)
     var finish = w.raw === "idle"
     if (finish && shown !== false) continue            // in view, or can't tell
+    // Herdr finishes as idle only what a client shows: one outside the tab we
+    // know as shown is in another Herdr window's tab (each client has its own).
+    if (finish && a.source === "herdr" && a.shown !== true) continue
     if (finish) unseen[k] = true
     if (toastDecision(a, w.status, settings, shown, told[k] === true)) {
       toasts.push({ key: k, status: w.status })
@@ -865,14 +869,19 @@ function builtinAgentsOnBar(text) {
 // Limits sharing a reset time are
 // one bar; the first is the bar, the rest (a model-scoped allowance on the
 // same clock) are ticks on it, as Omarchy's own Agents panel draws them.
-function usageBars(record) {
+function usageBars(record, now) {
   if (!record || record.schemaVersion !== 1 || record.ready !== true || !Array.isArray(record.limits)) return []
   var bars = []
   var byReset = {}
+  var t = typeof now === "number" ? now : Date.now()
   record.limits.slice(0, 8).forEach(function(l) {
     if (!l || typeof l.percent !== "number" || !isFinite(l.percent)) return
     var pct = Math.max(0, Math.min(1, l.percent))
     var reset = typeof l.resetsAt === "string" ? l.resetsAt : ""
+    // Past its reset the limit has started over: 0 until the next update, as
+    // Omarchy's own panel shows it.
+    var at = reset !== "" ? Date.parse(reset) : NaN
+    if (isFinite(at) && at <= t) pct = 0
     var slot = reset !== "" ? byReset[reset] : undefined
     if (slot !== undefined) {
       bars[slot].ticks.push({ label: clean(l.label, 40), percent: pct })

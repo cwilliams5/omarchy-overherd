@@ -11,18 +11,18 @@ the maintainer's work setup.
 ## Status (2026-12-04)
 
 Built, installed on the maintainer's machine for live use, D2 (idle cost)
-measured. D3 strict review: rounds 1-3 fixed (docs/PLAN.md R1-R23, S1-S14,
-T1-T27); round 3 redesigned "seen" into one rule in one place
-(`Model.step`) with the `seenWhen` setting. Next: the rest of round 3's
-test gaps, D2 re-measured, round 4, then release prep.
+measured (re-measured after round 3). D3 strict review: rounds 1-4 fixed
+(docs/PLAN.md R1-R23, S1-S14, T1-T27, U1-U13); round 3 redesigned "seen"
+into one rule (`Model.step`) with the `seenWhen` setting. Next: round 5
+with fresh reviewers, then release prep.
 
 ## What Overherd is
 
 An Omarchy shell plugin: one top-bar icon and one panel that answer **which
 of my coding agents need me right now**, from anywhere on the desktop. The
 icon counts the agents that need you (blocked on a question or a permission,
-or finished and not yet seen) and shows the working ones dimly; a thin ring
-can show the tightest usage limit. The panel lists agents by urgency (title,
+or finished and not yet seen); with nobody waiting, it shows how many are
+working (`showWorking`). The panel lists agents by urgency (title,
 where it runs, the question it's waiting on, model and context use when
 known) with compact usage bars underneath. One click lands you on the agent:
 it focuses the agent in Herdr and raises Herdr's window, or opens one if none
@@ -229,7 +229,11 @@ Omarchy facts behind each answer.
   sessions count (`kind`); a request already read for a wait isn't read
   again (`requestRead`, kept on ClaudeSessions, not per delegate).
 - **Merge** (`Model.mergeAgents`): Herdr's agents, with a Claude session
-  joined by session id (its wait category and request added); Claude
+  joined by session id (its wait category and request added). A Claude or
+  Grok session id no Herdr row has asks the live Herdr sessions for one
+  snapshot, and once more 2 s later, once per id (`askAboutSessions`): a
+  Claude in Herdr that runs `/clear` or `/resume` rewrites its file with the
+  new id at once, and Herdr's report of it sends no event; Claude
   sessions Herdr doesn't know become their own rows, titled by Claude's own
   title from the transcript (never Claude's derived session name, like
   `work-e0`). Sorted by urgency, then by how long each has waited (`since`).
@@ -245,9 +249,8 @@ Omarchy facts behind each answer.
   reads one tail per outside-Herdr session for its title.
 - **`readTranscripts`** (default on; off on a broken file's start-up
   defaults) gates every transcript read: the waiting request, details,
-  titles. Each source (ClaudeSessions, GrokSessions, CodexWindows) gates
-  every transcript read on its own `readTranscripts`, the one place that
-  decides for it; switched off it drops what was read (rows fall back to folder
+  titles. Each source (ClaudeSessions, GrokSessions, CodexWindows) checks
+  its own `readTranscripts` property at every read; switched off it drops what was read (rows fall back to folder
   names and the wait's category), switched on it re-checks the sessions so
   a waiting one gets its request read at once. `showRequests` and the
   `transcripts` details mode refine it (Cody, 2026-12-03: one off switch for
@@ -279,8 +282,13 @@ Omarchy facts behind each answer.
   events, focus changes or a timer (Cody's call). Its answer is kept
   (`whereInfo`): marking a finish waits for a lookup that started after it
   (up to 10 s, then the kept answer decides); seeing an agent later uses the
-  kept answer (a terminal's window keeps its address while it's open, and a
-  stale map can only miss windows). A failed lookup keeps the old answer.
+  kept answer (a terminal's window keeps its address while it's open; a
+  closed window leaves the kept answer, since Hyprland gives its address to
+  the next window). A failed lookup decides nothing: the old answer stays,
+  and it's looked up once more. One lookup is not tied to a finish (Cody,
+  2026-12-04): a window opening while a Herdr agent is marked finished and
+  its session had no Herdr window last time, 1.5 s later (Herdr opened by its
+  own key: its client needs a moment to attach).
   Codex's window and a Herdr agent in a tab Herdr isn't showing need no
   lookup (`Model.needsWindows`). A terminal that keeps several windows in
   one process: Herdr's window is the one with Herdr's own title
@@ -290,11 +298,13 @@ Omarchy facts behind each answer.
   (Herdr's integration for that agent; the README says to install it).
   Codex outside Herdr is known by its window title only (any window can
   pose as one; README).
-- **Finished, not seen, toasts and seen: one place** (`Model.step`, run by
-  every merge). Working -> idle is a finish, marked "finished, not seen" if
-  not in view (Herdr finishes its shown tab's agent as `idle` when no client
-  is attached, so this covers Herdr's agents too; Herdr's own `done` passes
-  through). Can't tell = no mark, never guessed. A change to blocked, or to
+- **Finished, not seen, toasts and seen** (`Model.step`, run by every
+  merge; a jump clears the same two marks at once, `Service.seen`). Working
+  -> idle is a finish, marked "finished, not seen" if not in view (Herdr
+  finishes its shown tab's agent as `idle` when no client is attached, so
+  this covers Herdr's agents too; one finishing idle outside the tab
+  Overherd knows as shown was shown by another Herdr window, since each
+  client has its own tab: not marked; Herdr's own `done` passes through). Can't tell = no mark, never guessed. A change to blocked, or to
   Herdr's own done, is a toast (`Model.toastDecision`: its kind switched on,
   not in view; still can't tell after the facts: sent, better than
   silence). One "finished" toast per agent until it's been seen (`told`: an

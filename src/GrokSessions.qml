@@ -133,7 +133,7 @@ Item {
         if (tail.running) { quiet.restart(); return }
         quiet.stop(); busy.stop()
         if (!alive || dir === "") return
-        tail.command = ["tail", "-c", String(root.eventsTail), "--", dir + "/events.jsonl"]
+        tail.command = ["timeout", "5", "tail", "-c", String(root.eventsTail), "--", dir + "/events.jsonl"]
         tail.running = true
       }
       property Process tail: Process {
@@ -141,7 +141,7 @@ Item {
       }
       function readRequest() {
         if (!root.readTranscripts || !root.readRequests || dir === "" || upd.running) return
-        upd.command = ["tail", "-c", String(root.updatesTail), "--", dir + "/updates.jsonl"]
+        upd.command = ["timeout", "5", "tail", "-c", String(root.updatesTail), "--", dir + "/updates.jsonl"]
         upd.running = true
       }
       property Process upd: Process {

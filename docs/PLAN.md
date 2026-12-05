@@ -119,8 +119,9 @@ service (teardown must be idempotent and cheap).
   present; urgency order. No "suspended" state: an agent Earmark suspends
   has no live process, so Herdr (and Overherd) stop listing it (unverified
   live).
-- [x] B4 Bar widget: needs-you count, working count dim, optional usage
-  ring; plain text everywhere; `Commons.Color`.
+- [x] B4 Bar widget: the needs-you count (the working count when nobody
+  waits); plain text everywhere; `Commons.Color`. (The usage ring planned
+  here wasn't built: the panel's bars cover it.)
 - [x] B5 Panel: NEEDS YOU / WORKING / IDLE (folded) rows; click to jump.
 - [x] B6 Settings file per the `omarchy-plugin` skill's rules.
 - [x] B7 IPC: `focusUrgent` (jump to the most urgent agent) and a panel
@@ -132,11 +133,11 @@ service (teardown must be idempotent and cheap).
   baseline; only when not on screen; one sender; click jumps; settings to
   turn each kind off.
 - [x] C2 Usage bars: whatever limits each record lists (labels vary; a
-  model-scoped allowance on the same clock is a tick), pace, stale marked;
+  model-scoped allowance on the same clock is a tick), stale marked;
   only `ready` records with limits; hide on unknown `schemaVersion`.
 
 ### D. Quality
-
+ (No pace mark: not built.)
 - [x] D1 Offscreen widget and service tests (the `omarchy-plugin` skill's
   `testing.md`), stand-in `herdr` socket and session files.
 - [x] D2 Idle cost measured (2026-12-03). Rig (`tests/measure.sh`, sealed,

@@ -110,8 +110,10 @@ Item {
     var text = Settings.serialize(next, settingsExtra)
     settings = next
     diskText = text
-    // After a failed write, Quickshell skips a save of the same text: start over.
-    if (saveError !== "") { saver.path = ""; saver.path = root.settingsPath }
+    // Quickshell skips a save of the text it last wrote, even if the file
+    // changed since (an outside edit, a failed write): point it afresh.
+    saver.path = ""
+    saver.path = root.settingsPath
     saveError = ""
     saver.setText(text)
     return true
@@ -260,6 +262,8 @@ Item {
   property double whereStarted: 0
   property double whereLooked: 0            // when the last finished lookup started, answered or not
   property bool whereAgain: false
+  property bool whereAnswered: false        // the running lookup answered
+  property bool whereRetried: false         // a failed lookup was looked up again (once)
   function askWhere() { if (owner) whereSoon.restart() }
   Timer { id: whereSoon; interval: 50; onTriggered: root.runWhere() }
   function runWhere() {
@@ -269,6 +273,7 @@ Item {
     grok.sessions.forEach(function(g) { if (Model.isPid(g.pid)) pids[g.pid] = true })
     whereProc.command = ["timeout", "5", jumpPath, "where"].concat(Object.keys(pids).slice(0, 200))
     whereStarted = Date.now()
+    whereAnswered = false
     whereProc.running = true
   }
   Process {
@@ -281,14 +286,21 @@ Item {
         root.whereInfo = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
                            pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
         root.whereOk = true
+        root.whereAnswered = true
       }
     }
     // The exit can be reported before the output has been read: a tick later.
-    onExited: Qt.callLater(function() {
-      root.whereLooked = root.whereStarted
-      mergeSoon.restart()
-      if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
-    })
+    // A failed lookup decides nothing: it's tried once more, and a decision
+    // still unanswered at its time limit takes the kept answer.
+    onExited: {
+      var started = root.whereStarted
+      Qt.callLater(function() {
+        if (root.whereAnswered) { root.whereLooked = started; root.whereRetried = false }
+        else if (!root.whereRetried) { root.whereRetried = true; root.whereAgain = true }
+        mergeSoon.restart()
+        if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
+      })
+    }
   }
 
   // Tests set this (offscreen there's no Hyprland): { windows: [{ address,
@@ -320,9 +332,37 @@ Item {
   Connections {
     target: Hyprland
     function onActiveToplevelChanged() { root.viewChanged() }
-    function onRawEvent(ev) { if (ev && root.viewEvents.indexOf(ev.name) >= 0) root.viewChanged() }
+    function onRawEvent(ev) { if (ev) root.windowEvent(ev.name, ev.data) }
   }
-  onScreenOverrideChanged: viewChanged()
+  // Hyprland's window events (the tests call this directly: offscreen there
+  // are none). Data: the window's address first.
+  function windowEvent(name, data) {
+    var addr = String(data || "").split(",")[0]
+    if (name === "closewindow" && addr !== "") forgetWindow(addressOf({ address: addr }))
+    if (name === "openwindow") windowOpened()
+    if (viewEvents.indexOf(name) >= 0) viewChanged()
+  }
+  // A closed window leaves the kept answer: Hyprland gives its address to
+  // the next window, which mustn't count as the agent's.
+  function forgetWindow(addr) {
+    var c = {}, p = {}, gone = false, k
+    var drop = function(list) { var l = (list || []).filter(function(w) { return w !== addr }); gone = gone || l.length !== (list || []).length; return l }
+    for (k in whereInfo.clients) c[k] = drop(whereInfo.clients[k])
+    for (k in whereInfo.pids) p[k] = { windows: drop(whereInfo.pids[k] && whereInfo.pids[k].windows) }
+    if (gone) whereInfo = { clients: c, pids: p }
+  }
+  // A window opening while a Herdr agent is marked finished and its session
+  // had no Herdr window at the last lookup: Herdr may have just been opened
+  // (by its own key), so look again once its client has attached (Cody,
+  // 2026-12-04). Nothing else looks up on a window event.
+  Timer { id: whereOnOpen; interval: 1500; onTriggered: root.askWhere() }
+  function windowOpened() {
+    if (!owner) return
+    for (var i = 0; i < agents.length; i++) {
+      var a = agents[i]
+      if (a.source === "herdr" && unseen[a.key] && ((whereInfo.clients || {})[a.session || ""] || []).length === 0) { whereOnOpen.restart(); return }
+    }
+  }
   property string seenWhen: settings.seenWhen
   onSeenWhenChanged: viewChanged()
 
@@ -350,6 +390,7 @@ Item {
     var sids = {}
     herdrAgents.forEach(function(a) { if (a.sessionId) sids[a.sessionId] = true })
     if (JSON.stringify(sids) !== JSON.stringify(herdrSids)) herdrSids = sids
+    if (live) askAboutSessions(sids)
     var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles, grok.sessions, codex.windows)
     // Details of Grok and Codex agents Herdr runs come from their own files.
     var gFor = herdrAgents.filter(function(a) { return a.agent === "grok" && a.sessionId }).map(function(a) { return { sessionId: a.sessionId, cwd: a.cwd } })
@@ -394,6 +435,28 @@ Item {
   function find(key) {
     for (var i = 0; i < agents.length; i++) if (agents[i].key === key) return agents[i]
     return null
+  }
+
+  // A Claude or Grok session id no Herdr row has. A Claude in Herdr that ran
+  // /clear or /resume rewrites its file with the new id at once, while
+  // Herdr's report of that id sends no event: ask the live Herdr sessions for
+  // a snapshot, and once more a moment later (the report can land after the
+  // file). Once per id; a session really outside Herdr costs those two.
+  property var sidAsked: ({})
+  Timer { id: sidAgain; interval: 2000; onTriggered: root.snapshotLive() }
+  function askAboutSessions(herdrIds) {
+    var now = {}, fresh = false
+    claude.sessions.concat(grok.sessions).forEach(function(c) {
+      var id = String(c && c.sessionId || "").toLowerCase()
+      if (id === "" || herdrIds[id]) return
+      now[id] = true
+      if (!sidAsked[id]) fresh = true
+    })
+    sidAsked = now
+    if (fresh) { snapshotLive(); sidAgain.restart() }
+  }
+  function snapshotLive() {
+    for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h && h.live) h.requestSnapshot() }
   }
 
   // ========================================================= notifications
@@ -482,9 +545,10 @@ Item {
   // they change. Omarchy's updater runs from that widget; with it off the bar,
   // Overherd runs it on the same cadence (refreshUsage "auto").
   property var usageRecords: ({})           // agent id -> record
+  property bool usageFolderOn: true         // off for a moment: look at the folder again
   FolderListModel {
     id: usageFiles
-    folder: root.owner && root.settings.showUsage === true ? "file://" + root.usageDir : ""
+    folder: root.owner && root.settings.showUsage === true && root.usageFolderOn ? "file://" + root.usageDir : ""
     nameFilters: ["*.json"]
     showDirs: false
   }
@@ -522,14 +586,18 @@ Item {
     interval: 200
     onTriggered: {
       var wanted = root.settings.usageAgents
-      var list = []
+      var list = [], now = Date.now(), next = 0
       Object.keys(root.usageRecords).sort().forEach(function(id) {
         if (Array.isArray(wanted) && wanted.length && wanted.indexOf(id) < 0) return
         var rec = root.usageRecords[id]
-        var bars = Model.usageBars(rec)
+        var bars = Model.usageBars(rec, now)
         if (bars.length) list.push({ agent: id, name: Model.clean(rec.name || id, 30), bars: bars })
+        ;((rec && rec.limits) || []).forEach(function(l) { var at = Date.parse(l && l.resetsAt); if (isFinite(at) && at > now && (!next || at < next)) next = at })
       })
       root.usage = list
+      // Draw again when the next limit resets (one timer, to a known time).
+      if (next) { usageReset.interval = Math.min(next - now + 1000, 86400000); usageReset.restart() }
+      else usageReset.stop()
     }
   }
 
@@ -549,8 +617,9 @@ Item {
     && (settings.refreshUsage === "always" || (settings.refreshUsage === "auto" && !builtinAgentsOnBar))
   // Every 15 minutes, 3 near an account switch (Omarchy's widget's own rule).
   readonly property bool nearLimit: Object.keys(usageRecords).some(function(id) { return Model.nearAccountSwitch(usageRecords[id]) })
+  readonly property int usageEvery: nearLimit ? 180000 : 900000
   Timer {
-    interval: root.nearLimit ? 180000 : 900000
+    interval: root.usageEvery
     repeat: true
     running: root.runUpdater
     onTriggered: root.updateUsage()
@@ -567,7 +636,10 @@ Item {
     updater.command = ["omarchy-agent-usage-update", "--limits-only"].concat(only)
     updater.running = true
   }
-  Process { id: updater }
+  Timer { id: usageReset; onTriggered: usageSoon.restart() }
+  // Omarchy's updater creates the usage folder; a folder watch can't see a
+  // folder appear, so after a run that found none, look again.
+  Process { id: updater; onExited: if (usageFiles.count === 0) { root.usageFolderOn = false; Qt.callLater(function() { root.usageFolderOn = true }) } }
 
   // ================================================================== IPC
   Loader {

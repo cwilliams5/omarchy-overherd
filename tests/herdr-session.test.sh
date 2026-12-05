@@ -30,7 +30,8 @@ for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|H
 # A `herdr` first on PATH that runs the real one, holding a snapshot's reply
 # for 1.5 s while $D/hold exists (a snapshot that read Herdr before a change).
 mkdir -p "$D/bin"; REAL_HERDR=$(command -v herdr)
-printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
+# While $D/badsnap exists, a snapshot has a shape this version doesn't know.
+printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/badsnap" ]; then echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
 chmod +x "$D/bin/herdr"
 CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET" PATH="$D/bin:$PATH")
 clean() { "${CLEANV[@]}" "$@"; }
@@ -144,6 +145,23 @@ H tab focus "$T2" >/dev/null
 expect 5 "a tab switch moves 'shown' from Herdr's tab.focused event, no snapshot" "'$PT' in s['shown'] and '$PNOW' not in s['shown'] and s['snapshots'] == $SN"
 H tab focus "$T1" >/dev/null
 expect 5 "...and back" "'$PNOW' in s['shown'] and '$PT' not in s['shown'] and s['snapshots'] == $SN"
+# A tab switch while a snapshot is out reading Herdr: the older snapshot
+# must not put the old tab back.
+SN=$(snaps)
+touch "$D/hold"
+H tab rename "$T1" renamed >/dev/null                        # a lifecycle event: a snapshot, its reply held
+sleep 0.6
+rm -f "$D/hold"
+H tab focus "$T2" >/dev/null
+expect 8 "a tab switch during a snapshot isn't undone by it (once every snapshot is in)" \
+  "s['snapshots'] >= $SN + 2 and '$PT' in s['shown'] and '$PNOW' not in s['shown']"
+# A snapshot this version doesn't understand keeps the agents it knew.
+N0=$(last_state | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["agents"]))')
+touch "$D/badsnap"
+H tab rename "$T1" again >/dev/null; sleep 2
+NB=$(last_state | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["agents"]))')
+rm -f "$D/badsnap"
+[ "$NB" = "$N0" ] && [ "$N0" -gt 0 ] && echo "PASS a snapshot without an agents list keeps the agents known (not \"no agents\")" || { echo "FAIL a reshaped snapshot: $N0 agents, then $NB"; FAILS=$((FAILS + 1)); }
 
 for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
   SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")

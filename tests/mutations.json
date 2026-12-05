@@ -418,16 +418,6 @@
     ]
   },
   {
-    "name": "s9-retry-skipped",
-    "file": "src/Service.qml",
-    "find": "    if (saveError !== \"\") { saver.path = \"\"; saver.path = root.settingsPath }\n",
-    "replace": "",
-    "why": "after a failed write the next click says saved and writes nothing",
-    "suites": [
-      "widget"
-    ]
-  },
-  {
     "name": "s11-server-is-client",
     "file": "bin/overherd-jump",
     "find": "    if \"server\" in rest:              # `herdr server`, `herdr --session x server`\n        return False\n",
@@ -829,6 +819,246 @@
     "why": "a session starting re-reads every transcript (its folder's delegates are rebuilt) (T16)",
     "suites": [
       "widget"
+    ]
+  },
+  {
+    "name": "u1-unknown-sid-not-asked",
+    "file": "src/Service.qml",
+    "find": "    if (live) askAboutSessions(sids)\n",
+    "replace": "",
+    "why": "a Claude in Herdr after /clear shows twice until a lifecycle event (U1)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "u2-open-no-lookup",
+    "file": "src/Service.qml",
+    "find": "    if (name === \"openwindow\") windowOpened()",
+    "replace": "    if (false) windowOpened()",
+    "why": "Herdr reopened by its own key never clears a mark made while it was closed (U2)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "u3-other-client-tab",
+    "file": "src/Model.js",
+    "find": "    if (finish && a.source === \"herdr\" && a.shown !== true) continue\n",
+    "replace": "",
+    "why": "an agent finishing in another Herdr window's tab is marked (U3)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "u4-closed-window-kept",
+    "file": "src/Service.qml",
+    "find": "    if (name === \"closewindow\" && addr !== \"\") forgetWindow(addressOf({ address: addr }))\n",
+    "replace": "",
+    "why": "a closed window's address, given to a new window, counts as the agent's (U4)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "u5-saver-not-reset",
+    "file": "src/Service.qml",
+    "find": "    saver.path = \"\"\n    saver.path = root.settingsPath\n    saveError = \"\"",
+    "replace": "    saveError = \"\"",
+    "why": "a click writes nothing when its text equals the saver's last write: after a failed write (S9) or an outside edit (U5)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "u6-failed-lookup-decides",
+    "file": "src/Service.qml",
+    "find": "        if (root.whereAnswered) { root.whereLooked = started; root.whereRetried = false }",
+    "replace": "        if (true) { root.whereLooked = started; root.whereRetried = false }",
+    "why": "a failed lookup decides pending finishes from the old map (U6)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m14-not-ok-trusted",
+    "file": "src/Service.qml",
+    "find": "        if (!d || d.ok !== true) return             // failed: the kept answer stands",
+    "replace": "        if (!d) return",
+    "why": "a not-ok lookup empties the kept windows",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m13-where-again-lost",
+    "file": "src/Service.qml",
+    "find": "    if (whereProc.running) { whereAgain = true; return }",
+    "replace": "    if (whereProc.running) return",
+    "why": "a finish during another lookup waits the full time limit",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m15-launch-setting-dropped",
+    "file": "src/Service.qml",
+    "find": "    return Array.isArray(c) && c.length ? [\"env\", \"OVERHERD_LAUNCH=\" + JSON.stringify(c)] : []",
+    "replace": "    return []",
+    "why": "the launchCommand setting is ignored",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m16-jump-title-dropped",
+    "file": "src/Service.qml",
+    "find": ".concat(a.title ? [Model.firstChars(a.title, 24)] : [])",
+    "replace": "",
+    "why": "a jump to a Claude in a shared terminal picks the latest window, not its own",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m41-workspace-switch-ignored",
+    "file": "src/Service.qml",
+    "find": "readonly property var viewEvents: [\"workspacev2\", ",
+    "replace": "readonly property var viewEvents: [",
+    "why": "a workspace switch bringing an agent into view doesn't count as seeing it",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m17-updater-first-run-at-once",
+    "file": "src/Service.qml",
+    "find": "  Timer { interval: 20000; running: root.runUpdater; onTriggered: root.updateUsage() }",
+    "replace": "  Timer { interval: 1; running: root.runUpdater; onTriggered: root.updateUsage() }",
+    "why": "a burst of plugin reloads starts the usage updater each time (T27)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m18-updater-always-3min",
+    "file": "src/Service.qml",
+    "find": "  readonly property int usageEvery: nearLimit ? 180000 : 900000",
+    "replace": "  readonly property int usageEvery: 180000",
+    "why": "the usage updater every 3 min for everyone (T13's wiring)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m33-open-no-snapshot",
+    "file": "src/Service.qml",
+    "find": "    for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h) h.requestSnapshot() }\n    refreshDetails()",
+    "replace": "    refreshDetails()",
+    "why": "opening the panel doesn't refresh Herdr's titles and Earmark's tokens",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m1-blocked-told",
+    "file": "src/Model.js",
+    "find": "      if (w.status === \"done\" || a.source === \"codex\") told[k] = true",
+    "replace": "      told[k] = true",
+    "why": "a second wait on you, not seen in between, sends no toast",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "m2-seen-on-cant-tell",
+    "file": "src/Model.js",
+    "find": "    if (onScreenOf(byKey[k], facts) === true || (lastRaw[k]",
+    "replace": "    if (onScreenOf(byKey[k], facts) !== false || (lastRaw[k]",
+    "why": "can't tell clears a finished mark",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "m6-urgent-ignores-done",
+    "file": "src/Model.js",
+    "find": "(sorted[0].status === \"blocked\" || sorted[0].status === \"done\")",
+    "replace": "sorted[0].status === \"blocked\"",
+    "why": "the urgent key skips finished agents",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "m8-wait-only-over-working",
+    "file": "src/Model.js",
+    "find": "(r.status === \"working\" || r.status === \"idle\" || r.status === \"unknown\")",
+    "replace": "(r.status === \"working\")",
+    "why": "a Claude wait Herdr reads as idle isn't 'needs you'",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "m38-grok-resolved-blocked",
+    "file": "src/Model.js",
+    "find": "    if (t === \"permission_resolved\" || ",
+    "replace": "    if (",
+    "why": "a Grok permission just answered still reads blocked",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "u9-reset-kept",
+    "file": "src/Model.js",
+    "find": "    if (isFinite(at) && at <= t) pct = 0\n",
+    "replace": "",
+    "why": "a limit past its reset keeps its old value (U9)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "u10-slot-narrow",
+    "file": "src/BarWidget.qml",
+    "find": "    slotSize: Style.bar.iconSlot * (labelText !== \"\" ? 2 : 1)\n",
+    "replace": "",
+    "why": "the bar's count spills out of a one-icon slot (U10)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "m22-snapshot-shape",
+    "file": "src/HerdrSession.qml",
+    "find": "    if (!s || !Array.isArray(s.agents)) return false",
+    "replace": "    if (!s) return false",
+    "why": "a reshaped snapshot reads as no agents (T22)",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "m23-tab-during-snapshot",
+    "file": "src/HerdrSession.qml",
+    "find": "    if (snapProc.running) snapAgain = true          // a snapshot out read Herdr before this change\n",
+    "replace": "",
+    "why": "a tab switch during a snapshot is undone by it",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "m28-socket-env-ignored",
+    "file": "bin/overherd-jump",
+    "find": "    if env.get(\"HERDR_SOCKET_PATH\"):\n",
+    "replace": "    if False:\n",
+    "why": "a client pointed at a named session by HERDR_SOCKET_PATH counts as the default's",
+    "suites": [
+      "jump"
     ]
   }
 ]
