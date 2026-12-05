@@ -257,8 +257,8 @@
   {
     "name": "r9-stale-snapshot",
     "file": "src/HerdrSession.qml",
-    "find": "    if (snapProc.running) snapAgain = true\n",
-    "replace": "",
+    "find": "    if (snapProc.running) {\n      snapAgain = true\n",
+    "replace": "    if (false) {\n      snapAgain = true\n",
     "why": "a status change during a snapshot is undone by it",
     "suites": [
       "herdr"
@@ -704,8 +704,8 @@
   {
     "name": "usage-limits-only-dropped",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"omarchy-agent-usage-update\"].concat(only)",
+    "find": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\"].concat(only)",
     "why": "the updater walks every transcript though only limits are shown (S10)",
     "suites": [
       "widget"
@@ -714,8 +714,8 @@
   {
     "name": "usage-agents-not-passed",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"omarchy-agent-usage-update\", \"--limits-only\"]",
+    "find": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"]",
     "why": "usageAgents not passed to the updater (R14)",
     "suites": [
       "widget"
@@ -1067,6 +1067,76 @@
     "find": "    running: root.owner && root.updatePending",
     "replace": "    running: false",
     "why": "after an update the old code runs on with no word to restart the shell (T21)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "v1-fullscreen-self-covered",
+    "file": "src/Model.js",
+    "find": "           covered: w.workspaceHasFullscreen === true && !own }",
+    "replace": "           covered: w.workspaceHasFullscreen === true }",
+    "why": "a fullscreen or maximized agent window counts as covered by itself (V1)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "v1-minimized-shown",
+    "file": "src/Model.js",
+    "find": "           shown: w.workspaceShown === true && w.minimized !== true,",
+    "replace": "           shown: w.workspaceShown === true,",
+    "why": "a minimized window counts as shown (V1)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "v3-view-at-answer",
+    "file": "src/Model.js",
+    "find": "    if (w.visible) { then = shallow(facts || {}); then.visible = w.visible }\n",
+    "replace": "",
+    "why": "a finish judged by what's in view when the lookup answers (V3)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "v4-status-overlay-dropped",
+    "file": "src/HerdrSession.qml",
+    "find": "      if (!later[a.paneId] || later[a.paneId] === a.status) return a",
+    "replace": "      return a",
+    "why": "a snapshot that read Herdr before a status event flips the status back for a moment (V4)",
+    "suites": [
+      "herdr"
+    ]
+  },
+  {
+    "name": "v10-earmark-tails-read",
+    "file": "src/ClaudeSessions.qml",
+    "find": "  function readDetails() { readTails(sessions.filter(function(s) { return !root.detailsSkip[s.sessionId] })) }",
+    "replace": "  function readDetails() { readTails(sessions) }",
+    "why": "a panel opening reads transcripts Earmark's numbers already cover (V10)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "v15-panel-stays-open",
+    "file": "src/BarWidget.qml",
+    "find": "    if (!service || !service.jump(key)) return\n    close()",
+    "replace": "    if (!service || !service.jump(key)) return",
+    "why": "a jump from the panel leaves it open",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "v15-updater-ignores-usage-off",
+    "file": "src/Service.qml",
+    "find": "  readonly property bool runUpdater: owner && settings.showUsage === true\n",
+    "replace": "  readonly property bool runUpdater: owner\n",
+    "why": "Omarchy's updater runs with the usage bars off",
     "suites": [
       "widget"
     ]

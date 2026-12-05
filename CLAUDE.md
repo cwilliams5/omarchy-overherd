@@ -167,8 +167,8 @@ Omarchy facts behind each answer.
 6. **Notifications: `omarchy-notification-send ... --exec <program> <args...>`,
    with `--exec` last and the click command as separate argv words.** Why:
    Omarchy 4.5 takes everything after `--exec` as the command and rejects a
-   single quoted string; two popular plugins pass one string and their
-   toasts never appear.
+   single quoted string; two widely copied plugins in the review pass one
+   string and their toasts never appear.
 7. **Never touch credentials.** Usage comes from Omarchy's records
    (`omarchy-agent-usage-update` writes them; run it on the built-in's
    cadence when it isn't running already). An unknown `schemaVersion` hides
@@ -176,8 +176,9 @@ Omarchy facts behind each answer.
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
 8. **Bounded reads where size grows with use.** Transcripts and logs are
-   read as fixed-size tails (`tail -c`); JSON files are size-checked before
-   they're parsed. No small fixed line limit on Herdr's socket or snapshot
+   read as fixed-size tails (`tail -c`, under `timeout`); JSON files are
+   size-checked before they're parsed (Codex's thread index, a line per
+   thread, is read whole up to 4 MB). No small fixed line limit on Herdr's socket or snapshot
    (they aren't capped at all: local, from Herdr). Why: a full Herdr
    snapshot is already ~40 KB with 15 agents; one plugin's 64 KiB line cap
    silently drops Herdr past that.
@@ -220,7 +221,8 @@ Omarchy facts behind each answer.
   else each Claude transcript's last reply: model, effort, tokens in use).
   Transcripts are read for details only while a panel is open: every
   session once when it opens, then a session again only when its state
-  changes; never on a timer. `tail -c` seeks to the end (measured: 4.6 ms on
+  changes; never on a timer; never for a Herdr Claude whose row shows
+  Earmark's numbers (they win: `detailsSkip`). `tail -c` seeks to the end (measured: 4.6 ms on
   an 86 MB transcript, against 75 ms to read it whole); parsing a 128 KB tail
   takes about 1 ms. With the panel closed, transcripts are read only when a
   session starts waiting (one 256 KB tail, its request) and when a Claude
@@ -273,9 +275,13 @@ Omarchy facts behind each answer.
   view when a window the jump would focus is, and in Herdr, it's in the tab
   Herdr shows (`shown`; Herdr counts its whole shown tab as seen). The
   `seenWhen` setting: `visible` (default) counts the active window and any
-  window on a workspace shown on its monitor, unless a fullscreen window
-  covers it; `focused` only the active window (from Quickshell's Hyprland
-  state: no process). Which windows are an agent's comes from `overherd-jump
+  window on a workspace shown on its monitor, unless another window there is
+  fullscreen or maximized (the fullscreen or maximized window itself counts;
+  a minimized one doesn't); `focused` only the active window (from
+  Quickshell's Hyprland and Wayland toplevel state: no process;
+  `Model.windowRecord`). A decision is judged by what was in view when its
+  event happened, not when the windows come back (a lookup can take
+  seconds). Which windows are an agent's comes from `overherd-jump
   where` (read-only, the jump's own process walk: attached Herdr clients'
   windows by session, each agent pid's windows), run only when a decision
   needs it (an agent finished, or a toast is due) and never on window
@@ -319,7 +325,10 @@ Omarchy facts behind each answer.
   in Omarchy's history for a user away from the machine (Cody). The click
   is `omarchy-shell -q io.github.cwilliams5.overherd.control jump <key>`:
   the service's own jump, so a click counts as seen (a toast for an agent
-  that's gone does nothing). Herdr's own pop-ups may show too while its
+  that's gone does nothing). After `omarchy plugin update` the shell keeps
+  the old compiled QML until it restarts: `Model.VERSION` against
+  manifest.json on disk gives one "restart the shell" notice per shell run
+  (`Registry.firstUpdateNotice`: Registry.js outlives plugin reloads). Herdr's own pop-ups may show too while its
   window is in front (README: turn them off in Herdr). Each carries `--image
   <plugin>/icon.svg` (the tile): Omarchy's card shows a sender's picture only
   from the `image-path` hint, and Qt paints an SVG's `currentColor` black, so

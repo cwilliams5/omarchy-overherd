@@ -256,7 +256,7 @@ Item {
   // decision needs it (an agent finished, or a toast is due), never on window
   // events or a timer. Its answer is kept: marking a finish waits for a fresh
   // one, seeing an agent later uses the kept one (a terminal's window keeps
-  // its address while it's open; a stale map can only miss windows).
+  // its address while it's open; a closed window leaves it: forgetWindow).
   property var whereInfo: ({ clients: {}, pids: {} })
   property bool whereOk: false              // a lookup has answered at least once
   property double whereStarted: 0
@@ -316,9 +316,11 @@ Item {
     } else {
       var active = addressOf(Hyprland.activeToplevel)
       Hyprland.toplevels.values.forEach(function(t) {
-        var addr = root.addressOf(t), ws = t.workspace
+        var addr = root.addressOf(t), ws = t.workspace, wl = t.wayland
         titles[addr] = String(t.title || "")
-        wins.push({ address: addr, active: addr !== "" && addr === active, shown: !!(ws && ws.active), covered: !!(ws && ws.hasFullscreen) })
+        wins.push(Model.windowRecord({ address: addr, active: addr !== "" && addr === active,
+                                       workspaceShown: !!(ws && ws.active), workspaceHasFullscreen: !!(ws && ws.hasFullscreen),
+                                       fullscreen: !!(wl && wl.fullscreen), maximized: !!(wl && wl.maximized), minimized: !!(wl && wl.minimized) }))
       })
     }
     return { visible: Model.visibleWindows(wins, settings.seenWhen), titles: titles, mapped: whereOk,
@@ -387,9 +389,14 @@ Item {
       herdrAgents = herdrAgents.concat(s.agents)
       live = live || s.live
     }
-    var sids = {}
-    herdrAgents.forEach(function(a) { if (a.sessionId) sids[a.sessionId] = true })
+    var sids = {}, earmarked = {}
+    herdrAgents.forEach(function(a) {
+      if (!a.sessionId) return
+      sids[a.sessionId] = true
+      if (Model.earmarkDetails(a.tokens)) earmarked[a.sessionId] = true    // its row shows Earmark's numbers
+    })
     if (JSON.stringify(sids) !== JSON.stringify(herdrSids)) herdrSids = sids
+    if (JSON.stringify(earmarked) !== JSON.stringify(claude.detailsSkip)) claude.detailsSkip = earmarked
     if (live) askAboutSessions(sids)
     var merged = Model.mergeAgents(herdrAgents, claude.sessions, claude.requests, claude.titles, grok.sessions, codex.windows)
     // Details of Grok and Codex agents Herdr runs come from their own files.
@@ -633,7 +640,7 @@ Item {
     var only = Array.isArray(settings.usageAgents) ? settings.usageAgents : []
     // Limits only: they're all the bars show (the full run also walks
     // every transcript for Omarchy's own history view).
-    updater.command = ["omarchy-agent-usage-update", "--limits-only"].concat(only)
+    updater.command = ["timeout", "300", "omarchy-agent-usage-update", "--limits-only"].concat(only)
     updater.running = true
   }
   Timer { id: usageReset; onTriggered: usageSoon.restart() }
@@ -643,8 +650,8 @@ Item {
 
   // ============================================================== updates
   // An update replaces the files, but the shell keeps this (compiled) code
-  // until it restarts: say so once. 10 s later, so a burst of plugin reloads
-  // sends one notice (each reload makes a new copy of this service).
+  // until it restarts: say so once per shell run (Registry.js outlives plugin
+  // reloads), 10 s after a copy of this service starts.
   property string diskVersion: ""
   FileView {
     path: root.owner ? decodeURIComponent(Qt.resolvedUrl("../manifest.json").toString().replace(/^file:\/\//, "")) : ""
@@ -660,8 +667,9 @@ Item {
   Timer {
     interval: 10000
     running: root.owner && root.updatePending
-    onTriggered: Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
-                                "Overherd updated", "Version " + Model.clean(root.diskVersion, 20) + " is installed: run omarchy restart shell to finish."])
+    onTriggered: if (Registry.firstUpdateNotice())
+      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
+                     "Overherd updated", "Version " + Model.clean(root.diskVersion, 20) + " is installed: run omarchy restart shell to finish."])
   }
 
   // ================================================================== IPC

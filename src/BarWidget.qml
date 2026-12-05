@@ -376,7 +376,7 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "AGENT TRANSCRIPTS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle {
               key: "readTranscripts"; label: "Read agent transcripts"
-              description: "Claude's, Codex's and Grok's own session files, only their ends, never on a timer: what a waiting agent asks, titles for agents outside Herdr, model and context on rows. Off: none are read"
+              description: "Claude's, Codex's and Grok's own session files, only their ends, never on a timer: what a waiting agent asks, titles for agents outside Herdr, model and context on rows. Off: no conversation is read (agents' state still is: Claude's session files, Grok's event log, Codex's thread names)"
             }
             SettingToggle {
               key: "showRequests"; label: "Show what a waiting agent asks"

@@ -501,6 +501,17 @@ function visibleWindows(wins, mode) {
   return out
 }
 
+// One window as visibleWindows needs it, from Hyprland's and the Wayland
+// toplevel's state: shown when its workspace is shown on its monitor and it
+// isn't minimized; covered when a fullscreen window shares its workspace and
+// it isn't that window (Hyprland's maximize is a fullscreen mode too).
+function windowRecord(w) {
+  var own = w.fullscreen === true || w.maximized === true
+  return { address: w.address, active: w.active === true,
+           shown: w.workspaceShown === true && w.minimized !== true,
+           covered: w.workspaceHasFullscreen === true && !own }
+}
+
 // Is the agent in view: true, false, or null (can't tell)? One rule for every
 // source: a window the jump would focus is in view, and for a Herdr agent,
 // it's in the tab Herdr shows (`shown`, kept current by Herdr's tab.focused
@@ -787,8 +798,10 @@ function step(state, list, facts, looked, now, settings, waitMs) {
   for (k in raw) {
     var was = lastRaw[k], s = raw[k]
     if (was === undefined || was === s) continue       // new to us, or unchanged
-    if (was === "working" && s === "idle") waiting[k] = { status: "done", raw: s, since: now }
-    else if (s === "blocked" || s === "done") waiting[k] = { status: s, raw: s, since: now }
+    // (What was in view then is kept: the user saw it happen or didn't,
+    // whatever they look at by the time the windows are known.)
+    if (was === "working" && s === "idle") waiting[k] = { status: "done", raw: s, since: now, visible: (facts || {}).visible || {} }
+    else if (s === "blocked" || s === "done") waiting[k] = { status: s, raw: s, since: now, visible: (facts || {}).visible || {} }
   }
   for (k in waiting) {
     var w = waiting[k], a = byKey[k]
@@ -797,7 +810,9 @@ function step(state, list, facts, looked, now, settings, waitMs) {
       if (w.since === now) ask.push(k)
       continue
     }
-    var shown = onScreenOf(a, facts)
+    var then = facts
+    if (w.visible) { then = shallow(facts || {}); then.visible = w.visible }
+    var shown = onScreenOf(a, then)
     var finish = w.raw === "idle"
     if (finish && shown !== false) continue            // in view, or can't tell
     // Herdr finishes as idle only what a client shows: one outside the tab we

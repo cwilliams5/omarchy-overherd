@@ -188,6 +188,9 @@ ShellRoot {
     function setScreenQuiet(json: string): string { svc.screenOverride = json === "" ? null : JSON.parse(json); return "ok" }
     function windowEvent(name: string, data: string): string { svc.windowEvent(name, data); return "ok" }
     function usageEvery(): string { return String(svc.usageEvery) }
+    function diskEmpty(): string { return String(svc.diskText === "" && svc.settingsError === "") }
+    function opened(): string { return String(wl.item.opened) }
+    function tokens(key: string): string { var a = svc.find(key); return a ? JSON.stringify(a.tokens || {}) : "(none)" }
     function barFits(): string { return wl.item.barLabel === "" ? "no label" : String(wl.item.implicitWidth >= 2 * Style.bar.iconSlot) }
     function setSetting(key: string, value: string): string { return svc.saveSetting(key, value) ? "saved" : "refused" }
     function updateUsage(): string { svc.updateUsage(); return "ok" }
@@ -234,6 +237,9 @@ E herdr pane report-metadata "$P1" --source earmark-test --token "earmark_model=
 
 
 state() { ipc io.github.cwilliams5.overherd.control state; }
+# Delete the settings file and wait until the service has read that (a click
+# before then is refused: it looks like an editor saving in place).
+rmsettings() { rm -f "$H/.config/omarchy/overherd.json"; for ((i = 0; i < 50; i++)); do [ "$(ipc test diskEmpty)" = true ] && return; sleep 0.1; done; }
 eventually 15 "the service sees the Herdr agents and the outside Claude session" \
   '[ "$(state | python3 -I -c "import json,sys; c=json.load(sys.stdin)[\"counts\"]; print(c[\"needs\"], c[\"working\"])" 2>/dev/null)" = "2 1" ]'
 grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('grok/')]; print(a[0]['status'] + '|' + a[0]['name'] if a else '(none)')"; }
@@ -274,7 +280,7 @@ eventually 3 "earmark mode: Earmark's still shown, no transcript details" '[ "$(
 ipc test setDetails off >/dev/null
 eventually 3 "off: no details at all" '[ "$(detail_of alpha)" = "" ]'
 ipc test setDetails transcripts >/dev/null
-rm -f "$H/.config/omarchy/overherd.json"
+rmsettings
 
 name_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[1]+'|'+x.split('|')[2] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 5 "outside Herdr: the row takes Claude's own title from the transcript, its folder under it" '[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ]'
@@ -283,7 +289,7 @@ eventually 3 "Herdr names on: a Herdr agent is named by its workspace and tab" '
 [ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ] && pass "...and the Claude outside Herdr keeps its own title" || fail "outside Herdr with Herdr names: $(name_of "touch hello")"
 ipc test toggle herdrNames >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q herdrNames "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done   # the write lands first
-rm -f "$H/.config/omarchy/overherd.json"
+rmsettings
 # Read Claude transcripts off: nothing read at all, and what was read is dropped.
 ipc test toggle readTranscripts >/dev/null
 eventually 3 "transcripts off: the outside row falls back to its folder and the wait's kind" '[ "$(name_of "proj · outside")" = "proj · outside Herdr|Permission prompt" ]'
@@ -294,7 +300,7 @@ sleep 2
 [ "$(grep -c . "$TAILS")" = "$T0" ] && pass "...a panel opening and a fresh wait read no transcript" || fail "transcripts off, but $(( $(grep -c . "$TAILS") - T0 )) tail reads"
 ipc test toggle readTranscripts >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
-rm -f "$H/.config/omarchy/overherd.json"
+rmsettings
 eventually 5 "transcripts back on: read again (title and request)" '[ "$(name_of "touch hello")" = "Fix the hello file|Run: touch hello.txt" ]'
 
 [ "$(ipc test pressKey g)" = settings ] && pass "g opens the settings view" || fail "g: $(ipc test view)"
@@ -358,7 +364,7 @@ eventually 5 "transcripts off: its own window isn't in front, so it's finished a
   '[ "$(claude_status)" = done ] && [ "$(grep -c "finished" "$CALLS")" = $((F0 + 1)) ]'
 ipc test toggle readTranscripts >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
-rm -f "$H/.config/omarchy/overherd.json"
+rmsettings
 # Seen by looking at it, not only by a click (the active and visible windows
 # set by the test; the agent's terminal window is 0xbeef).
 claude_title() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['title'] if a else '(none)')"; }
@@ -392,7 +398,7 @@ set_status busy; sleep 1; set_status idle
 eventually 5 "seen when focused: visible but not focused doesn't count (finished, toasted)" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 3)) ]'
 ipc test setScreen "$AWAY" >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q seenWhen "$H/.config/omarchy/overherd.json" 2>/dev/null && break; sleep 0.1; done
-rm -f "$H/.config/omarchy/overherd.json"
+rmsettings
 eventually 3 "(back to seen when visible, still finished: its window isn't in view)" '[ "$(claude_status)" = done ]'
 sleep 4
 CLICK=$(grep "^omarchy-notification-send .*finished.*jump claude/$SID" "$CALLS" | tail -1 | sed 's/.*--exec //')
@@ -465,12 +471,12 @@ eventually 3 "...and the next click saves for real" 'grep -q "\"notifyDone\": fa
 
 
 # ---- what earlier rounds fixed, and the panel's keys
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 echo '{"usageAgents": ["claude"]}' > "$H/.config/omarchy/overherd.json"
 eventually 3 "(usage narrowed to Claude)" '[ "$(ipc test setting usageAgents)" = "[\"claude\"]" ]'
 ipc test updateUsage >/dev/null
 eventually 3 "Omarchy's usage updater runs for limits only, for the agents shown" 'grep -q "^omarchy-agent-usage-update --limits-only claude\$" "$CALLS"'
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 P0=$(ipc test published); ipc test remerge >/dev/null; ipc test remerge >/dev/null; sleep 0.3
 [ "$(ipc test published)" = "$P0" ] && pass "a merge that changes nothing publishes nothing" || fail "unchanged merges published $(( $(ipc test published) - P0 )) times"
 # The agents view: arrows move the cursor, Enter jumps to the agent under it.
@@ -484,6 +490,7 @@ ipc test move -1 >/dev/null
 J0=$(grep -cE '^(hyprctl dispatch|omarchy-launch)' "$CALLS")
 ipc test move 1 >/dev/null; ipc test enter >/dev/null
 eventually 3 "Enter on an agent jumps to it" '[ "$(grep -cE "^(hyprctl dispatch|omarchy-launch)" "$CALLS")" -gt "$J0" ]'
+[ "$(ipc test opened)" = false ] && pass "...and closes the panel" || fail "the panel stayed open after a jump"
 # The settings view: arrows move through the settings, Enter toggles or steps a choice.
 ipc test open >/dev/null; sleep 0.3
 ipc test pressKey g >/dev/null
@@ -505,7 +512,7 @@ eventually 3 "...Enter goes round (Focused -> Visible)" '[ "$(ipc test setting s
 eventually 3 "clicking a settings toggle saves the other value" '[ "$(ipc test setting notifyBlocked)" = false ]'
 ipc test clickToggle notifyBlocked >/dev/null
 eventually 3 "...and back" '[ "$(ipc test setting notifyBlocked)" = true ]'
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 ipc test pressEscape >/dev/null
 # A Claude session starting while the panel is open: only it is read, not
 # every session again (its folder's delegates are all rebuilt).
@@ -565,7 +572,32 @@ E herdr pane report-agent-session --source herdr:claude --agent claude --seq "$(
 sleep 0.5
 eventually 4 "after /clear (a new session id, no Herdr event): still one row" '[ "$(agent_status "claude/$SID7")" = "(none)" ] && [ "$(agent_status "default/$P6")" = idle ]' \
   || echo "  (rows: $(ipc io.github.cwilliams5.overherd.control state | python3 -I -c "import json,sys; print([a['key']+'='+a['status'] for a in json.load(sys.stdin)['agents']])"); Herdr has: $(E herdr api snapshot | python3 -I -c "import json,sys; print([(a['pane_id'], (a.get('agent_session') or {}).get('value')) for a in json.load(sys.stdin)['result']['snapshot']['agents']])"); new id $SID7)"
+# Earmark's numbers on a Herdr Claude win: opening the panel reads no transcript for it.
+E herdr pane report-metadata "$P6" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_ctx_1=40% >/dev/null
+ipc test open >/dev/null; sleep 1; ipc test close >/dev/null              # (a snapshot brings Earmark's tokens)
+eventually 5 "(Earmark's numbers on that Herdr Claude)" 'ipc test tokens "default/$P6" | grep -q "40%"'
+sleep 1; T6=$(grep -c -- "-c 131072 .*$SID7" "$TAILS")
+ipc test open >/dev/null; sleep 1.5; ipc test close >/dev/null
+[ "$(grep -c -- "-c 131072 .*$SID7" "$TAILS")" = "$T6" ] && pass "a panel opening reads no transcript where Earmark's numbers win" || fail "a transcript read for a session Earmark covers"
 rm -f "$H/.claude/sessions/$CP6.json"; kill "$CP6" 2>/dev/null
+# A Grok outside Herdr finishing while you're away: finished, not seen, toasted.
+# (A second Grok: the first is Herdr's row by now.)
+sleep 600 > /dev/null 2>&1 < /dev/null & GPID2=$!; PIDS+=("$GPID2")
+GSID2=$(cat /proc/sys/kernel/random/uuid)
+GDIR2="$H/.grok/sessions/%2Fhome%2Fu%2Fg2/$GSID2"; mkdir -p "$GDIR2"
+printf '%s\n' '{"type":"turn_started"}' '{"type":"turn_ended","outcome":"completed"}' > "$GDIR2/events.jsonl"
+echo "[{\"session_id\":\"$GSID\",\"pid\":$GPID,\"pid_start\":$(awk '{sub(/.*\) /, ""); print $20}' /proc/$GPID/stat),\"cwd\":\"/home/u/gproj\",\"opened_at\":\"x\"},{\"session_id\":\"$GSID2\",\"pid\":$GPID2,\"pid_start\":$(awk '{sub(/.*\) /, ""); print $20}' /proc/$GPID2/stat),\"cwd\":\"/home/u/g2\",\"opened_at\":\"x\"}]" > "$H/.grok/active_sessions.json"
+ipc test setScreen "$AWAY" >/dev/null
+eventually 8 "(a second Grok outside Herdr, idle)" '[ "$(agent_status "grok/$GSID2")" = idle ]'
+G0=$(grep -c "finished" "$CALLS")
+printf '%s\n' '{"type":"turn_started"}' >> "$GDIR2/events.jsonl"
+eventually 8 "(it works)" '[ "$(agent_status "grok/$GSID2")" = working ]'
+printf '%s\n' '{"type":"turn_ended","outcome":"completed"}' >> "$GDIR2/events.jsonl"
+eventually 10 "a Grok outside Herdr finishing while you're away: finished, toasted" '[ "$(agent_status "grok/$GSID2")" = done ] && [ "$(grep -c finished "$CALLS")" -gt "$G0" ]'
+# Usage bars off: Omarchy's updater isn't run either.
+ipc test toggle showUsage >/dev/null
+eventually 3 "usage bars off: the usage updater doesn't run" '[ "$(ipc test runUpdater)" = false ]'
+rmsettings
 # A closed window leaves the kept answer: its address given to a new window
 # isn't the agent's.
 ipc test setScreen "$LOOK" >/dev/null; sleep 0.5; ipc test setScreen "$AWAY" >/dev/null
@@ -608,21 +640,21 @@ eventually 8 "a finish during another's slow lookup is looked up next, not left 
 rm -f "$D/slowwhere"
 rm -f "$H/.claude/sessions/$NP.json"; kill "$NP" 2>/dev/null
 # A settings click after an outside edit back to an earlier text still writes.
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 ipc test toggle notifyDone >/dev/null
 eventually 3 "(notifyDone off, written)" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 echo '{}' > "$H/.config/omarchy/overherd.json"
 eventually 3 "(an outside edit puts it back on)" '[ "$(ipc test setting notifyDone)" = true ]'
 ipc test toggle notifyDone >/dev/null
 eventually 3 "the same click again writes it (the saver's last text is no reason to skip)" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 # The launch command setting reaches the jump (no Herdr window open).
 echo '{"launchCommand": ["myterm", "herdr"]}' > "$H/.config/omarchy/overherd.json"
 eventually 3 "(launch command set)" '[ "$(ipc test setting launchCommand)" = "[\"myterm\",\"herdr\"]" ]'
 ROWS=$(ipc test rows); HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.endswith('|alpha')][0])" "$ROWS" 2>/dev/null)
 [ -n "$HIDX" ] && ipc test tapRow "$HIDX" >/dev/null
 eventually 5 "a jump with no Herdr window open launches with the launch command setting" 'grep -q "^myterm herdr" "$CALLS"'
-rm -f "$H/.config/omarchy/overherd.json"; sleep 1
+rmsettings
 # Herdr reopened by its own key after an agent finished with it closed: the
 # window opening looks again, so looking at it clears the mark.
 E herdr workspace create --cwd "$H" --label seenws >/dev/null

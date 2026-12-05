@@ -366,6 +366,11 @@ t('in view: visible windows, or only the focused one', () => {
   assert.deepEqual(plain(M.visibleWindows(wins, 'focused')), { '0xa': true }, 'focused: only the active one');
   assert.deepEqual(plain(M.visibleWindows([{ address: '0xe', active: true, shown: true, covered: true }], 'visible')), { '0xe': true }, 'the fullscreen window itself, active');
   assert.deepEqual(plain(M.visibleWindows(null, 'visible')), {});
+  const rec = (o) => M.windowRecord({ address: '0xa', active: false, workspaceShown: true, workspaceHasFullscreen: false, ...o });
+  assert.deepEqual(plain(M.visibleWindows([rec({ workspaceHasFullscreen: true, fullscreen: true })], 'visible')), { '0xa': true }, 'the fullscreen window itself, on a monitor not focused: visible');
+  assert.deepEqual(plain(M.visibleWindows([rec({ workspaceHasFullscreen: true, maximized: true })], 'visible')), { '0xa': true }, "...maximized too (Hyprland's maximize is a fullscreen mode)");
+  assert.deepEqual(plain(M.visibleWindows([rec({ workspaceHasFullscreen: true })], 'visible')), {}, 'another window under it: covered');
+  assert.deepEqual(plain(M.visibleWindows([rec({ minimized: true })], 'visible')), {}, 'minimized: not shown');
 });
 
 t("Herdr's window title, and whole characters", () => {
@@ -436,7 +441,7 @@ t('one step: finished, told, waiting for the windows, seen', () => {
   const S0 = { raw: { c: 'working' }, unseen: {}, told: {}, pending: {} };
   // A finish waits for a lookup that started after it.
   let r = M.step(S0, [c('idle')], away, 900, 1000, on);
-  assert.deepEqual(plain(r.pending), { c: { status: 'done', raw: 'idle', since: 1000 } }, 'a finish waits for fresh windows');
+  assert.deepEqual(plain(r.pending), { c: { status: 'done', raw: 'idle', since: 1000, visible: { '0xz': true } } }, 'a finish waits for fresh windows (keeping what was in view then)');
   assert.deepEqual(plain(r.ask), ['c'], '...and asks for them once');
   assert.deepEqual(plain(r.unseen), {}); assert.deepEqual(plain(r.toasts), []);
   let r2 = M.step(r, [c('idle')], away, 900, 1500, on);
@@ -473,9 +478,10 @@ t('one step: finished, told, waiting for the windows, seen', () => {
   assert.deepEqual(plain(v.pending), {}); assert.deepEqual(plain(v.unseen), {});
   // Needs you: toasted unless in view; no mark.
   const b = M.step({ raw: { c: 'working' } }, [c('blocked')], away, 900, 1000, on);
-  assert.deepEqual(plain(b.pending.c), { status: 'blocked', raw: 'blocked', since: 1000 });
+  assert.deepEqual(plain(b.pending.c), { status: 'blocked', raw: 'blocked', since: 1000, visible: { '0xz': true } });
   assert.deepEqual(plain(M.step(b, [c('blocked')], away, 1050, 1100, on).toasts), [{ key: 'c', status: 'blocked' }]);
-  assert.deepEqual(plain(M.step(b, [c('blocked')], looking, 1050, 1100, on).toasts), [], 'needs you, in view: no toast');
+  const bl = M.step({ raw: { c: 'working' } }, [c('blocked')], looking, 900, 1000, on);
+  assert.deepEqual(plain(M.step(bl, [c('blocked')], looking, 1050, 1100, on).toasts), [], 'needs you, in view as it happened: no toast');
   assert.deepEqual(plain(M.step(b, [c('blocked')], { ...away, pids: {} }, 1050, 1100, on).toasts), [{ key: 'c', status: 'blocked' }], "needs you, can't tell: told anyway");
   // Herdr: its own done needs no windows (not in the shown tab); a finish in
   // the shown tab with no client attached is derived.
@@ -515,6 +521,15 @@ t('one step: finished, told, waiting for the windows, seen', () => {
   const keep = M.step({ raw: { c: 'idle' }, unseen: { c: true }, told: { c: true } }, [c('idle')], two, 0, 5000, on);
   assert.deepEqual(plain(keep.unseen), { c: true }, "one terminal's windows, none showing its title, one in view: can't tell, still finished");
   assert.deepEqual(plain(keep.told), { c: true });
+  // Judged by what was in view when it finished, not when the windows came back.
+  let seenThen = M.step({ raw: { c: 'working' } }, [c('idle')], looking, 900, 1000, on);
+  seenThen = M.step(seenThen, [c('idle')], away, 1050, 3500, on);
+  assert.deepEqual(plain(seenThen.unseen), {}, 'in view as it finished, looked away before the lookup answered: no mark');
+  assert.deepEqual(plain(seenThen.toasts), []);
+  let awayThen = M.step({ raw: { c: 'working' } }, [c('idle')], away, 900, 1000, on);
+  awayThen = M.step(awayThen, [c('idle')], looking, 1050, 3500, on);
+  assert.deepEqual(plain(awayThen.toasts), [{ key: 'c', status: 'done' }], 'away as it finished: toasted, though looking by the time the windows came back');
+  assert.deepEqual(plain(awayThen.unseen), {}, '...and seen at once, since it is in view now');
   // New agents make no news; gone agents take their marks with them.
   const fresh = M.step({ raw: {} }, [c('blocked'), x('blocked')], away, 10, 1, on);   // (a lookup already in: nothing would wait)
   assert.deepEqual(plain(fresh.toasts), [], 'new to us: no toast for what was already so');

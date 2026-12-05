@@ -119,7 +119,15 @@ Item {
     // reshaped it?). Keep what was known and retry, rather than show no agents.
     if (!s || !Array.isArray(s.agents)) return false
     snapBackoff.delay = 500
-    agents = Model.herdrAgents(s, sessionName)
+    var later = statusDuringSnap
+    statusDuringSnap = ({})
+    agents = Model.herdrAgents(s, sessionName).map(function(a) {
+      if (!later[a.paneId] || later[a.paneId] === a.status) return a
+      var r = {}
+      for (var k in a) r[k] = a[k]
+      r.status = later[a.paneId]
+      return r
+    })
     snapshots++
     live = life.connected
     setPanes(agents.map(function(a) { return a.paneId }))
@@ -189,10 +197,19 @@ Item {
     if (changed) { agents = list; agentsUpdated() }
   }
 
+  // Status events that landed while a snapshot was out (pane -> status): the
+  // snapshot read Herdr before them, so they're laid over its result.
+  property var statusDuringSnap: ({})
   function applyStatus(ev) {
     // A snapshot already running read Herdr before this change: take another
-    // once it lands, or it would put the old status back.
-    if (snapProc.running) snapAgain = true
+    // once it lands, and until then keep this status over its result.
+    if (snapProc.running) {
+      snapAgain = true
+      var d = {}
+      for (var p in statusDuringSnap) d[p] = statusDuringSnap[p]
+      d[ev.paneId] = ev.status
+      statusDuringSnap = d
+    }
     var changed = false
     var list = agents.map(function(a) {
       if (a.paneId !== ev.paneId || a.status === ev.status) return a

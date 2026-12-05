@@ -157,7 +157,9 @@ service (teardown must be idempotent and cheap).
   tabs need none), 0 snapshots, 7 toasts, 0.06-0.08 s CPU. Live (S7, before
   round 3, 10 min, ~12 agents): 15 Overherd processes (5 lookups, 7
   snapshots, 2 updater runs, 1 session list) against 970 from the other
-  plugins on that bar.
+  plugins on that bar. Round 4's fit reviewer, live, 10 min, 9 agents (the
+  installed shell still ran the code before round 3): 2 Overherd processes
+  against about 315.
 - [ ] D3 Strict review (the `strict-review` skill) until clean; mutation
   checks. Round 1 fixed 2026-12-03 (49c0f21, 6938ae3): mutation kill rate
   19 of 31 before, 44 of 44 after (`node tests/mutate.js`; one equivalent

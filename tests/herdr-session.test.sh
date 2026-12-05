@@ -122,9 +122,18 @@ touch "$D/hold"
 H workspace create --cwd "$ET" --label delta >/dev/null      # a lifecycle event: a snapshot, its reply held
 sleep 0.6                                                    # it has read Herdr (still working) and holds
 rm -f "$D/hold"                                              # (later snapshots answer at once)
+LB=$(grep -c . "$LOG")
 H pane report-agent --source test --agent claude --state blocked "$PNOW" >/dev/null
 expect 8 "a status change during a snapshot isn't undone by it (once every snapshot is in)" \
   "s['snapshots'] >= $SN + 2 and any(x.startswith('$PNOW=blocked') for x in a)"
+if tail -n +$((LB + 1)) "$LOG" | grep -o 'STATE {.*}' | sed 's/^STATE //' | python3 -I -c '
+import json, sys
+p = sys.argv[1]; seen = False
+for line in sys.stdin:
+    a = json.loads(line)["agents"]
+    if any(x.startswith(p + "=blocked") for x in a): seen = True
+    elif seen and any(x.startswith(p + "=working") for x in a): sys.exit(1)
+' "$PNOW"; then echo "PASS ...and never flips back for a moment (a second needs-you toast)"; else echo "FAIL the old snapshot flipped the status back before the next one"; FAILS=$((FAILS + 1)); fi
 
 # Which tab Herdr shows comes from its tab.focused events, with no snapshot
 # (a snapshot per tab switch was the cost).

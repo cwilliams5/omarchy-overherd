@@ -22,6 +22,7 @@ Item {
   property bool readTranscripts: true
   property bool readRequests: true         // read the waiting request from transcripts
   property bool detailsWanted: false       // a panel is open: re-read a session's details when its state changes
+  property var detailsSkip: ({})            // session id -> true: its Herdr row shows Earmark's numbers (they win)
 
   property var sessions: []                // Model.claudeSession records
   property var requests: ({})              // session id -> request text
@@ -109,7 +110,7 @@ Item {
   // "transcripts" mode, else only the titles of sessions outside Herdr),
   // one bounded read at a time.
   property var detailQueue: []
-  function readDetails() { readTails(sessions) }
+  function readDetails() { readTails(sessions.filter(function(s) { return !root.detailsSkip[s.sessionId] })) }
   function readTitlesFor(sids) {
     readTails(sessions.filter(function(s) { return (sids || []).indexOf(s.sessionId) >= 0 }))
   }
@@ -125,7 +126,7 @@ Item {
     nextDetail()
   }
   function readDetailsFor(s) {               // one session whose state just changed
-    if (detailsWanted && s) readTails([s])
+    if (detailsWanted && s && !detailsSkip[s.sessionId]) readTails([s])
   }
   function nextDetail() {
     if (detailProc.running || detailQueue.length === 0) return

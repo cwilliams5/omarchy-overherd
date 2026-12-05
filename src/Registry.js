@@ -22,3 +22,12 @@ function release(svc) {
 function current() {
   return alive(owner) ? owner : null
 }
+
+// The "restart the shell" notice, once per shell run (every plugin reload
+// makes a new service; this module outlives them). True the first time.
+var updateNoticed = false
+function firstUpdateNotice() {
+  if (updateNoticed) return false
+  updateNoticed = true
+  return true
+}
