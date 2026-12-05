@@ -311,16 +311,133 @@ session woken by background jobs toasted on every wake).
   snapshots gone; `told` and `pendingToasts` added for the one-toast rule
   and decision-time toasts). S7 (live cost of `where`) waits on a shell
   restart.
-#### Round 3 (2026-12-04): collected, not yet recorded or fixed
+#### Round 3 findings (2026-12-04, `~/Work/overherd-review/overherd-review3-{safety,fit}.md`)
 
-Reports: `~/Work/overherd-review/overherd-review3-{safety,fit}.md`,
-harnesses in `~/Work/overherd-review/round3-harness/` (README.txt). Both
-agree on one high: "seen" only counts within 3 s of a `where` lookup, so a
-finished agent the user returns to by Alt-Tab stays done and `told` never
-clears; a toast click never reaches `Service.jump()`. Next session: record
-T1..Tn here, verify, fix (see the reports' suggested fix: freshness gates
-only setting finished; clearing uses the last-known windows and Herdr's
-focus-event payloads), then round 4.
+Harnesses in `~/Work/overherd-review/round3-harness/` (README.txt). Verified
+by me where marked: T1 re-run on the current code (`seen.test.sh`: looking
+at A's window 4 s and 10 s later leaves it done; its second finish sends no
+toast; also 2 title tails for 2 finishes, T14).
+
+**The "seen" area: third round running (round 1 redesigned it, round 2
+slimmed it, round 3's high is here). The skill says stop patching: the
+redesign below waits on Cody before it's built.**
+- [ ] T1 (high) "Seen" only counts within 3 s of a `where` lookup: an agent
+  you go back to by Alt-Tab, a click on its window or Herdr's key stays done,
+  and `told` never clears, so its later "finished" toasts stop (fit F1,
+  safety H1). Verified (above).
+- [ ] T2 (high, with T1) A toast click runs `bin/overherd-jump` directly
+  (`--exec`), never `Service.jump()`, so it isn't a "seen" (safety H1).
+  Verified by reading (Service.qml `notify` / `jump`).
+- [ ] T3 (medium) "On screen" means focused, not visible: Herdr tiled
+  beside the browser or on a second monitor gets toasts and marks Herdr
+  itself counts as seen (fit F2). Cody: visible counts (2026-12-04), and
+  maybe a setting Focused | Visible.
+- [ ] T4 (medium) A `where` slower than ~1.5 s drops the finish: no mark, no
+  toast (safety M2; the reviewer's suite flaked on it under load). Read.
+- [ ] T5 (medium) A failing `hyprctl` makes `where` answer ok with empty
+  window lists, read as a confident "Herdr not in front" (safety M4).
+  Verified by reading (`clients()` returns `[]`).
+- [ ] T6 (medium) Shared terminal: the workspace label as a substring of any
+  sibling window's title counts as Herdr's window (safety M5; `pick()` in
+  the jump too). Read; not reachable on this machine (Herdr's terminal has
+  its own process).
+- [ ] T7 (low) Facts reused for 3 s can carry Herdr's old tab (safety L6).
+- [ ] T8 (low) Herdr's own `done` still runs `where` (and a snapshot), though
+  the answer can't change the decision (fit F7).
+- [ ] T9 (low) A life-socket reconnect forgets the session's finished marks
+  (safety L8).
+- [ ] D1 (design) "Seen" decided twice by different rules (`deriveDone` and
+  the `told` block); two waiting queues, three constants (fit D1).
+
+Proposed redesign (for Cody). The rule, in one sentence: **an agent is seen
+when you're at the machine and its window is in view (in Herdr: and its tab
+is the one Herdr shows); seeing clears "finished" and "told" together, in
+one place.**
+- In view, from Quickshell's Hyprland data (no process): `visible` = the
+  active window, or a window on a workspace shown on its monitor with no
+  fullscreen window over it; `focused` = the active window only. A setting
+  (Cody's idea), default `visible` (matches Herdr's own "seen").
+- At the machine: Quickshell's `IdleMonitor` (the compositor says "no input
+  for N s"; no process, no timer of ours). While idle nothing is in view, so
+  a finish is marked and toasted and waits in Omarchy's history. This fixes
+  walking away for both settings (focused has the same hole today).
+- An agent's windows: the map from `where`, kept between lookups. Marking a
+  finish still looks it up (Cody's lean call). Clearing uses the kept map:
+  a terminal's window address doesn't change while it's open, and a stale
+  map can only miss windows. A finish waits for the lookup's own answer
+  (T4); a failed lookup falls back to the kept map; no map = drop.
+- The one gap: a window opened after the last lookup (Herdr closed, the
+  agent finished, Herdr reopened by its key). Proposal: one lookup when a
+  window the map doesn't know comes into view while something is marked
+  (once per window). The only lookup not tied to a finish: Cody's call.
+- Herdr's shown tab from `tab.focused` events (Herdr sends one, with the
+  tab id, on every tab, workspace or pane focus change; free). Replaces the
+  snapshot at decision time (`refreshShownFocus`, `focusFresh`, T7, T8).
+- One `seen(key)`, run when the active window, a workspace, Herdr's tab or
+  idle changes, on a jump, and on Herdr's own done turning idle. Replaces the
+  `told` block and `jumped`; one "waiting for facts" queue (D1).
+- A toast's click goes through the service: `--exec omarchy-shell -q
+  io.github.cwilliams5.overherd.control jump <key>` (T2). An agent that's
+  gone by then: the click does nothing.
+- Removes: `freshMs` on clearing, `focusFresh`/`snapAt` checks,
+  `refreshShownFocus`, `jumped`, one queue, the `told` block. Adds:
+  `IdleMonitor`, `tab.focused` handling, the visible check, the new-window
+  lookup, one setting.
+
+**Outside that area (fix now):**
+- [ ] T10 (medium) A Codex-shaped title flipping blocked/working sends a
+  toast per flip, with a page-chosen headline (safety M3). Read. Fix: one
+  needs-you toast per Codex row until its window has been active.
+- [ ] T11 (medium) `measure.sh`'s churn makes 3 real changes (parity), and
+  D2's "0 processes per change" predates `where` (fit F3). Verified.
+- [ ] T12 (medium) README: "on a window a Codex process runs in" is false
+  (fit F4, safety). Verified.
+- [ ] T13 (low) The usage updater goes to 3 min near a limit for a single
+  account; the built-in does only with 2+ accounts (fit F5). Verified
+  against `agents/Main.qml:128-149`.
+- [ ] T14 (low) A 128 KB title tail on every finish of a Claude outside
+  Herdr, title known or not (fit F6). Verified.
+- [ ] T15 (low) CodexWindows recomputes on every window's title change once
+  Codex has run (fit F8, safety nit).
+- [ ] T16 (low) A Claude session starting or exiting rebuilds every
+  ClaudeSessions delegate; with a panel open, every tail is read again (fit
+  F9).
+- [ ] T17 (low) A pane-set change takes two snapshots; the header says one
+  (fit F10).
+- [ ] T18 (low) Settings keys named like `constructor` count as known (fit
+  F11). Verified (`k in DEFAULTS`).
+- [ ] T19 (low) A deleted usage record keeps its bars until a restart (fit
+  F12).
+- [ ] T20 (low) A remote Herdr client (`--remote`) counts as the local
+  default session's (fit F13).
+- [ ] T21 (low) After an update the old QML runs against the new helper,
+  silently (fit F14): a version handshake or a "restart the shell" notice.
+- [ ] T22 (low) The snapshot's shape and protocol aren't checked: a
+  reshaped Herdr reads as "No agents running" (fit F15).
+- [ ] T23 (low) Herdr agents' titles in toasts come from the last snapshot
+  (fit F16): README line.
+- [ ] T24 (low) Two settings saved in one tick lose the first (fit F17;
+  reviewer 3 of 3).
+- [ ] T25 (low) After a Herdr crash and restart, status events wait out the
+  old backoff (safety L7).
+- [ ] T26 (low) A broken settings file at start-up turns both toasts off and
+  doesn't say so (safety L9).
+- [ ] T27 (low) Reload bursts can start several usage updaters (safety L10).
+- [ ] Nits: `launchCommand` can pass Omarchy's 4096-character word limit;
+  `slice(0, 24)` can split a surrogate pair; Claude's `shell` status maps to
+  idle (document it); dead `focused` field and `updated` signal; stale
+  comments (10 s wait, "about 2 minutes", "markup escaped"); the plugin ships
+  `branding/alternatives/` and `spikes/` (about 5 MB); "Herdr isn't
+  connected" shown to non-Herdr users; the `i` key shown nowhere; README
+  Known limits should name Grok's integration too; "Why another?"
+  overstates (fit D2-D6).
+- [ ] Tests: the fit reviewer's 20 surviving mutants
+  (`round3-harness/my-mutations.json`) into `tests/mutations.json` with
+  tests that kill them (keyboard and toggles, R14/R19/S2/S10 cost paths, the
+  toast fallback, the jump's own HERDR_* stripping); the widget harness's
+  XDG_CONFIG_HOME = HOME/.config hides the shell.json path; CodexWindows
+  never instantiates in any suite; widget/measure don't unset GROK_HOME /
+  CODEX_HOME.
 
 - Accepted: a Herdr client detached inside a terminal that stays open still
   counts as Herdr's window until the next decision's lookup (safety L2); a
