@@ -516,6 +516,9 @@ P4=$(E herdr pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)
 E herdr pane report-agent --source test --agent grok --state idle "$P4" >/dev/null
 E herdr pane report-agent-session --source herdr:grok --agent grok --agent-session-id "$GSID" "$P4" >/dev/null   # (kept only from the integration's own source)
 eventually 8 "a Grok Herdr reports by session id is Herdr's row, not a second one" '[ "$(grok_row)" = "(none)" ] && [ "$(agent_status "default/$P4")" = idle ]'
+sleep 1; G0=$(grep -c -- "-c 8192 .*$GSID" "$TAILS")
+printf '%s\n' '{"type":"turn_started"}' >> "$GDIR/events.jsonl"; sleep 3.5
+[ "$(grep -c -- "-c 8192 .*$GSID" "$TAILS")" = "$G0" ] && pass "...and its own event log is no longer read (Herdr's row covers it)" || fail "a Grok Herdr covers still had its event log read"
 # A named Herdr session started later is found (its folder appears), no panel opened.
 "${ENVV[@]}" herdr --session work server >> "$D/server-work.log" 2>&1 &
 PIDS+=("$!")

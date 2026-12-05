@@ -160,8 +160,10 @@ t0=$(date +%s.%N); c0=$(ticks); sleep "$IDLE"; phase "idle, panel closed" "$IDLE
 # Every report flips that pane's state, so each one is a real change: six
 # agents in background workspaces (Herdr's own done: no lookup needed) and
 # the last one, in the workspace Herdr shows (its finishes look the windows up).
-declare -A cur; for i in 3 4 5 6 7 8; do cur[$i]=working; done; cur[15]=idle
-ROT=(3 4 5 6 7 8 15)
+FP=$(H_ api snapshot | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["snapshot"]["focused_pane_id"])')
+SHOWN=15; for ((i = 0; i < 16; i++)); do [ "${PANES[$i]}" = "$FP" ] && SHOWN=$i; done
+declare -A cur; for i in 3 4 5 6 7 8; do cur[$i]=working; done; cur[$SHOWN]=${cur[$SHOWN]:-idle}
+ROT=(3 4 5 6 7 8 $SHOWN)
 t0=$(date +%s.%N); c0=$(ticks); n=0
 end=$(( $(date +%s) + CHURN ))
 while [ "$(date +%s)" -lt "$end" ]; do
