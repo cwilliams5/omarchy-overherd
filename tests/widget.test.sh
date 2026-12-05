@@ -92,7 +92,11 @@ done
 printf '#!/bin/sh\nif [ "$1" = clients ]; then echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1}]"; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$$" "$CALLS" > "$D/bin/hyprctl"
 # timeout: logged (it runs `overherd-jump where` and Herdr snapshots), then the real one.
 WHERES=$D/timeouts.txt; : > "$WHERES"
-printf '#!/bin/sh\necho "timeout $*" >> "%s"\nexec /usr/bin/timeout "$@"\n' "$WHERES" > "$D/bin/timeout"
+# While $D/slowwhere exists, `where` answers 2.5 s late (a loaded machine).
+printf '#!/bin/sh\necho "timeout $*" >> "%s"\ncase "$*" in *" where"*) [ -f "%s/slowwhere" ] && sleep 2.5 ;; esac\nexec /usr/bin/timeout "$@"\n' "$WHERES" "$D" > "$D/bin/timeout"
+# omarchy-shell: a toast's click asks the service to jump; this one sends it
+# to the test's own shell (the test runs a toast's click itself).
+printf '#!/bin/sh\necho "omarchy-shell $*" >> "%s"\n[ "$1" = -q ] && shift\nexec env QT_QPA_PLATFORM=offscreen qs ipc -p "%s" --any-display call -- "$@"\n' "$CALLS" "$D/cfg" > "$D/bin/omarchy-shell"
 # tail: every transcript read is logged, then the real tail runs.
 TAILS=$D/tails.txt; : > "$TAILS"
 printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"
@@ -160,6 +164,10 @@ ShellRoot {
     function settingsError(): string { return svc.settingsError }
     function saveError(): string { return svc.saveError }
     function runUpdater(): string { return String(svc.runUpdater) }
+    // Offscreen there's no Hyprland: the windows in view, set by the test.
+    function setScreen(json: string): string { svc.screenOverride = json === "" ? null : JSON.parse(json); return "ok" }
+    function setSetting(key: string, value: string): string { return svc.saveSetting(key, value) ? "saved" : "refused" }
+    function saveTwo(): string { return (svc.saveSetting("notifyBlocked", false) && svc.saveSetting("showWorking", false)) ? "saved" : "refused" }
   }
 }
 EOF
@@ -201,7 +209,7 @@ E herdr pane report-agent --source test --agent claude --state working "$P1" >/d
 eventually 5 "(the focused pane's agent works)" '[ "$(agent_status "default/$P1")" = working ]'
 E herdr pane report-agent --source test --agent claude --state idle "$P1" >/dev/null
 eventually 5 "Herdr's active-tab agent finishing with no client attached: finished, not seen" '[ "$(agent_status "default/$P1")" = done ]'
-eventually 3 "...with a finished toast" 'grep -q "^omarchy-notification-send .*finished.*overherd-jump herdr" "$CALLS"'
+eventually 3 "...with a finished toast, its click a jump through the service" 'grep -q "^omarchy-notification-send .*finished.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump default/$P1\$" "$CALLS"'
 E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
 eventually 5 "(back to waiting)" '[ "$(agent_status "default/$P1")" = blocked ]'
 
@@ -259,27 +267,27 @@ eventually 5 "panel open: a state change re-reads that one session's details" '[
 # Busy -> idle outside Herdr, while not on screen: finished, not seen.
 status_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[0] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 3 "outside Herdr: busy -> idle while not on screen counts as finished, not seen" '[ "$(status_of "proj · outside")" = done ]'
-eventually 3 "...with a clickable notification that jumps to its window" 'grep -q "^omarchy-notification-send .*finished.*--exec .*overherd-jump pid $CPID Fix the hello file" "$CALLS"'
+eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^omarchy-notification-send .*finished.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump claude/$SID\$" "$CALLS"'
 ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
 eventually 3 "...jumping to it marks it seen (idle again, folded away)" '[ "$(claude_status)" = idle ]'
-# The window lookup runs when a decision needs it, once per decision (facts
-# under 3 s old are reused, so wait those out first).
-sleep 3.5
+eventually 3 "...and focuses its terminal window" 'grep -q "^hyprctl dispatch .*0xbeef" "$CALLS"'
+# The window lookup runs when a decision needs it, once per decision.
+sleep 0.5
 W0=$(grep -c " where" "$WHERES"); F0=$(grep -c "finished" "$CALLS")
 set_status busy; sleep 1; set_status idle
 eventually 5 "(it finishes again)" '[ "$(claude_status)" = done ]'
 sleep 2
 W1=$(grep -c " where" "$WHERES")
 [ $((W1 - W0)) -ge 1 ] && [ $((W1 - W0)) -le 2 ] && pass "a finish looks the windows up once ($((W1 - W0)) lookups)" || fail "a finish made $((W1 - W0)) window lookups"
-# No window of its own (tmux, zellij): can't tell, so it waits 1.5 s and is
-# dropped; the windows are looked up once for it, not on every merge.
+# No window of its own (tmux, zellij): can't tell, so it's dropped once the
+# lookup answers; the windows are looked up once for it, not on every merge.
 ( setsid sleep 601 > /dev/null 2>&1 < /dev/null & echo $! > "$D/nowin.pid" ); NPID=$(cat "$D/nowin.pid"); PIDS+=("$NPID")
 NSID=$(cat /proc/sys/kernel/random/uuid)
 nowin() { echo "{\"pid\":$NPID,\"sessionId\":\"$NSID\",\"cwd\":\"/home/u/tmuxed\",\"name\":\"t-1\",\"nameSource\":\"derived\",\"status\":\"$1\",\"kind\":\"interactive\",\"procStart\":\"$(awk '{sub(/.*\) /, ""); print $20}' /proc/$NPID/stat)\",\"statusUpdatedAt\":$2}" > "$H/.claude/sessions/$NPID.json"; }
 nowin busy 1; eventually 5 "(an agent with no window of its own works)" '[ "$(agent_status "claude/$NSID")" = working ]'
-sleep 3.5; W0=$(grep -c " where" "$WHERES")
+sleep 0.5; W0=$(grep -c " where" "$WHERES")
 nowin idle 2; sleep 3
 W1=$(grep -c " where" "$WHERES")
 [ "$(agent_status "claude/$NSID")" = idle ] && [ $((W1 - W0)) -le 2 ] && pass "no window of its own: not guessed finished, windows looked up once ($((W1 - W0)))" || fail "no-window agent: $(agent_status "claude/$NSID"), $((W1 - W0)) lookups"
@@ -310,7 +318,52 @@ eventually 5 "transcripts off: its own window isn't in front, so it's finished a
 ipc test toggle readTranscripts >/dev/null
 for ((i = 0; i < 30; i++)); do grep -q readTranscripts "$H/.config/omarchy/overherd.json" 2>/dev/null || break; sleep 0.1; done
 rm -f "$H/.config/omarchy/overherd.json"
+# Seen by looking at it, not only by a click (the active and visible windows
+# set by the test; the agent's terminal window is 0xbeef).
+claude_title() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['title'] if a else '(none)')"; }
+ipc test open >/dev/null
+eventually 3 "(the panel opening reads the outside session's title again)" '[ "$(claude_title)" = "Fix the hello file" ]'
 ipc test close >/dev/null; sleep 0.3
+AWAY='{"windows":[{"address":"0xfeed","active":true,"shown":true},{"address":"0xbeef","shown":false}]}'
+LOOK='{"windows":[{"address":"0xbeef","active":true,"shown":true}]}'
+BESIDE='{"windows":[{"address":"0xfeed","active":true,"shown":true},{"address":"0xbeef","shown":true}]}'
+ipc test setScreen "$LOOK" >/dev/null           # its last toast seen first (one finished toast until seen)
+eventually 3 "(looked at)" '[ "$(claude_status)" = idle ]'
+ipc test setScreen "$AWAY" >/dev/null
+set_status busy; sleep 0.5
+[ "$(claude_status)" = working ] || fail "(not working: $(claude_status))"
+F0=$(grep -c "finished" "$CALLS"); T0=$(details_reads); TL0=$(grep -c . "$TAILS")
+set_status idle
+eventually 5 "finished while the user looks elsewhere: finished, toasted" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 1)) ]'
+sleep 4
+ipc test setScreen "$LOOK" >/dev/null
+eventually 3 "looking at its window 4 s later (Alt+Tab, not through Overherd) counts as seen" '[ "$(claude_status)" = idle ]'
+ipc test setScreen "$AWAY" >/dev/null
+set_status busy; sleep 1; set_status idle
+eventually 5 "...so its next finish toasts again" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 2)) ]'
+[ "$(details_reads)" = "$T0" ] && pass "panel closed, its title known: a finish reads no transcript" || fail "a finish read $(( $(details_reads) - T0 )) transcript tails, title known: $(tail -n +$((TL0 + 1)) "$TAILS" | tr '\n' ' ')"
+ipc test setScreen "$BESIDE" >/dev/null
+eventually 3 "its window visible beside the focused one (seen when visible, the default): seen" '[ "$(claude_status)" = idle ]'
+set_status busy; sleep 1; set_status idle; sleep 2
+[ "$(claude_status)" = idle ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 2)) ] && pass "...finishing in plain view: no mark, no toast" || fail "visible finish: $(claude_status), $(( $(grep -c finished "$CALLS") - F0 )) toasts"
+[ "$(ipc test setSetting seenWhen focused)" = saved ] || fail "seenWhen refused"
+set_status busy; sleep 1; set_status idle
+eventually 5 "seen when focused: visible but not focused doesn't count (finished, toasted)" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 3)) ]'
+ipc test setScreen "$AWAY" >/dev/null
+for ((i = 0; i < 30; i++)); do grep -q seenWhen "$H/.config/omarchy/overherd.json" 2>/dev/null && break; sleep 0.1; done
+rm -f "$H/.config/omarchy/overherd.json"
+eventually 3 "(back to seen when visible, still finished: its window isn't in view)" '[ "$(claude_status)" = done ]'
+sleep 4
+CLICK=$(grep "^omarchy-notification-send .*finished.*jump claude/$SID" "$CALLS" | tail -1 | sed 's/.*--exec //')
+H0=$(grep -c "^hyprctl dispatch" "$CALLS")
+CLICKOUT=$(E $CLICK 2>&1)
+eventually 3 "a finished toast clicked 4 s later clears the mark (its click is the service's jump)" '[ "$(claude_status)" = idle ]'
+eventually 3 "...and lands on its window" '[ "$(grep -c "^hyprctl dispatch" "$CALLS")" -gt "$H0" ]' || echo "  (the click: $CLICK: $CLICKOUT)"
+touch "$D/slowwhere"
+set_status busy; sleep 1; set_status idle
+eventually 7 "the window lookup answering 2.5 s late: the finish still counts (marked, toasted)" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 4)) ]'
+rm -f "$D/slowwhere"
+ipc test setScreen "" >/dev/null
 set_status waiting; sleep 0.2
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["waitingFor"]="permission prompt"; d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$H/.claude/sessions/$CPID.json"
 
@@ -321,6 +374,9 @@ echo '{"bar":{"layout":{"right":[{"id":"omarchy.agents"},{"id":"io.github.cwilli
 eventually 5 "...and doesn't once Omarchy's own Agents widget is on the bar (it runs it)" '[ "$(ipc test runUpdater)" = false ]'
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
 eventually 5 "...named elsewhere (not on the bar) doesn't count" '[ "$(ipc test runUpdater)" = true ]'
+mv "$H/.local/state/omarchy/agents/usage/claude.json" "$D/claude-usage.json"
+eventually 5 "a usage record deleted: its bars go" '[ "$(ipc test usage)" = "[]" ]'
+mv "$D/claude-usage.json" "$H/.local/state/omarchy/agents/usage/claude.json"
 
 # Which row is the Herdr agent? (Rows reorder as states change: read them now.)
 ROWS=$(ipc test rows)
@@ -334,7 +390,7 @@ FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load
 : > "$CALLS"
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
 eventually 5 "a newly blocked agent sends one clickable notification" \
-  'grep -q "^omarchy-notification-send .*needs you.*--exec .*overherd-jump herdr $SOCK $P2" "$CALLS"'
+  'grep -q "^omarchy-notification-send .*needs you.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump default/$P2\$" "$CALLS"'
 grep -q "^omarchy-notification-send --app-name Overherd --image $D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep notification-send "$CALLS")"
 [ "$(grep -c '^omarchy-notification-send' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^omarchy-notification-send' "$CALLS")"
 
@@ -351,6 +407,12 @@ echo '{broken' > "$H/.config/omarchy/overherd.json"
 eventually 5 "a broken settings file pauses saving" '[ -n "$(ipc test settingsError)" ]'
 [ "$(ipc test toggle notifyDone)" = refused ] && grep -q '{broken' "$H/.config/omarchy/overherd.json" && pass "...a click saves nothing over it" || fail "saved over a broken file"
 eventually 3 "...and says so once" '[ "$(grep -c "settings not saved" "$CALLS")" = 1 ]'
+# Two settings saved in one go: the second save re-reads the file, so the
+# first write must have landed (it once rebuilt from the old text and lost it).
+echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
+[ "$(ipc test saveTwo)" = saved ] || fail "saveTwo refused"
+eventually 3 "two settings saved in one go: both kept" \
+  'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"notifyBlocked\") is False and d.get(\"showWorking\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 # A write that fails (the folder read-only), then succeeds: the next click saves.
 echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
 chmod a-w "$H/.config/omarchy"

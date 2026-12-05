@@ -349,40 +349,34 @@ redesign below waits on Cody before it's built.**
 - [ ] D1 (design) "Seen" decided twice by different rules (`deriveDone` and
   the `told` block); two waiting queues, three constants (fit D1).
 
-Proposed redesign (for Cody). The rule, in one sentence: **an agent is seen
-when you're at the machine and its window is in view (in Herdr: and its tab
-is the one Herdr shows); seeing clears "finished" and "told" together, in
-one place.**
-- In view, from Quickshell's Hyprland data (no process): `visible` = the
-  active window, or a window on a workspace shown on its monitor with no
-  fullscreen window over it; `focused` = the active window only. A setting
-  (Cody's idea), default `visible` (matches Herdr's own "seen").
-- At the machine: Quickshell's `IdleMonitor` (the compositor says "no input
-  for N s"; no process, no timer of ours). While idle nothing is in view, so
-  a finish is marked and toasted and waits in Omarchy's history. This fixes
-  walking away for both settings (focused has the same hole today).
+The redesign (Cody's go, 2026-12-04). The rule, in one sentence: **an
+agent is seen when its window is in view (in Herdr: and its tab is the one
+Herdr shows); seeing clears "finished" and "told" together, in one place.**
+- In view, from Quickshell's Hyprland data (no process): setting `seenWhen`,
+  `visible` (default; matches Herdr's own "seen") = the active window, or a
+  window on a workspace shown on its monitor with no fullscreen window over
+  it; `focused` = the active window only (Cody's idea).
 - An agent's windows: the map from `where`, kept between lookups. Marking a
-  finish still looks it up (Cody's lean call). Clearing uses the kept map:
-  a terminal's window address doesn't change while it's open, and a stale
-  map can only miss windows. A finish waits for the lookup's own answer
-  (T4); a failed lookup falls back to the kept map; no map = drop.
-- The one gap: a window opened after the last lookup (Herdr closed, the
-  agent finished, Herdr reopened by its key). Proposal: one lookup when a
-  window the map doesn't know comes into view while something is marked
-  (once per window). The only lookup not tied to a finish: Cody's call.
-- Herdr's shown tab from `tab.focused` events (Herdr sends one, with the
-  tab id, on every tab, workspace or pane focus change; free). Replaces the
-  snapshot at decision time (`refreshShownFocus`, `focusFresh`, T7, T8).
+  finish still looks it up (Cody's lean call). Clearing uses the kept map: a
+  terminal's window address doesn't change while it's open, and a stale map
+  can only miss windows. A finish waits for the lookup's own answer (T4); a
+  failed lookup falls back to the kept map; no map = drop.
+- Herdr's shown tab from `tab.focused` events (Herdr sends one, with the tab
+  id, on every tab, workspace or pane focus change; free). Replaces the
+  snapshot at decision time (`refreshShownFocus`, `focusFresh`; T7, T8).
 - One `seen(key)`, run when the active window, a workspace, Herdr's tab or
-  idle changes, on a jump, and on Herdr's own done turning idle. Replaces the
-  `told` block and `jumped`; one "waiting for facts" queue (D1).
+  the kept map changes, on a jump, and on Herdr's own done turning idle.
+  Replaces the `told` block and `jumped`; one "waiting for facts" queue (D1).
 - A toast's click goes through the service: `--exec omarchy-shell -q
   io.github.cwilliams5.overherd.control jump <key>` (T2). An agent that's
   gone by then: the click does nothing.
-- Removes: `freshMs` on clearing, `focusFresh`/`snapAt` checks,
-  `refreshShownFocus`, `jumped`, one queue, the `told` block. Adds:
-  `IdleMonitor`, `tab.focused` handling, the visible check, the new-window
-  lookup, one setting.
+- Not built (Cody: an audience of one, add only if users ask): an idle
+  check (walking away with an agent in view leaves no toast, in either
+  mode); a lookup when an unknown window comes into view.
+- Accepted: a window opened after the last lookup (Herdr closed, an agent
+  finished, Herdr reopened) isn't in the kept map until the next lookup
+  (any agent's finish), so that agent's mark clears late and at most one
+  "finished" toast is skipped. Needs Herdr closed and reopened in between.
 
 **Outside that area (fix now):**
 - [ ] T10 (medium) A Codex-shaped title flipping blocked/working sends a

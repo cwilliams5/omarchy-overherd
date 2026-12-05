@@ -41,7 +41,12 @@ t('event names: underscores and dots', () => {
   assert.ok(M.needsSnapshot('pane_agent_detected'));
   assert.ok(M.needsSnapshot('pane.closed'));
   assert.ok(!M.needsSnapshot('pane.agent_status_changed'), 'status changes come with their own data');
-  assert.ok(!M.needsSnapshot('pane_focused') && !M.needsSnapshot('tab.focused'), 'focus moves: read when a decision needs it, not per switch');
+  assert.ok(!M.needsSnapshot('pane_focused') && !M.needsSnapshot('tab.focused'), 'focus moves take no snapshot (tab.focused carries the tab: focusEvent)');
+  assert.equal(M.focusEvent({ event: 'tab_focused', data: { tab_id: 'w1:t2', workspace_id: 'w1' } }), 'w1:t2', 'pushed as tab_focused, with the tab Herdr now shows');
+  assert.equal(M.focusEvent({ event: 'tab.focused', data: { tab_id: 'w1:t2' } }), 'w1:t2');
+  assert.equal(M.focusEvent({ event: 'pane_focused', data: { pane_id: 'w1:p1' } }), null);
+  assert.equal(M.focusEvent({ event: 'tab_focused', data: {} }), null);
+  assert.equal(M.focusEvent({ event: 'tab_focused', data: { tab_id: 'x'.repeat(65) } }), null);
   assert.ok(!M.needsSnapshot('workspace_updated'), 'workspace.updated rolls up every status change: no snapshot');
 });
 
@@ -49,6 +54,7 @@ t('subscriptions', () => {
   const life = plain(M.lifeSubscriptions());
   assert.ok(life.some(s => s.type === 'pane.agent_detected'));
   assert.ok(life.every(s => Object.keys(s).length === 1), 'global types carry no pane id');
+  assert.ok(life.some(s => s.type === 'tab.focused'), 'which tab Herdr shows, from its events');
   assert.deepEqual(plain(M.statusSubscriptions(['w1:p1', 'bad id', 'w2:p1'])),
     [{ type: 'pane.agent_status_changed', pane_id: 'w1:p1' }, { type: 'pane.agent_status_changed', pane_id: 'w2:p1' }]);
 });
@@ -71,7 +77,7 @@ t('snapshot -> agents', () => {
   assert.deepEqual(a[0], {
     key: 'default/w2:p2K', source: 'herdr', session: '', paneId: 'w2:p2K', workspace: 'Scratch space', tab: 'ai plugins',
     agent: 'claude', status: 'blocked', title: 'Overherd', sessionId: '7fbba09e-995c-4c80-87f0-54c74961ba6e',
-    tokens: { model: 'Opus 5.5', ctx: '41' }, focused: false, shown: false, cwd: '' });
+    tokens: { model: 'Opus 5.5', ctx: '41' }, tabId: 'w2:t1', shown: false, cwd: '' });
   assert.equal(a[1].shown, true, 'no focused_tab_id in the snapshot: its own focus says');
   assert.equal(a[1].status, 'unknown', 'an unknown status is "unknown"');
   assert.equal(a[1].sessionId, '');
@@ -161,12 +167,6 @@ t('order, counts, most urgent', () => {
   assert.equal(M.mostUrgent(a, { b1: 100, b2: 50 }).key, 'b2');
   assert.equal(M.mostUrgent([{ key: 'w', status: 'working' }], {}), null, 'nobody needs you');
   assert.equal(M.mostUrgent([], {}), null);
-});
-
-t('transitions worth a notification', () => {
-  assert.deepEqual(plain(M.transitions({ a: 'working', b: 'idle', c: 'blocked' }, { a: 'blocked', b: 'done', c: 'blocked', d: 'blocked' })),
-    [{ key: 'a', status: 'blocked' }, { key: 'b', status: 'done' }], 'new agents and unchanged ones stay quiet');
-  assert.deepEqual(plain(M.transitions({ a: 'done' }, { a: 'idle' })), [], 'seen is not news');
 });
 
 t('usage bars', () => {
@@ -353,82 +353,150 @@ t('on screen: the window title shows the agent', () => {
   assert.equal(M.placeName({ source: 'grok', agent: 'grok', cwd: '/h/work' }), 'work · outside Herdr');
 });
 
-t('finished, not seen (outside Herdr): only when surely not on screen', () => {
-  const a = (status, extra) => ({ key: 'claude/x', source: 'claude', status, title: 'T', ...extra });
-  const no = () => false, yes = () => true, unknown = () => null;
-  let r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, no, 1000);
-  assert.deepEqual(plain(r), { unseen: { 'claude/x': true }, pending: {} }, 'working -> idle, not on screen: finished');
-  r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, yes, 1000);
-  assert.deepEqual(plain(r), { unseen: {}, pending: {} }, 'on screen: nothing');
-  r = M.deriveDone([a('idle')], { 'claude/x': 'working' }, {}, {}, {}, unknown, 1000);
-  assert.deepEqual(plain(r), { unseen: {}, pending: { 'claude/x': 1000 } }, "can't tell: wait for a title, no guess");
-  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, {}, { 'claude/x': 1000 }, {}, no, 5000);
-  assert.deepEqual(plain(r), { unseen: { 'claude/x': true }, pending: {} }, 'the title came: not on screen, finished');
-  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, {}, { 'claude/x': 1000 }, {}, unknown, 12000);
-  assert.deepEqual(plain(r), { unseen: {}, pending: {} }, 'no title within 10 s: dropped (transcripts off never notifies)');
-  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, {}, unknown, 1000);
-  assert.deepEqual(plain(r).unseen, { 'claude/x': true }, 'already finished stays until seen');
-  r = M.deriveDone([a('idle')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, { 'claude/x': true }, no, 1000);
-  assert.deepEqual(plain(r).unseen, {}, 'jumped to: seen');
-  r = M.deriveDone([a('working')], { 'claude/x': 'idle' }, { 'claude/x': true }, {}, {}, no, 1000);
-  assert.deepEqual(plain(r).unseen, {}, 'working again: no longer finished');
-  // Herdr finishes its active tab's agent as idle with no client attached.
-  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'idle' }], { p: 'working' }, {}, {}, {}, no, 1000);
-  assert.deepEqual(plain(r).unseen, { p: true }, "a Herdr agent finishing as idle off screen: finished, not seen");
-  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'idle' }], { p: 'working' }, {}, {}, {}, yes, 1000);
-  assert.deepEqual(plain(r).unseen, {}, '...not while its pane is in front of the user');
-  r = M.deriveDone([{ key: 'p', source: 'herdr', status: 'done' }], { p: 'working' }, {}, {}, {}, no, 1000);
-  assert.deepEqual(plain(r).unseen, {}, "Herdr's own done passes through (not derived)");
+t('in view: visible windows, or only the focused one', () => {
+  const wins = [{ address: '0xa', active: true, shown: true }, { address: '0xb', shown: true }, { address: '0xc', shown: false },
+                { address: '0xd', shown: true, covered: true }, { address: '', active: true }];
+  assert.deepEqual(plain(M.visibleWindows(wins, 'visible')), { '0xa': true, '0xb': true }, 'the active one, and any on a shown workspace not under a fullscreen window');
+  assert.deepEqual(plain(M.visibleWindows(wins, 'focused')), { '0xa': true }, 'focused: only the active one');
+  assert.deepEqual(plain(M.visibleWindows([{ address: '0xe', active: true, shown: true, covered: true }], 'visible')), { '0xe': true }, 'the fullscreen window itself, active');
+  assert.deepEqual(plain(M.visibleWindows(null, 'visible')), {});
 });
 
-t('on screen: the window the jump would focus is the active one', () => {
+t("Herdr's window title, and whole characters", () => {
+  assert.ok(M.herdrTitleShows('host: Tracery', 'Tracery'), "Herdr's own title: <hostname>: <workspace>");
+  assert.ok(M.herdrTitleShows('Tracery', 'Tracery'), 'a title of just the workspace');
+  assert.ok(!M.herdrTitleShows('cody@host: ~/Work', 'Work'), 'a shell window that only mentions it');
+  assert.ok(!M.herdrTitleShows('host: Dev notes', 'Dev'));
+  assert.ok(!M.herdrTitleShows('host: x', ''), 'no label: no match');
+  assert.equal(M.firstChars('ab😀cd', 3), 'ab😀', 'never half a surrogate pair');
+});
+
+t('in view: a window the jump would focus is, and in Herdr its tab is shown', () => {
   const herdr = { source: 'herdr', key: 'h', session: '', shown: true, workspace: 'Tracery' };
-  const facts = (o) => ({ activeAddress: '0xa', titles: {}, clients: {}, clientsFresh: true, focusFresh: { '': true }, pids: {}, ...o });
-  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa'] } })), true, "Herdr's window in front, showing this agent's tab");
+  const facts = (o) => ({ visible: { '0xa': true }, titles: {}, mapped: true, clients: {}, pids: {}, ...o });
+  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa'] } })), true, "Herdr's window in view, showing this agent's tab");
   assert.equal(M.onScreenOf({ ...herdr, shown: false }, facts({ clients: { '': ['0xa'] } })), false, 'Herdr shows another tab');
-  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xb'] } })), false, "Herdr's window isn't the one in front");
+  assert.equal(M.onScreenOf({ ...herdr, shown: false }, facts({ mapped: false })), false, '...known without the windows');
+  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xb'] } })), false, "Herdr's window isn't in view");
   assert.equal(M.onScreenOf(herdr, facts({ clients: {} })), false, 'no client attached: nobody sees it');
-  assert.equal(M.onScreenOf(herdr, facts({ clientsFresh: false })), null, 'not looked up for this decision: ask first');
-  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa'] }, focusFresh: {} })), null, "Herdr in front but which tab it shows not read yet");
+  assert.equal(M.onScreenOf(herdr, facts({ mapped: false })), null, 'windows never looked up: ask first');
   assert.equal(M.onScreenOf({ ...herdr, session: 'work' }, facts({ clients: { '': ['0xa'] } })), false, "another session's window");
-  const shared = facts({ clients: { '': ['0xa', '0xb'] }, titles: { '0xa': 'host: Tracery', '0xb': '~/Work' } });
-  assert.equal(M.onScreenOf(herdr, shared), true, "one terminal process, several windows: Herdr's is titled with its workspace");
-  assert.equal(M.onScreenOf(herdr, { ...shared, activeAddress: '0xb' }), false, '...a shell window of the same terminal is not Herdr');
-  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa', '0xb'] }, titles: { '0xa': 'x', '0xb': 'y' } })), null, '...none titled with it: can\'t tell');
+  const shared = facts({ clients: { '': ['0xa', '0xb'] }, titles: { '0xa': 'host: Tracery', '0xb': 'cody@host: ~/Tracery' } });
+  assert.equal(M.onScreenOf(herdr, shared), true, "one terminal process, several windows: Herdr's has Herdr's title");
+  assert.equal(M.onScreenOf(herdr, { ...shared, visible: { '0xb': true } }), false, '...a shell window of the same terminal that mentions the workspace is not Herdr');
+  assert.equal(M.onScreenOf(herdr, facts({ clients: { '': ['0xa', '0xb'] }, titles: { '0xa': 'x', '0xb': 'y' } })), null, "...none with Herdr's title, one in view: can't tell");
+  assert.equal(M.onScreenOf(herdr, facts({ visible: {}, clients: { '': ['0xa', '0xb'] }, titles: { '0xa': 'x', '0xb': 'y' } })), false, '...none in view: not in view');
   const claude = { source: 'claude', key: 'c', pid: 42, title: 'Fix the hello file' };
-  assert.equal(M.onScreenOf(claude, facts({ pids: {} })), null, 'not looked up yet');
-  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xa'] } }, clientsFresh: false })), null, 'stale facts are not used');
+  assert.equal(M.onScreenOf(claude, facts({ pids: {} })), null, 'newer than the last lookup');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xa'] } }, mapped: false })), null, 'never looked up');
   assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: [] } } })), null, "no window of its own (tmux, zellij): can't tell");
-  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xb'] } } })), false, 'its window, not in front');
-  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xa'] } } })), true, 'its window, in front');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xb'] } } })), false, 'its window, not in view');
+  assert.equal(M.onScreenOf(claude, facts({ pids: { 42: { windows: ['0xa'] } } })), true, 'its window, in view');
   const multi = { 42: { windows: ['0xa', '0xb'] } };
-  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': '✳ Fix the hello file', '0xb': 'x' } })), true, "one terminal's windows: the one showing its title is in front");
+  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': '✳ Fix the hello file', '0xb': 'x' } })), true, "one terminal's windows: the one showing its title is in view");
   assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': 'x', '0xb': '✳ Fix the hello file' } })), false, '...another of its windows shows it');
-  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': 'x', '0xb': 'y' } })), null, "...none shows it: can't tell");
+  assert.equal(M.onScreenOf(claude, facts({ pids: multi, titles: { '0xa': 'x', '0xb': 'y' } })), null, "...none shows it, one in view: can't tell");
   assert.equal(M.onScreenOf({ ...claude, title: '' }, facts({ pids: multi })), null, "...no title known: can't tell");
-  assert.equal(M.onScreenOf({ source: 'codex', address: '0xa' }, facts()), true);
+  assert.equal(M.onScreenOf({ source: 'codex', address: '0xa' }, facts({ mapped: false })), true, 'Codex: its own window, no lookup');
   assert.equal(M.onScreenOf({ source: 'codex', address: '0xb' }, facts()), false);
+  assert.ok(!M.needsWindows({ source: 'codex' }) && !M.needsWindows({ source: 'herdr', shown: false }), 'answered without the windows');
+  assert.ok(M.needsWindows({ source: 'herdr', shown: true }) && M.needsWindows({ source: 'claude' }) && M.needsWindows({ source: 'grok' }));
   const snap = { workspaces: [{ workspace_id: 'w1', label: 'a' }], tabs: [{ tab_id: 'w1:t1', label: 't' }, { tab_id: 'w1:t2', label: 'u' }], focused_tab_id: 'w1:t1',
     agents: [{ pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', agent: 'claude', agent_status: 'idle', focused: false },
              { pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2', agent: 'claude', agent_status: 'idle', focused: true }] };
   assert.deepEqual(plain(M.herdrAgents(snap, '')).map(a => a.paneId + '=' + a.shown), ['w1:p1=true', 'w1:p2=false'], "a split pane in the tab Herdr shows counts as shown, as Herdr counts it seen");
 });
 
-t('toasts: switches, on screen, once per finish until seen', () => {
+t('toasts: switches, in view, once until seen', () => {
   const on = { notifyBlocked: true, notifyDone: true };
-  const away = { activeAddress: '0xz', clients: { '': ['0xh'] }, clientsFresh: true, focusFresh: { '': true }, pids: {} };
-  const inHerdr = { ...away, activeAddress: '0xh' };
-  const h = { source: 'herdr', key: 'h', session: '', shown: false, workspace: 'w' };
-  assert.equal(M.toastDecision(h, 'blocked', on, away), 'send');
-  assert.equal(M.toastDecision(h, 'blocked', { ...on, notifyBlocked: false }, away), 'skip', 'needs-you toasts switched off');
-  assert.equal(M.toastDecision(h, 'done', { ...on, notifyDone: false }, away), 'skip', 'finished toasts switched off');
-  assert.equal(M.toastDecision(h, 'done', { ...on, notifyBlocked: false }, away), 'send', '...each switch only its kind');
-  assert.equal(M.toastDecision({ ...h, shown: true }, 'blocked', on, inHerdr), 'skip', 'in front of the user: no toast');
-  assert.equal(M.toastDecision(h, 'blocked', on, inHerdr), 'send', 'in Herdr, another tab: toasted (Herdr may show its own too: README)');
-  assert.equal(M.toastDecision(h, 'blocked', on, { ...away, clientsFresh: false }), 'wait', "can't tell yet: look it up first");
-  assert.equal(M.toastDecision(h, 'done', on, away, true), 'skip', "finished again, the last finished toast not seen yet: once is enough");
-  assert.equal(M.toastDecision(h, 'blocked', on, away, true), 'send', '...but needs-you always tells');
-  assert.equal(M.toastDecision(null, 'blocked', on, away), 'skip');
+  const h = { source: 'herdr', key: 'h' };
+  assert.equal(M.toastDecision(h, 'blocked', on, false), true);
+  assert.equal(M.toastDecision(h, 'blocked', on, null), true, "still can't tell: tell (better than silence)");
+  assert.equal(M.toastDecision(h, 'blocked', on, true), false, 'in view: no toast');
+  assert.equal(M.toastDecision(h, 'blocked', { ...on, notifyBlocked: false }, false), false, 'needs-you toasts switched off');
+  assert.equal(M.toastDecision(h, 'done', { ...on, notifyDone: false }, false), false, 'finished toasts switched off');
+  assert.equal(M.toastDecision(h, 'done', { ...on, notifyBlocked: false }, false), true, '...each switch only its kind');
+  assert.equal(M.toastDecision(h, 'done', on, false, true), false, 'finished again, not seen since the last finished toast: once is enough');
+  assert.equal(M.toastDecision(h, 'blocked', on, false, true), true, '...but needs-you always tells');
+  assert.equal(M.toastDecision({ source: 'codex' }, 'blocked', on, false, true), false, '...except a Codex row (a window title any program can set): once until seen');
+  assert.equal(M.toastDecision(null, 'blocked', on, false), false);
+});
+
+t('one step: finished, told, waiting for the windows, seen', () => {
+  const on = { notifyBlocked: true, notifyDone: true };
+  const away = { visible: { '0xz': true }, titles: {}, mapped: true, clients: { '': [] }, pids: { 42: { windows: ['0xc'] } } };
+  const looking = { ...away, visible: { '0xc': true } };
+  const c = (status) => ({ key: 'c', source: 'claude', pid: 42, title: 'T', status });
+  const S0 = { raw: { c: 'working' }, unseen: {}, told: {}, pending: {} };
+  // A finish waits for a lookup that started after it.
+  let r = M.step(S0, [c('idle')], away, 900, 1000, on);
+  assert.deepEqual(plain(r.pending), { c: { status: 'done', raw: 'idle', since: 1000 } }, 'a finish waits for fresh windows');
+  assert.deepEqual(plain(r.ask), ['c'], '...and asks for them once');
+  assert.deepEqual(plain(r.unseen), {}); assert.deepEqual(plain(r.toasts), []);
+  let r2 = M.step(r, [c('idle')], away, 900, 1500, on);
+  assert.deepEqual(plain(r2.ask), [], 'still waiting: asked once, not again');
+  // The lookup lands: not in view, so finished and told.
+  r2 = M.step(r, [c('idle')], away, 1050, 1600, on);
+  assert.deepEqual(plain(r2.unseen), { c: true }, 'not in view: finished, not seen');
+  assert.deepEqual(plain(r2.toasts), [{ key: 'c', status: 'done' }]);
+  assert.deepEqual(plain(r2.told), { c: true });
+  assert.deepEqual(plain(r2.pending), {});
+  // Later the user looks at it (no lookup: the kept windows).
+  let r3 = M.step(r2, [c('idle')], looking, 1050, 60000, on);
+  assert.deepEqual(plain(r3.unseen), {}, 'its window comes into view, any time later: seen');
+  assert.deepEqual(plain(r3.told), {}, '...and told clears with it');
+  // Unseen and woken again: no second toast; seen in between: toasted again.
+  let w = M.step(r2, [c('working')], away, 1050, 2000, on);
+  assert.deepEqual(plain(w.unseen), {}, 'working again: no longer finished');
+  assert.deepEqual(plain(w.told), { c: true }, '...but told stays until seen');
+  let f = M.step(w, [c('idle')], away, 2100, 2050, on);      // (a lookup already started after it: decided at once)
+  assert.deepEqual(plain(f.unseen), { c: true }); assert.deepEqual(plain(f.toasts), [], 'finished again, never seen: no repeat');
+  w = M.step(r3, [c('working')], away, 1050, 61000, on);
+  f = M.step(w, [c('idle')], away, 61100, 61050, on);
+  assert.deepEqual(plain(f.toasts), [{ key: 'c', status: 'done' }], 'seen, then finishing again: toasted again');
+  // In view when it finishes, or can't tell: no mark, no toast.
+  let v = M.step({ ...S0, pending: { c: { status: 'done', raw: 'idle', since: 1000 } } }, [c('idle')], looking, 1050, 1100, on);
+  assert.deepEqual(plain(v.unseen), {}); assert.deepEqual(plain(v.toasts), [], 'in view as it finished: nothing');
+  v = M.step({ ...S0, pending: { c: { status: 'done', raw: 'idle', since: 1000 } } }, [c('idle')], { ...away, pids: { 42: { windows: [] } } }, 1050, 1100, on);
+  assert.deepEqual(plain(v.unseen), {}); assert.deepEqual(plain(v.toasts), [], "no window of its own: can't tell, never guessed");
+  // A lookup that never comes: decided from the kept windows after waitMs.
+  v = M.step(r, [c('idle')], away, 900, 1000 + 10001, on, 10000);
+  assert.deepEqual(plain(v.unseen), { c: true }, 'waited out: the windows last looked up decide');
+  // Working again while waiting: the decision is dropped.
+  v = M.step(r, [c('working')], away, 1050, 1100, on);
+  assert.deepEqual(plain(v.pending), {}); assert.deepEqual(plain(v.unseen), {});
+  // Needs you: toasted unless in view; no mark.
+  const b = M.step({ raw: { c: 'working' } }, [c('blocked')], away, 900, 1000, on);
+  assert.deepEqual(plain(b.pending.c), { status: 'blocked', raw: 'blocked', since: 1000 });
+  assert.deepEqual(plain(M.step(b, [c('blocked')], away, 1050, 1100, on).toasts), [{ key: 'c', status: 'blocked' }]);
+  assert.deepEqual(plain(M.step(b, [c('blocked')], looking, 1050, 1100, on).toasts), [], 'needs you, in view: no toast');
+  assert.deepEqual(plain(M.step(b, [c('blocked')], { ...away, pids: {} }, 1050, 1100, on).toasts), [{ key: 'c', status: 'blocked' }], "needs you, can't tell: told anyway");
+  // Herdr: its own done needs no windows (not in the shown tab); a finish in
+  // the shown tab with no client attached is derived.
+  const h = (status, shown) => ({ key: 'h', source: 'herdr', session: '', shown, status });
+  let hd = M.step({ raw: { h: 'working' } }, [h('done', false)], away, 0, 1000, on);
+  assert.deepEqual(plain(hd.toasts), [{ key: 'h', status: 'done' }], "Herdr's own done: toasted at once, no lookup");
+  assert.deepEqual(plain(hd.ask), []); assert.deepEqual(plain(hd.unseen), {}, '...and not marked again (it is done already)');
+  let hs = M.step(hd, [h('idle', true)], away, 0, 2000, on);
+  assert.deepEqual(plain(hs.told), {}, "Herdr's own done turning idle: Herdr marked it seen");
+  let hi = M.step({ raw: { h: 'working' } }, [h('idle', true)], away, 0, 1000, on);
+  assert.deepEqual(plain(hi.ask), ['h'], "Herdr's shown tab finishing as idle: look the windows up");
+  hi = M.step(hi, [h('idle', true)], away, 1050, 1100, on);
+  assert.deepEqual(plain(hi.unseen), { h: true }, '...no client attached: finished, not seen');
+  hi = M.step(hi, [h('idle', true)], { ...away, clients: { '': ['0xz'] } }, 1050, 5000, on);
+  assert.deepEqual(plain(hi.unseen), {}, 'Herdr opened later, its window in view (kept windows): seen');
+  // Codex: its window decides at once; one needs-you toast until seen.
+  const x = (status) => ({ key: 'x', source: 'codex', address: '0xq', status });
+  let cx = M.step({ raw: { x: 'working' } }, [x('blocked')], away, 0, 1000, on);
+  assert.deepEqual(plain(cx.toasts), [{ key: 'x', status: 'blocked' }]);
+  cx = M.step(cx, [x('working')], away, 0, 1100, on);
+  cx = M.step(cx, [x('blocked')], away, 0, 1200, on);
+  assert.deepEqual(plain(cx.toasts), [], 'a Codex title flipping: one needs-you toast until its window is seen');
+  cx = M.step(cx, [x('blocked')], { ...away, visible: { '0xq': true } }, 0, 1300, on);
+  assert.deepEqual(plain(cx.told), {}, '...its window in view: seen');
+  // New agents make no news; gone agents take their marks with them.
+  assert.deepEqual(plain(M.step({ raw: {} }, [c('blocked')], away, 0, 1, on).toasts), [], 'new to us: no toast for what was already so');
+  assert.deepEqual(plain(M.step({ raw: { c: 'idle' }, unseen: { c: true }, told: { c: true } }, [], away, 0, 1, on)), { raw: {}, unseen: {}, told: {}, pending: {}, toasts: [], ask: [] });
 });
 
 t('Codex windows: by their title', () => {
@@ -475,6 +543,16 @@ t('Herdr joins by session id; background Claude sessions dropped', () => {
   assert.equal(M.claudeSession(JSON.stringify({ ...base, kind: 'daemon-worker' }), stat), null);
   assert.ok(M.claudeSession(JSON.stringify({ ...base, kind: 'interactive' }), stat));
   assert.ok(M.claudeSession(JSON.stringify(base), stat), 'no kind (older Claude): kept');
+});
+
+t("usage updater: 3 minutes only near an account switch (Omarchy's own rule)", () => {
+  const lim = (p) => [{ label: 'Weekly', percent: p }];
+  assert.equal(M.nearAccountSwitch({ accounts: [{}], limits: lim(0.95) }), false, 'one account: never (Anthropic refuses faster probes)');
+  assert.equal(M.nearAccountSwitch({ limits: lim(0.95) }), false, 'no accounts listed: never');
+  assert.equal(M.nearAccountSwitch({ accounts: [{}, {}], limits: lim(0.79) }), false, 'two accounts, under 80%');
+  assert.equal(M.nearAccountSwitch({ accounts: [{}, {}], limits: lim(0.8) }), true, 'two accounts, 80% (15 under the 95% default)');
+  assert.equal(M.nearAccountSwitch({ accounts: [{}, {}], accountSwitch: { threshold: 90 }, limits: lim(0.76) }), true, 'a lower switch threshold');
+  assert.equal(M.nearAccountSwitch(null), false);
 });
 
 t('every Text in the widget is plain text (rule 5)', () => {

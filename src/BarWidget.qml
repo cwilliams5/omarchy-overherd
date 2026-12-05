@@ -60,8 +60,10 @@ Panel {
   readonly property var panelKeys: panel.loadedContent   // the panel's key catcher, once built (tests)
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
-  // The settings view's keyboard cursor: the toggles, then the details choice.
-  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "showUsage"]
+  // The settings view's keyboard cursor, top to bottom: toggles and choices.
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "seenWhen", "showUsage"]
+  readonly property var seenModes: ["visible", "focused"]
+  readonly property string seenWhen: service ? String(service.setting("seenWhen")) : "visible"
   readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
   // Transcripts mode with reading off shows (and acts) as Earmark.
   readonly property string shownDetails: !readTranscripts && detailsMode === "transcripts" ? "earmark" : detailsMode
@@ -74,14 +76,19 @@ Panel {
   function activateSetting() {
     var k = settingKeys[settingsCursor]
     if (!k || !service) return
-    if (k === "details") stepDetails(1)
+    if (choiceModes(k)) stepChoice(k, 1, true)
     else if (k === "showRequests" && !readTranscripts) return
     else service.saveSetting(k, service.setting(k) !== true)
   }
-  function stepDetails(d) {
-    var modes = detailModes
-    var i = Math.max(0, Math.min(modes.length - 1, modes.indexOf(shownDetails) + d))
-    if (service && modes[i] !== shownDetails) service.saveSetting("details", modes[i])
+  // The choices (a row of buttons): their values, and the one shown.
+  function choiceModes(k) { return k === "details" ? detailModes : (k === "seenWhen" ? seenModes : null) }
+  function choiceShown(k) { return k === "details" ? shownDetails : seenWhen }
+  function stepChoice(k, d, round) {          // arrows step; Enter (round) goes round
+    var modes = choiceModes(k)
+    if (!modes || !service) return
+    var at = modes.indexOf(choiceShown(k))
+    var i = round && at === modes.length - 1 ? 0 : Math.max(0, Math.min(modes.length - 1, at + d))
+    if (modes[i] !== choiceShown(k)) service.saveSetting(k, modes[i])
   }
 
   implicitWidth: button.implicitWidth
@@ -191,7 +198,7 @@ Panel {
       onMoveRequested: function(dx, dy) {
         if (root.view === "settings") {
           if (dy !== 0) root.settingsCursor = Math.max(0, Math.min(root.settingKeys.length - 1, root.settingsCursor + dy))
-          else if (root.settingKeys[root.settingsCursor] === "details") root.stepDetails(dx)
+          else root.stepChoice(root.settingKeys[root.settingsCursor], dx)
           return
         }
         if (dy === 0 || root.rows.length === 0) return
@@ -367,6 +374,28 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
             SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
+            Text {
+              width: parent.width
+              topPadding: Style.space(4)
+              textFormat: Text.PlainText
+              wrapMode: Text.Wrap
+              text: "An agent you can see gets no notification and isn't marked finished. Seen when its window is visible (on any screen) or only when it's focused"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            ButtonGroup {
+              options: [{ value: "visible", label: "Visible" }, { value: "focused", label: "Focused" }]
+              value: root.seenWhen
+              cursorIndex: root.settingKeys[root.settingsCursor] === "seenWhen" ? root.seenModes.indexOf(root.seenWhen) : -1
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onChanged: function(v) {
+                if (root.service) root.service.saveSetting("seenWhen", v)
+                value = Qt.binding(function() { return root.seenWhen })
+              }
+            }
 
             PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "showUsage"; label: "Usage bars" }

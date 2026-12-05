@@ -69,4 +69,23 @@ t('start-up on a broken file: the safe defaults, never full ones', () => {
   assert.equal(plain(S.apply(null, S.defaults(), {}, false)).read, true, 'no file: the defaults, read');
 });
 
+t('seen when: visible (default) or focused', () => {
+  assert.equal(plain(S.defaults()).seenWhen, 'visible');
+  assert.equal(plain(S.parse('{"seenWhen": "focused"}')).settings.seenWhen, 'focused');
+  assert.equal(plain(S.parse('{"seenWhen": "always"}')).problems.length, 1);
+  assert.equal(S.withChange(plain(S.defaults()), 'seenWhen', 'nearby'), null);
+});
+t("keys every object answers to aren't settings (constructor, toString)", () => {
+  const r = plain(S.parse('{"constructor": "x", "toString": 1}'));
+  assert.deepEqual(r.problems, [], 'not a problem: unknown keys, kept');
+  assert.deepEqual(r.extra, { constructor: 'x', toString: 1 });
+  assert.deepEqual(JSON.parse(S.serialize(S.parse('{"constructor": "x"}').settings, r.extra)), { constructor: 'x', toString: 1 }, '...and written back');
+  assert.equal(S.withChange(plain(S.defaults()), 'constructor', 1), null);
+});
+t("the launch command fits in one click argument (Omarchy's 4096-character word limit)", () => {
+  const long = Array.from({ length: 10 }, () => 'x'.repeat(390));
+  assert.equal(plain(S.parse(JSON.stringify({ launchCommand: long }))).problems.length, 1);
+  assert.deepEqual(plain(S.parse('{"launchCommand": ["ghostty", "-e", "herdr"]}')).problems, []);
+});
+
 console.log(`settings: ${n} groups passed`);

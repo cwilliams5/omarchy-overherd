@@ -49,13 +49,21 @@ function eventName(raw) {
 var SNAPSHOT_EVENTS = ["pane.created", "pane.closed", "pane.exited", "pane.agent_detected", "pane.moved",
                        "workspace.created", "workspace.closed", "workspace.renamed",
                        "tab.created", "tab.closed", "tab.renamed", "tab.moved"]
-// (Not focus changes: which tab Herdr shows is read when a decision needs it,
-// not on every switch.)
+// (Not focus changes: tab.focused carries the tab Herdr now shows, which is
+// all Overherd needs from them: focusEvent.)
 function needsSnapshot(name) { return SNAPSHOT_EVENTS.indexOf(eventName(name)) >= 0 }
 
 // The global subscriptions (one connection) and the per-pane status ones.
 function lifeSubscriptions() {
-  return SNAPSHOT_EVENTS.map(function(t) { return { type: t } })
+  return SNAPSHOT_EVENTS.concat(["tab.focused"]).map(function(t) { return { type: t } })
+}
+
+// A pushed tab.focused: the id of the tab Herdr now shows, or null. Herdr
+// sends one on every tab, workspace or pane focus change.
+function focusEvent(msg) {
+  if (!msg || eventName(msg.event) !== "tab.focused" || !msg.data) return null
+  var id = msg.data.tab_id
+  return typeof id === "string" && id !== "" && id.length <= 64 ? id : null
 }
 function statusSubscriptions(paneIds) {
   return paneIds.filter(isPaneId).map(function(p) { return { type: "pane.agent_status_changed", pane_id: p } })
@@ -88,7 +96,7 @@ function herdrAgents(snapshot, session) {
       title: clean(a.terminal_title_stripped || a.terminal_title, MAX_TEXT),
       sessionId: sid,
       tokens: plainTokens(a.tokens),
-      focused: a.focused === true,
+      tabId: typeof a.tab_id === "string" ? a.tab_id : "",
       // In the tab Herdr is showing: Herdr counts its whole active tab as seen.
       shown: typeof snapshot.focused_tab_id === "string" ? a.tab_id === snapshot.focused_tab_id : a.focused === true,
       cwd: typeof a.cwd === "string" ? a.cwd : ""
@@ -472,57 +480,90 @@ function codexDetails(tail, catalog) {
   return { model: clean(entry.name || model, 30), effort: clean(effort || entry.effort || "", 12), percent: percentOf(used, window) }
 }
 
-// --------------------------------------------------- is it on screen?
+// ------------------------------------------------------- is it in view?
 
-// Is the agent in front of the user: true, false, or null (can't tell)? One
-// rule for every source: the window the jump would focus is the active one,
-// and for a Herdr agent, it's the pane Herdr shows. `ctx` (the service's):
-//   activeAddress  the active window ("0x..."), "" for none
-//   titles         window address -> its title, now
-//   clients        Herdr session name ("" = default) -> windows of its
-//                  attached clients (`overherd-jump where`)
-//   clientsFresh   `clients` and `pids` were read just now (looked up when a
-//                  decision needs them, never on window events)
-//   focusFresh     Herdr session name -> its snapshot (which tab it shows)
-//                  was taken just now
-//   pids           pid -> { windows }: the windows its terminal owns
+// Which windows count as in view (the seenWhen setting): "focused" is only
+// the active window; "visible" (the default, as Herdr counts its shown tab
+// seen) is also every window on a workspace shown on its monitor, unless a
+// fullscreen window covers that workspace. `wins`, from Hyprland's own state:
+// [{ address, active, shown (its workspace is shown on its monitor), covered
+// (that workspace has a fullscreen window) }]. -> address -> true.
+function visibleWindows(wins, mode) {
+  var out = {}
+  ;(wins || []).forEach(function(w) {
+    if (!w || typeof w.address !== "string" || w.address === "") return
+    if (w.active === true || (mode !== "focused" && w.shown === true && w.covered !== true)) out[w.address] = true
+  })
+  return out
+}
+
+// Is the agent in view: true, false, or null (can't tell)? One rule for every
+// source: a window the jump would focus is in view, and for a Herdr agent,
+// it's in the tab Herdr shows (`shown`, kept current by Herdr's tab.focused
+// events). `ctx` (the service's):
+//   visible  window address -> true: in view now (visibleWindows)
+//   titles   window address -> its title, now
+//   mapped   the windows below were looked up at least once
+//   clients  Herdr session name ("" = default) -> windows of its attached
+//            clients (`overherd-jump where`, kept between lookups)
+//   pids     pid -> { windows }: the windows its terminal owns (the same)
 function onScreenOf(a, ctx) {
   var c = ctx || {}
   if (!a) return false
-  var active = c.activeAddress || ""
-  var t = c.titles || {}
+  var vis = c.visible || {}, t = c.titles || {}
+  var inView = function(w) { return vis[w] === true }
+  if (a.source === "codex") return inView(a.address)
   if (a.source === "herdr") {
-    if (!c.clientsFresh) return null
+    if (a.shown !== true) return false              // Herdr shows another tab
+    if (!c.mapped) return null
     var wins = (c.clients || {})[a.session || ""] || []
-    if (wins.indexOf(active) < 0) return false      // no Herdr window of its session in front
-    // A terminal that keeps several windows in one process (Omarchy starts
-    // Herdr in the shared Ghostty): Herdr's is the one titled with its workspace.
+    // A terminal that keeps several windows in one process: Herdr's is the
+    // one with Herdr's own title.
     if (wins.length > 1) {
-      var named = function(w) { return !!a.workspace && (t[w] || "").indexOf(a.workspace) >= 0 }
-      if (!named(active)) return wins.some(named) ? false : null
+      var named = wins.filter(function(w) { return herdrTitleShows(t[w], a.workspace) })
+      if (!named.length) return wins.some(inView) ? null : false
+      wins = named
     }
-    if (!(c.focusFresh || {})[a.session || ""]) return null
-    return a.shown === true
+    return wins.some(inView)
   }
-  if (a.source === "codex") return active !== "" && active === a.address
-  var info = c.clientsFresh ? (c.pids || {})[String(a.pid)] : null
-  if (!info) return null                          // not looked up for this decision yet
+  if (!c.mapped) return null
+  var info = (c.pids || {})[String(a.pid)]
+  if (!info) return null                            // newer than the last lookup
   var ws = Array.isArray(info.windows) ? info.windows : []
-  if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell
-  if (ws.indexOf(active) < 0) return false
-  if (ws.length === 1) return true
+  if (ws.length === 0) return null                  // no window of its own (tmux, zellij): can't tell
   // One terminal, several windows (a single-instance terminal): the one that
   // shows the agent's own title.
-  if (titleShows(t[active] || "", a.title)) return true
-  return ws.some(function(w) { return titleShows(t[w] || "", a.title) }) ? false : null
+  if (ws.length > 1) {
+    var mine = ws.filter(function(w) { return titleShows(t[w] || "", a.title) })
+    if (!mine.length) return ws.some(inView) ? null : false
+    ws = mine
+  }
+  return ws.some(inView)
 }
+
+// Does the answer depend on the windows `where` looks up? Not for Codex (its
+// window is known) or a Herdr agent in a tab Herdr isn't showing.
+function needsWindows(a) {
+  return !!a && a.source !== "codex" && !(a.source === "herdr" && a.shown !== true)
+}
+
+// The first n characters (whole characters: never half of a surrogate pair).
+function firstChars(s, n) { return Array.from(String(s || "")).slice(0, n).join("") }
 
 // Does a window title show this agent? Claude and Grok put their own title
 // in the terminal title (Grok shortens it with "…"); a spinner may lead.
 function titleShows(windowTitle, agentTitle) {
   if (typeof windowTitle !== "string" || typeof agentTitle !== "string" || agentTitle.length < 4) return false
-  var want = agentTitle.slice(0, 24)
-  return windowTitle.indexOf(want) >= 0
+  return windowTitle.indexOf(firstChars(agentTitle, 24)) >= 0
+}
+
+// Herdr titles its window "<hostname>: <workspace>" by default (its
+// ui.window_title). A shell window that only mentions the workspace (say,
+// "~/Work" for workspace "Work") isn't Herdr's. bin/overherd-jump matches the
+// same way.
+function herdrTitleShows(title, label) {
+  if (typeof title !== "string" || typeof label !== "string" || label === "") return false
+  return title === label || title.slice(-(label.length + 2)) === ": " + label
 }
 
 // ------------------------------------------------------------------ names
@@ -583,20 +624,19 @@ function notifyText(a, kind, opts) {
   return { head: r.name + " finished", body: other }
 }
 
-// A toast for this agent's new status: "send", "skip" or "wait" (whether
-// it's in front of the user can't be told yet: look it up, then decide).
-// Not when that kind is switched off, not for an agent in front of the user,
-// and one "finished" per agent until it's been seen (`told`: a finished toast
-// went out and it hasn't been seen since; an agent woken by background jobs
-// finishes again and again). `facts` as for onScreenOf.
-function toastDecision(a, status, settings, facts, told) {
+// Send a toast for this agent's new status? `shown`: onScreenOf's answer once
+// the facts are in (null, still can't tell: tell anyway, better than
+// silence). Not when that kind is switched off or the agent is in view. One
+// "finished" per agent until it's been seen (`told`: an agent woken by
+// background jobs finishes again and again). Needs-you always tells, except
+// for a Codex row: it's known only by a window title, which any program can
+// set, so one until seen (a title flipping can't flood).
+function toastDecision(a, status, settings, shown, told) {
   var s = settings || {}
-  if (!a) return "skip"
-  if (status === "blocked" && s.notifyBlocked !== true) return "skip"
-  if (status === "done" && (s.notifyDone !== true || told === true)) return "skip"
-  var shown = onScreenOf(a, facts)
-  if (shown === true) return "skip"
-  return shown === false ? "send" : "wait"
+  if (!a || shown === true) return false
+  if (status === "blocked") return s.notifyBlocked === true && !(told === true && a.source === "codex")
+  if (status === "done") return s.notifyDone === true && told !== true
+  return false
 }
 
 // CodexWindows' rows from Hyprland's windows: a title that is Codex's
@@ -708,34 +748,65 @@ function mergeAgents(herdr, claude, requests, titles, grok, codex) {
 
 function shallow(o) { var r = {}; for (var k in o) r[k] = o[k]; return r }
 
-// "Finished, not seen", derived: an agent that goes from working to idle
-// while it isn't on screen counts as done until it's seen (on screen, or
-// jumped to) or works again. Agents outside Herdr have no done of their own;
-// a Herdr agent in Herdr's active tab finishes as idle when no client is
-// attached (Herdr counts its active tab as seen), so it's derived for them
-// too (Herdr's own done passes through untouched). `shown(a)` answers
-// true, false, or null when it can't tell (a Claude or Grok whose own title
-// isn't known: their window is recognised by it). Can't tell is never "not
-// on screen": the candidate waits (`pending`, key -> since when, ms) up to
-// waitMs for a title, then is dropped. `lastRaw` maps key -> each agent's
-// own status at the last merge; `unseen` key -> true; `jumped` keys the user
-// jumped to since. Returns { unseen, pending }.
-function deriveDone(list, lastRaw, unseen, pending, jumped, shown, now, waitMs) {
-  var next = {}, wait = {}
+// One merge's decisions, in one place: what's finished and not seen, what's
+// been told, what waits for the windows, and which toasts to send. The rule:
+// an agent is seen when it's in view (onScreenOf); seeing clears its
+// "finished" mark and `told` together.
+//   state   { raw: key -> each agent's own status at the last merge,
+//             unseen: key -> true (finished while not in view),
+//             told: key -> true (a toast went out; see toastDecision),
+//             pending: key -> { status, raw, since } (waiting for the windows) }
+//   list    the merged agents, with their own statuses
+//   facts   onScreenOf's
+//   looked  when the last finished window lookup started (ms). A decision
+//           whose answer needs the windows waits for a lookup that started
+//           at or after it (they can change: Herdr opened), up to waitMs, then
+//           takes the windows last looked up.
+// Working -> idle is a finish: marked finished if not in view (Herdr
+// finishes its shown tab's agent as idle when no client is attached, so this
+// covers Herdr too). Can't tell is never "not in view": no mark. A change to
+// blocked, or to Herdr's own done, is a toast. Seen: in view, or Herdr's own
+// done turning idle (Herdr marked it seen). A mark also ends when the agent
+// works again. Returns { raw, unseen, told, pending, toasts: [{ key, status }],
+// ask: [keys that started waiting] }.
+function step(state, list, facts, looked, now, settings, waitMs) {
+  var st = state || {}, lastRaw = st.raw || {}
   var limit = waitMs || 10000
-  ;(list || []).forEach(function(a) {
-    if (!a || a.status !== "idle") return
-    var was = !!(unseen && unseen[a.key])
-    var since = pending && pending[a.key] ? pending[a.key] : 0
-    var fresh = lastRaw && lastRaw[a.key] === "working"
-    if (!was && !fresh && !(since && now - since < limit)) return
-    if (jumped && jumped[a.key]) return
-    var s = shown ? shown(a) : false
-    if (s === true) return
-    if (s === false || was) { next[a.key] = true; return }
-    wait[a.key] = since || now                  // can't tell yet: wait for a title
-  })
-  return { unseen: next, pending: wait }
+  var byKey = {}, raw = {}
+  ;(list || []).forEach(function(a) { if (a && a.key) { byKey[a.key] = a; raw[a.key] = a.status } })
+  var unseen = {}, told = {}, pending = {}, toasts = [], ask = []
+  var k
+  for (k in (st.unseen || {})) if (raw[k] === "idle") unseen[k] = true
+  for (k in (st.told || {})) if (byKey[k]) told[k] = true
+  var waiting = {}
+  for (k in (st.pending || {})) if (raw[k] === st.pending[k].raw) waiting[k] = st.pending[k]
+  for (k in raw) {
+    var was = lastRaw[k], s = raw[k]
+    if (was === undefined || was === s) continue       // new to us, or unchanged
+    if (was === "working" && s === "idle") waiting[k] = { status: "done", raw: s, since: now }
+    else if (s === "blocked" || s === "done") waiting[k] = { status: s, raw: s, since: now }
+  }
+  for (k in waiting) {
+    var w = waiting[k], a = byKey[k]
+    if (needsWindows(a) && looked < w.since && now - w.since < limit) {
+      pending[k] = w
+      if (w.since === now) ask.push(k)
+      continue
+    }
+    var shown = onScreenOf(a, facts)
+    var finish = w.raw === "idle"
+    if (finish && shown !== false) continue            // in view, or can't tell
+    if (finish) unseen[k] = true
+    if (toastDecision(a, w.status, settings, shown, told[k] === true)) {
+      toasts.push({ key: k, status: w.status })
+      if (w.status === "done" || a.source === "codex") told[k] = true
+    }
+  }
+  for (k in byKey) {
+    if (!unseen[k] && !told[k]) continue
+    if (onScreenOf(byKey[k], facts) === true || (lastRaw[k] === "done" && raw[k] === "idle")) { delete unseen[k]; delete told[k] }
+  }
+  return { raw: raw, unseen: unseen, told: told, pending: pending, toasts: toasts, ask: ask }
 }
 
 // ------------------------------------------------------- order and counts
@@ -771,18 +842,6 @@ function counts(list) {
 function mostUrgent(list, since) {
   var sorted = sortAgents(list || [], since)
   return sorted.length && (sorted[0].status === "blocked" || sorted[0].status === "done") ? sorted[0] : null
-}
-
-// Status changes that deserve a notification: an agent newly blocked, or
-// newly done. `before` / `after` map key -> status.
-function transitions(before, after) {
-  var out = []
-  for (var k in after) {
-    var was = before[k], now = after[k]
-    if (was === undefined) continue          // new to us: no toast for what was already so
-    if (now !== was && (now === "blocked" || now === "done")) out.push({ key: k, status: now })
-  }
-  return out
 }
 
 // ------------------------------------------------------------------ usage
@@ -826,4 +885,17 @@ function usageBars(record) {
   var stale = record.limitsStale === true
   bars.forEach(function(b) { b.stale = stale })
   return bars
+}
+
+// Should the usage updater run every 3 minutes instead of 15? Omarchy's own
+// Agents widget does only while a provider with several accounts has its
+// active one near the switch threshold (within 15 points, 80% at the default
+// 95%): a single account gains nothing from it, and Anthropic refuses limit
+// probes much more often than that. The same rule, from one usage record.
+function nearAccountSwitch(record) {
+  if (!record || !Array.isArray(record.accounts) || record.accounts.length < 2) return false
+  var limits = Array.isArray(record.limits) ? record.limits : []
+  var threshold = Number(record.accountSwitch && record.accountSwitch.threshold || 95)
+  var from = Math.min(0.8, (threshold - 15) / 100)
+  return limits.some(function(l) { return Number(l && l.percent) >= from })
 }

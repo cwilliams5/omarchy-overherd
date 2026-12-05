@@ -45,7 +45,6 @@ Item {
     details = m
   }
   property bool herdrLive: false            // at least one Herdr session connected
-  signal updated()
 
   // ============================================================ settings
   property var settings: Settings.defaults()
@@ -88,7 +87,8 @@ Item {
     interval: 500
     onTriggered: if (root.settingsError !== "" && root.owner)
       Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
-                     "Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError])
+                     "Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError
+                     + (root.settingsRead ? "" : ". Until then notifications are off and no transcripts are read.")])
   }
 
   // Save one setting (a user's click only). Returns false when refused.
@@ -121,6 +121,7 @@ Item {
     id: saver
     path: root.settingsPath
     atomicWrites: true
+    blockWrites: true                       // written before the next save re-reads the file
     printErrors: false
     onSaveFailed: function(err) {
       settingsCheck.reload()
@@ -244,19 +245,21 @@ Item {
   }
   property var herdrSids: ({})              // session ids Herdr reports: those Groks are Herdr's rows
 
-  // ====================================================== on screen
-  // One rule (Model.onScreenOf): an agent is on screen when the window the
-  // jump would focus is the active one (in Herdr: and it's in the tab Herdr
-  // shows). The facts are looked up only when a decision needs them (an
-  // agent finished, or a toast is due, and it might be in front of the
-  // user): `overherd-jump where` (the jump's own process walk: Herdr
-  // clients' windows, each agent's windows), and, when Herdr's window is the
-  // one in front, a fresh snapshot of that session (which tab it shows).
-  // Never on window events, focus changes or a timer.
+  // ============================================================ in view
+  // One rule (Model.onScreenOf): an agent is in view when a window the jump
+  // would focus is (the seenWhen setting: any visible window, or only the
+  // focused one) and, in Herdr, it's in the tab Herdr shows (HerdrSession
+  // keeps that from Herdr's events). Which windows are an agent's comes from
+  // `overherd-jump where` (the jump's own process walk), run only when a
+  // decision needs it (an agent finished, or a toast is due), never on window
+  // events or a timer. Its answer is kept: marking a finish waits for a fresh
+  // one, seeing an agent later uses the kept one (a terminal's window keeps
+  // its address while it's open; a stale map can only miss windows).
   property var whereInfo: ({ clients: {}, pids: {} })
-  property double whereAt: 0
+  property bool whereOk: false              // a lookup has answered at least once
+  property double whereStarted: 0
+  property double whereLooked: 0            // when the last finished lookup started, answered or not
   property bool whereAgain: false
-  readonly property int freshMs: 3000
   function askWhere() { if (owner) whereSoon.restart() }
   Timer { id: whereSoon; interval: 50; onTriggered: root.runWhere() }
   function runWhere() {
@@ -265,6 +268,7 @@ Item {
     claude.sessions.forEach(function(c) { if (Model.isPid(c.pid)) pids[c.pid] = true })
     grok.sessions.forEach(function(g) { if (Model.isPid(g.pid)) pids[g.pid] = true })
     whereProc.command = ["timeout", "5", jumpPath, "where"].concat(Object.keys(pids).slice(0, 200))
+    whereStarted = Date.now()
     whereProc.running = true
   }
   Process {
@@ -273,51 +277,64 @@ Item {
       onStreamFinished: {
         var d = null
         try { d = JSON.parse(text) } catch (e) { d = null }
-        if (!d || d.ok !== true) return
+        if (!d || d.ok !== true) return             // failed: the kept answer stands
         root.whereInfo = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
                            pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
-        root.whereAt = Date.now()
-        root.refreshShownFocus()
-        mergeSoon.restart()
+        root.whereOk = true
       }
     }
-    onExited: if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
-  }
-  // Herdr's window is the one in front: which tab it shows, read now (Herdr
-  // sends no event for that we act on: a snapshot per tab switch was the cost).
-  function refreshShownFocus() {
-    var active = addressOf(Hyprland.activeToplevel), c = whereInfo.clients || {}
-    for (var i = 0; i < herdr.count; i++) {
-      var h = herdr.objectAt(i)
-      if (h && (c[h.sessionName] || []).indexOf(active) >= 0) h.requestSnapshot()
-    }
-  }
-  // Focus moving can show an agent that finished unseen.
-  Connections {
-    target: Hyprland
-    function onActiveToplevelChanged() { if (root.owner) mergeSoon.restart() }
+    // The exit can be reported before the output has been read: a tick later.
+    onExited: Qt.callLater(function() {
+      root.whereLooked = root.whereStarted
+      mergeSoon.restart()
+      if (root.whereAgain) { root.whereAgain = false; whereSoon.restart() }
+    })
   }
 
+  // Tests set this (offscreen there's no Hyprland): { windows: [{ address,
+  // active, shown, covered }], titles: { address: title } }.
+  property var screenOverride: null
   function addressOf(t) { var a = t ? String(t.address || "") : ""; return a === "" ? "" : (a.indexOf("0x") === 0 ? a : "0x" + a) }
   // The facts Model.onScreenOf decides from, as they are now.
   function screenFacts() {
-    var titles = {}, now = Date.now(), focus = {}
-    Hyprland.toplevels.values.forEach(function(t) { titles[root.addressOf(t)] = String(t.title || "") })
-    for (var i = 0; i < herdr.count; i++) { var h = herdr.objectAt(i); if (h) focus[h.sessionName] = now - h.snapAt < freshMs && h.snapAt >= whereAt - freshMs }
-    return { activeAddress: addressOf(Hyprland.activeToplevel), titles: titles, clients: whereInfo.clients,
-             clientsFresh: now - whereAt < freshMs, focusFresh: focus, pids: whereInfo.pids }
+    var wins = [], titles = {}
+    if (screenOverride) {
+      wins = screenOverride.windows || []
+      titles = screenOverride.titles || {}
+    } else {
+      var active = addressOf(Hyprland.activeToplevel)
+      Hyprland.toplevels.values.forEach(function(t) {
+        var addr = root.addressOf(t), ws = t.workspace
+        titles[addr] = String(t.title || "")
+        wins.push({ address: addr, active: addr !== "" && addr === active, shown: !!(ws && ws.active), covered: !!(ws && ws.hasFullscreen) })
+      })
+    }
+    return { visible: Model.visibleWindows(wins, settings.seenWhen), titles: titles, mapped: whereOk,
+             clients: whereInfo.clients, pids: whereInfo.pids }
   }
+  // What's in view changed: a marked agent may now be seen. Decided in
+  // memory (no process), and only while something is marked.
+  function viewChanged() { if (owner && (Object.keys(unseen).length || Object.keys(told).length)) mergeSoon.restart() }
+  readonly property var viewEvents: ["workspacev2", "focusedmonv2", "movewindowv2", "moveworkspacev2", "fullscreen",
+                                     "openwindow", "closewindow", "activespecial"]
+  Connections {
+    target: Hyprland
+    function onActiveToplevelChanged() { root.viewChanged() }
+    function onRawEvent(ev) { if (ev && root.viewEvents.indexOf(ev.name) >= 0) root.viewChanged() }
+  }
+  onScreenOverrideChanged: viewChanged()
+  property string seenWhen: settings.seenWhen
+  onSeenWhenChanged: viewChanged()
 
   // ================================================================ merge
   property var since: ({})                  // key -> when it entered its status (ms)
   property var rawStatus: ({})              // key -> the agent's own status at the last merge
-  property var unseen: ({})                 // key -> true: finished while not on screen (derived)
-  property var jumped: ({})                 // key -> true: jumped to since the last merge
-  property var pendingDone: ({})            // key -> ms: finished, waiting to tell whether it was on screen
-  property var pendingToasts: ({})          // key -> { status, since }: a toast waiting to tell the same
-  property var told: ({})                   // key -> true: a "finished" toast went out, not seen since
-  Timer { id: pendingCheck; interval: 1600; onTriggered: mergeSoon.restart() }    // decide what's still waiting
-  property var lastStatus: ({})             // key -> status, for notifications
+  property var unseen: ({})                 // key -> true: finished while not in view
+  property var told: ({})                   // key -> true: a toast went out, not seen since (Model.toastDecision)
+  property var pending: ({})                // key -> a decision waiting for the windows (Model.step)
+  readonly property int waitMs: 10000       // the longest a decision waits for a fresh lookup
+  Timer { id: pendingCheck; interval: root.waitMs + 100; onTriggered: mergeSoon.restart() }
+  property var lastStatus: ({})             // key -> status as shown, for `since`
   property string lastAgentsText: ""
 
   Timer { id: mergeSoon; interval: 60; onTriggered: root.merge() }
@@ -339,64 +356,39 @@ Item {
     var cFor = herdrAgents.filter(function(a) { return a.agent === "codex" && a.sessionId }).map(function(a) { return a.sessionId })
     if (JSON.stringify(gFor) !== JSON.stringify(grok.detailsFor)) grok.detailsFor = gFor
     if (JSON.stringify(cFor) !== JSON.stringify(codex.detailsFor)) codex.detailsFor = cFor
-    // "Finished, not seen", derived (Model.deriveDone). A new decision that
-    // can't be told yet looks the facts up once; after 1.5 s it's dropped.
-    var raw = {}
-    merged.forEach(function(a) { raw[a.key] = a.status })
-    var facts = screenFacts()
-    var shown = function(a) { return Model.onScreenOf(a, facts) }
-    var dd = Model.deriveDone(merged, rawStatus, unseen, pendingDone, jumped, shown, Date.now(), 1500)
-    var fresh = Object.keys(dd.pending).filter(function(k) { return !pendingDone[k] })
-    rawStatus = raw
-    unseen = dd.unseen
-    pendingDone = dd.pending
-    if (fresh.length) {
+    // Finished and not seen, toasts, seen (Model.step). A decision that needs
+    // the windows asks for a lookup once and waits for it.
+    var now = Date.now()
+    var r = Model.step({ raw: rawStatus, unseen: unseen, told: told, pending: pending }, merged, screenFacts(), whereLooked, now, settings, waitMs)
+    rawStatus = r.raw
+    unseen = r.unseen
+    told = r.told
+    pending = r.pending
+    if (r.ask.length) {
       askWhere()
-      var claudeKeys = fresh.filter(function(k) { return k.indexOf("claude/") === 0 })
-      if (claudeKeys.length) claude.readTitlesFor(claudeKeys.map(function(k) { return k.slice(7) }))   // picks among one terminal's windows
+      // A Claude outside Herdr whose title isn't known yet: read it (its
+      // window is the one showing it, in a terminal with several windows).
+      var untitled = merged.filter(function(a) { return a.source === "claude" && !a.title && r.ask.indexOf(a.key) >= 0 })
+      if (untitled.length) claude.readTitlesFor(untitled.map(function(a) { return a.sessionId }))
     }
-    merged.forEach(function(a) { if (dd.unseen[a.key]) a.status = "done" })
-    // Seen since its "finished" toast: shown now, jumped to, or Herdr's own
-    // done turned to idle (Herdr marked it seen).
-    var nextTold = {}
-    merged.forEach(function(a) {
-      if (!told[a.key]) return
-      var seen = jumped[a.key] || shown(a) === true || (lastStatus[a.key] === "done" && a.status === "idle")
-      if (!seen) nextTold[a.key] = true
-    })
-    told = nextTold
-    jumped = ({})
-    var now = Date.now(), status = {}, nextSince = {}
+    if (Object.keys(pending).length) pendingCheck.restart()
+    merged.forEach(function(a) { if (unseen[a.key]) a.status = "done" })
+    var status = {}, nextSince = {}
     merged.forEach(function(a) {
       status[a.key] = a.status
       nextSince[a.key] = lastStatus[a.key] === a.status && since[a.key] ? since[a.key] : now
     })
-    var news = Model.transitions(lastStatus, status)
     since = nextSince
     lastStatus = status
     var sorted = Model.sortAgents(merged, nextSince)
     var text = JSON.stringify(sorted)
-    if (text !== lastAgentsText) {             // a focus change that changed nothing republishes nothing
+    if (text !== lastAgentsText) {             // a view change that changed nothing republishes nothing
       lastAgentsText = text
       agents = sorted
       counts = Model.counts(merged)
     }
     herdrLive = live
-    // Toasts: the new transitions, and those waiting on the facts.
-    var waiting = {}
-    for (var k in pendingToasts) if (status[k] === pendingToasts[k].status) waiting[k] = pendingToasts[k]
-    news.forEach(function(t) { waiting[t.key] = { status: t.status, since: now } })
-    var still = {}
-    for (var key in waiting) {
-      var a = find(key)
-      var w = waiting[key]
-      var d = Model.toastDecision(a, w.status, settings, facts, told[key] === true)
-      if (d === "wait" && now - w.since < 1500) { still[key] = w; if (w.since === now) askWhere(); continue }
-      if (d !== "skip") root.notify(a, w.status)     // still can't tell after 1.5 s: tell (better than silence)
-    }
-    pendingToasts = still
-    if (Object.keys(still).length || Object.keys(dd.pending).length) pendingCheck.restart()
-    updated()
+    r.toasts.forEach(function(t) { root.notify(root.find(t.key), t.status) })
   }
 
   function find(key) {
@@ -412,14 +404,13 @@ Item {
              details: Model.detailsLine(a, settings.details, a && a.sessionId ? details[a.sessionId] : null) }
   }
 
-  // Send one (Model.toastDecision said so).
+  // Send one (Model.step said so). Its click asks this service to jump, so
+  // a click counts as seeing the agent, like a click in the panel.
   function notify(a, status) {
-    if (!owner || !a) return
+    if (!owner || !a || !jumpArgs(a)) return
     var n = Model.toastText(Model.notifyText(a, status, nameOptions(a)))
-    var args = jumpArgs(a)
-    if (!args) return
-    if (status === "done") { var t = {}; for (var k in told) t[k] = told[k]; t[a.key] = true; told = t }
-    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", imagePath, "-u", "normal", n.head, n.body, "--exec"].concat(args))
+    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", imagePath, "-u", "normal", n.head, n.body,
+                   "--exec", "omarchy-shell", "-q", "io.github.cwilliams5.overherd.control", "jump", a.key])
   }
 
   // ================================================================= jump
@@ -431,7 +422,7 @@ Item {
       return base.concat(["herdr", sock, a.paneId, a.workspace || ""])
     }
     if ((a.source === "claude" || a.source === "grok") && Model.isPid(a.pid))
-      return base.concat(["pid", String(a.pid)]).concat(a.title ? [String(a.title).slice(0, 24)] : [])
+      return base.concat(["pid", String(a.pid)]).concat(a.title ? [Model.firstChars(a.title, 24)] : [])
     if (a.source === "codex" && /^0x[0-9a-fA-F]{1,16}$/.test(String(a.address))) return base.concat(["window", a.address])
     return null
   }
@@ -445,8 +436,19 @@ Item {
     var args = a ? jumpArgs(a) : null
     if (!args) return false
     Util.execArgv(args)
-    if (unseen[key] || told[key]) { var j = {}; for (var k in jumped) j[k] = jumped[k]; j[key] = true; jumped = j; mergeSoon.restart() }
+    seen(key)
     return true
+  }
+  // Jumped to: seen. Its mark and `told` go now (Model.step clears them the
+  // same way when it comes into view).
+  function seen(key) {
+    if (!unseen[key] && !told[key]) return
+    var u = {}, t = {}, k
+    for (k in unseen) if (k !== key) u[k] = true
+    for (k in told) if (k !== key) t[k] = true
+    unseen = u
+    told = t
+    mergeSoon.restart()
   }
   function jumpUrgent() {
     var a = Model.mostUrgent(agents, since)
@@ -492,6 +494,7 @@ Item {
       required property string fileName
       required property string filePath
       readonly property string agentId: fileName.replace(/\.json$/, "")
+      Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted
       property FileView file: FileView {
         path: /^[a-z0-9_-]{1,32}\.json$/.test(fileName) ? filePath : ""
         watchChanges: true
@@ -544,20 +547,25 @@ Item {
   }
   readonly property bool runUpdater: owner && settings.showUsage === true
     && (settings.refreshUsage === "always" || (settings.refreshUsage === "auto" && !builtinAgentsOnBar))
-  readonly property bool nearLimit: usage.some(function(u) { return u.bars.some(function(b) { return b.percent >= 0.8 }) })
+  // Every 15 minutes, 3 near an account switch (Omarchy's widget's own rule).
+  readonly property bool nearLimit: Object.keys(usageRecords).some(function(id) { return Model.nearAccountSwitch(usageRecords[id]) })
   Timer {
     interval: root.nearLimit ? 180000 : 900000
     repeat: true
     running: root.runUpdater
-    triggeredOnStart: true
-    onTriggered: if (!updater.running) {
-      // Only the agents whose usage is shown, when that's narrowed.
-      var only = Array.isArray(root.settings.usageAgents) ? root.settings.usageAgents : []
-      // Limits only: they're all the bars show (the full run also walks
-      // every transcript for Omarchy's own history view).
-      updater.command = ["omarchy-agent-usage-update", "--limits-only"].concat(only)
-      updater.running = true
-    }
+    onTriggered: root.updateUsage()
+  }
+  // The first run waits a little: installing or updating plugins reloads
+  // every service several times in a row, and each would start one.
+  Timer { interval: 20000; running: root.runUpdater; onTriggered: root.updateUsage() }
+  function updateUsage() {
+    if (updater.running) return
+    // Only the agents whose usage is shown, when that's narrowed.
+    var only = Array.isArray(settings.usageAgents) ? settings.usageAgents : []
+    // Limits only: they're all the bars show (the full run also walks
+    // every transcript for Omarchy's own history view).
+    updater.command = ["omarchy-agent-usage-update", "--limits-only"].concat(only)
+    updater.running = true
   }
   Process { id: updater }
 

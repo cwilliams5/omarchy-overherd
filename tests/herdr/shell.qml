@@ -11,6 +11,7 @@ ShellRoot {
     sessionName: ""
     onAgentsUpdated: console.log("STATE " + JSON.stringify({
       live: live, snapshots: snapshots,
+      shown: agents.filter(function(a) { return a.shown }).map(function(a) { return a.paneId }),
       agents: agents.map(function(a) { return a.paneId + "=" + a.status + "@" + a.workspace + (a.title ? "" : "") })
     }))
     onLiveChanged: console.log("LIVE " + live)

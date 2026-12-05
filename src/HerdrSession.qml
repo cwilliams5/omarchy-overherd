@@ -9,10 +9,12 @@ import "Model.js" as Model
 //   agents : one long-lived connection subscribed to each agent pane's status
 //            (Herdr requires a pane id per subscription); rebuilt whenever the
 //            set of agent panes changes
-//   snapshot: `herdr api snapshot` (one short process per lifecycle burst).
+//   snapshot: `herdr api snapshot`, a short process: one per lifecycle burst,
+//            and one more as the status subscription (re)starts.
 //            Not a socket: Herdr answers one request per connection and then
 //            closes it, and Quickshell logs every such close as a warning
 //            (a journal line per Herdr event).
+// Which tab Herdr shows comes from its tab.focused events (no snapshot).
 // Herdr closes a connection that sends anything after subscribing, so each
 // role keeps to its own connection. Retries back off (0.5 s doubling to 60 s)
 // and the backoff resets only after a connection has stayed up for 10 s.
@@ -28,7 +30,6 @@ Item {
   property var agents: []           // Model.herdrAgents records
   property bool live: false         // life subscribed and the first snapshot in
   property int snapshots: 0
-  property double snapAt: 0          // when the last snapshot landed (which tab Herdr shows, as of then)
   signal agentsUpdated()
 
   readonly property bool wanted: socketPath !== ""
@@ -55,6 +56,10 @@ Item {
   Component.onCompleted: if (wanted) life.connected = true
   function retryNow() {
     lifeBackoff.delay = 500
+    agentsBackoff.delay = 500
+    // The status socket may be deep in its own backoff (a server that crashed
+    // and left its socket): reconnect it now too.
+    if (agentsRetry.running) { agentsRetry.stop(); Qt.callLater(function() { if (!status.connected && root.panes.length > 0) status.connected = true }) }
     if (wanted && !life.connected) { lifeRetry.stop(); Qt.callLater(function() { if (!life.connected) life.connected = true }) }
   }
   onSocketPathChanged: if (wanted && !life.connected) Qt.callLater(function() { life.connected = true })
@@ -70,6 +75,8 @@ Item {
         if (!m) return
         if (m.id === "life" && m.result && m.result.type === "subscription_started") { root.requestSnapshot(); return }
         if (m.id === "life" && m.error) return        // events_lost: Herdr closes; we resubscribe
+        var tab = Model.focusEvent(m)
+        if (tab !== null) { root.setShownTab(tab); return }
         if (Model.needsSnapshot(m.event)) snapDebounce.restart()
       }
     }
@@ -108,11 +115,12 @@ Item {
     var m = null
     try { m = JSON.parse(text) } catch (e) { return false }
     var s = m && m.result && m.result.snapshot
-    if (!s) return false
+    // No agents list: not a snapshot this version understands (a Herdr update
+    // reshaped it?). Keep what was known and retry, rather than show no agents.
+    if (!s || !Array.isArray(s.agents)) return false
     snapBackoff.delay = 500
     agents = Model.herdrAgents(s, sessionName)
     snapshots++
-    snapAt = Date.now()
     live = life.connected
     setPanes(agents.map(function(a) { return a.paneId }))
     agentsUpdated()
@@ -163,6 +171,22 @@ Item {
     panes = next
     if (status.connected) { rebuild = true; status.connected = false }
     else if (next.length > 0 && !agentsRetry.running) status.connected = true
+  }
+
+  // Herdr now shows this tab: its agents are shown, every other one isn't.
+  function setShownTab(tabId) {
+    if (snapProc.running) snapAgain = true          // a snapshot out read Herdr before this change
+    var changed = false
+    var list = agents.map(function(a) {
+      var shown = a.tabId === tabId
+      if (a.shown === shown) return a
+      changed = true
+      var r = {}
+      for (var k in a) r[k] = a[k]
+      r.shown = shown
+      return r
+    })
+    if (changed) { agents = list; agentsUpdated() }
   }
 
   function applyStatus(ev) {

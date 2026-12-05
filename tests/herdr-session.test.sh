@@ -109,6 +109,7 @@ H pane report-agent --source test --agent claude --state working "$P3" >/dev/nul
 expect 5 "a new agent in the gap is found" "'$P3=working@charlie' in a"
 H pane report-agent --source test --agent claude --state blocked "$P3" >/dev/null
 expect 6 "a status change before its subscription starts isn't lost" "'$P3=blocked@charlie' in a"
+clean QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" --any-display call test setSubscribeDelay 0 >/dev/null 2>&1
 
 # A status change while a snapshot is out reading Herdr: the older snapshot
 # must not put the old status back.
@@ -123,6 +124,26 @@ rm -f "$D/hold"                                              # (later snapshots 
 H pane report-agent --source test --agent claude --state blocked "$PNOW" >/dev/null
 expect 8 "a status change during a snapshot isn't undone by it (once every snapshot is in)" \
   "s['snapshots'] >= $SN + 2 and any(x.startswith('$PNOW=blocked') for x in a)"
+
+# Which tab Herdr shows comes from its tab.focused events, with no snapshot
+# (a snapshot per tab switch was the cost).
+WSID=$(H pane list | python3 -I -c 'import json,sys,os; ps=json.load(sys.stdin)["result"]["panes"]; print([p for p in ps if p["pane_id"]==sys.argv[1]][0]["workspace_id"])' "$PNOW")
+H tab create --workspace "$WSID" --label second >/dev/null
+TABS=$(H tab list --workspace "$WSID" 2>/dev/null || H tab list)
+T1=$(printf '%s' "$TABS" | python3 -I -c 'import json,sys; t=[x for x in json.load(sys.stdin)["result"]["tabs"] if x["workspace_id"]==sys.argv[1]]; print(t[0]["tab_id"])' "$WSID")
+T2=$(printf '%s' "$TABS" | python3 -I -c 'import json,sys; t=[x for x in json.load(sys.stdin)["result"]["tabs"] if x["workspace_id"]==sys.argv[1]]; print(t[-1]["tab_id"])' "$WSID")
+PT=$(H pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print([p["pane_id"] for p in ps if p["tab_id"]==sys.argv[1]][0])' "$T2")
+H pane report-agent --source test --agent claude --state working "$PT" >/dev/null
+expect 5 "(an agent in a second tab)" "any(x.startswith('$PT=working') for x in a)"
+H tab focus "$T1" >/dev/null
+expect 5 "(Herdr shows the first tab)" "'$PT' not in s['shown'] and '$PNOW' in s['shown']"
+snaps() { last_state | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["snapshots"])'; }
+SN=$(snaps)                                                  # wait until every snapshot from the new tab and agent is in
+for ((i = 0; i < 10; i++)); do sleep 3; N=$(snaps); [ "$N" = "$SN" ] && break; SN=$N; done
+H tab focus "$T2" >/dev/null
+expect 5 "a tab switch moves 'shown' from Herdr's tab.focused event, no snapshot" "'$PT' in s['shown'] and '$PNOW' not in s['shown'] and s['snapshots'] == $SN"
+H tab focus "$T1" >/dev/null
+expect 5 "...and back" "'$PNOW' in s['shown'] and '$PT' not in s['shown'] and s['snapshots'] == $SN"
 
 for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
   SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")

@@ -7,6 +7,7 @@
 var DEFAULTS = {
   notifyBlocked: true,       // a toast when an agent starts waiting on you
   notifyDone: true,          // a toast when an agent finishes while you're elsewhere
+  seenWhen: "visible",       // an agent counts as seen when its window is: visible (on a shown workspace) / focused
   readTranscripts: true,     // read the end of agents' transcripts / session files at all (the waiting request, outside-Herdr titles, details); off: never
   showRequests: true,        // read the waiting request from the session's transcript
   showUsage: true,           // compact usage bars in the panel
@@ -23,6 +24,7 @@ var DEFAULTS = {
 var SAFE = {
   notifyBlocked: false,
   notifyDone: false,
+  seenWhen: "visible",
   readTranscripts: false,
   showRequests: false,
   showUsage: true,
@@ -36,6 +38,11 @@ var SAFE = {
 
 var DETAILS = ["off", "earmark", "transcripts"]
 var REFRESH = ["auto", "always", "never"]
+var SEEN = ["visible", "focused"]
+
+// A key Overherd knows (its own: not "constructor" or "toString", which every
+// object answers to).
+function known(k) { return Object.prototype.hasOwnProperty.call(DEFAULTS, k) }
 
 function copy(o) { return JSON.parse(JSON.stringify(o)) }
 
@@ -52,13 +59,17 @@ function parse(text) {
   try { data = JSON.parse(text) } catch (e) { out.problems.push("not valid JSON"); return out }
   if (!data || typeof data !== "object" || Array.isArray(data)) { out.problems.push("not a JSON object"); return out }
   for (var k in data) {
-    if (!(k in DEFAULTS)) { out.extra[k] = data[k]; continue }
+    if (!known(k)) { out.extra[k] = data[k]; continue }
     var v = data[k], ok = false
     if (typeof DEFAULTS[k] === "boolean") ok = typeof v === "boolean"
     else if (k === "refreshUsage") ok = REFRESH.indexOf(v) >= 0
     else if (k === "details") ok = DETAILS.indexOf(v) >= 0
+    else if (k === "seenWhen") ok = SEEN.indexOf(v) >= 0
     else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9_-]{1,32}$/.test(s) })
-    else if (k === "launchCommand") ok = Array.isArray(v) && v.length <= 32 && v.every(function(s) { return typeof s === "string" && s !== "" && s.length <= 400 })
+    // (It travels as one argument, OVERHERD_LAUNCH=<json>: Omarchy refuses
+    // a click command with a word over 4096 characters.)
+    else if (k === "launchCommand") ok = Array.isArray(v) && v.length <= 32 && JSON.stringify(v).length <= 3000
+      && v.every(function(s) { return typeof s === "string" && s !== "" && s.length <= 400 })
     if (ok) out.settings[k] = copy(v)
     else out.problems.push(k + ": not a valid value (using " + JSON.stringify(DEFAULTS[k]) + ")")
   }
@@ -83,13 +94,13 @@ function serialize(settings, extra) {
   Object.keys(DEFAULTS).forEach(function(k) {
     if (JSON.stringify(settings[k]) !== JSON.stringify(DEFAULTS[k])) o[k] = settings[k]
   })
-  Object.keys(extra || {}).sort().forEach(function(k) { if (!(k in o)) o[k] = extra[k] })
+  Object.keys(extra || {}).sort().forEach(function(k) { if (!Object.prototype.hasOwnProperty.call(o, k)) o[k] = extra[k] })
   return JSON.stringify(o, null, 2) + "\n"
 }
 
 // Apply one change; refuse keys and values parse() wouldn't accept.
 function withChange(settings, key, value) {
-  if (!(key in DEFAULTS)) return null
+  if (!known(key)) return null
   var trial = {}
   trial[key] = value
   var r = parse(JSON.stringify(trial))

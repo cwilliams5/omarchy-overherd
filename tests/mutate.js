@@ -10,6 +10,11 @@
 //                                   that doesn't fail twice is FLAKY
 //   node tests/mutate.js <name>...  only these mutants
 //
+// A mutant's suites run fastest first and stop at the first that kills it
+// (--confirm and --all run them all). Each suite runs under GNU timeout,
+// which signals its whole process group: a hung suite takes its Quickshell
+// and Herdr server with it.
+//
 // Suites: "model", "settings" (node), "jump", "herdr", "claude", "grok",
 // "widget" (the sealed shell suites; the QML ones take 30-90 s each). It
 // copies only files git knows about (`git add` new files first), runs the
@@ -69,11 +74,14 @@ function parses(file) {
 }
 
 // Runs the named suites in dir: { passed, failures: [names of failed checks] }.
-function runSuites(dir, names) {
+const ORDER = ["model", "settings", "jump", "grok", "claude", "herdr", "widget"]
+function runSuites(dir, names, every) {
   const failures = []
-  for (const name of names) {
+  const sorted = names.slice().sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))
+  for (const name of sorted) {
+    if (failures.length && !every) break
     const [command, commandArgs] = SUITES[name]
-    const run = spawnSync(command, commandArgs, { cwd: dir, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL" })
+    const run = spawnSync("timeout", ["-k", "15", "600", command].concat(commandArgs), { cwd: dir, encoding: "utf8", timeout: 640000, killSignal: "SIGKILL" })
     const out = (run.stdout || "") + (run.stderr || "")
     let named = 0
     for (const line of out.split("\n")) {
@@ -93,7 +101,7 @@ function runSuites(dir, names) {
 const everything = Object.keys(SUITES)
 const wanted = all ? everything : [...new Set(mutants.flatMap((m) => m.suites))]
 const baselineDir = copyRepo()
-const baseline = runSuites(baselineDir, wanted)
+const baseline = runSuites(baselineDir, wanted, true)
 fs.rmSync(baselineDir, { recursive: true, force: true })
 if (!baseline.passed) {
   console.log("The unmutated suites fail, so no mutant can be judged:\n  " + baseline.failures.join("\n  "))
@@ -120,14 +128,14 @@ for (const mutant of mutants) {
       continue
     }
     const names = all ? everything : mutant.suites
-    const result = runSuites(dir, names)
+    const result = runSuites(dir, names, all || confirm)
     if (result.passed) {
       survivors++
       console.log("SURVIVED " + mutant.name + " (" + mutant.why + ")")
       continue
     }
     if (confirm) {
-      const again = runSuites(dir, names)
+      const again = runSuites(dir, names, true)
       if (!result.failures.some((name) => again.failures.indexOf(name) >= 0)) {
         survivors++
         console.log("FLAKY    " + mutant.name + ": " + result.failures[0] + " failed once, not again")

@@ -43,21 +43,21 @@
   {
     "name": "finished-guessed",
     "file": "src/Model.js",
-    "find": "    if (s === false || was) { next[a.key] = true; return }",
-    "replace": "    if (s !== true || was) { next[a.key] = true; return }",
+    "find": "    if (finish && shown !== false) continue            // in view, or can't tell",
+    "replace": "    if (finish && shown === true) continue",
     "why": "can't tell whether it's on screen becomes 'not on screen'",
     "suites": [
-      "model"
+      "model",
+      "widget"
     ]
   },
   {
     "name": "finished-not-cleared-by-jump",
-    "file": "src/Model.js",
-    "find": "    if (jumped && jumped[a.key]) return\n",
-    "replace": "",
+    "file": "src/Service.qml",
+    "find": "  function seen(key) {\n    if (!unseen[key] && !told[key]) return",
+    "replace": "  function seen(key) {\n    return",
     "why": "jumping to a finished agent doesn't mark it seen",
     "suites": [
-      "model",
       "widget"
     ]
   },
@@ -74,8 +74,8 @@
   {
     "name": "new-agent-toast",
     "file": "src/Model.js",
-    "find": "    if (was === undefined) continue          // new to us: no toast for what was already so\n",
-    "replace": "",
+    "find": "    if (was === undefined || was === s) continue       // new to us, or unchanged",
+    "replace": "    if (was === s) continue",
     "why": "a toast for every agent already blocked when the shell starts",
     "suites": [
       "model"
@@ -125,12 +125,11 @@
   {
     "name": "unknown-keys-dropped",
     "file": "src/Settings.js",
-    "find": "    if (!(k in DEFAULTS)) { out.extra[k] = data[k]; continue }",
-    "replace": "    if (!(k in DEFAULTS)) continue",
+    "find": "    if (!known(k)) { out.extra[k] = data[k]; continue }",
+    "replace": "    if (!known(k)) continue",
     "why": "a save drops keys Overherd doesn't know",
     "suites": [
-      "settings",
-      "widget"
+      "settings"
     ]
   },
   {
@@ -236,8 +235,8 @@
   {
     "name": "r2-herdr-not-derived",
     "file": "src/Model.js",
-    "find": "    if (!a || a.status !== \"idle\") return",
-    "replace": "    if (!a || a.status !== \"idle\" || a.source === \"herdr\") return",
+    "find": "    if (was === \"working\" && s === \"idle\") waiting[k]",
+    "replace": "    if (was === \"working\" && s === \"idle\" && byKey[k].source !== \"herdr\") waiting[k]",
     "why": "Herdr's active-tab agent finishing with no client: no finished",
     "suites": [
       "model",
@@ -247,11 +246,12 @@
   {
     "name": "r5-no-window-is-off-screen",
     "file": "src/Model.js",
-    "find": "  if (ws.length === 0) return null                // no window of its own (tmux, zellij): can't tell",
+    "find": "  if (ws.length === 0) return null                  // no window of its own (tmux, zellij): can't tell",
     "replace": "  if (ws.length === 0) return false",
     "why": "tmux/zellij: a confident 'not on screen', a false finished every turn",
     "suites": [
-      "model"
+      "model",
+      "widget"
     ]
   },
   {
@@ -357,7 +357,7 @@
   {
     "name": "s4-shared-terminal",
     "file": "src/Model.js",
-    "find": "      if (!named(active)) return wins.some(named) ? false : null\n",
+    "find": "      if (!named.length) return wins.some(inView) ? null : false\n      wins = named\n",
     "replace": "",
     "why": "any window of Herdr's single-instance terminal counts as Herdr",
     "suites": [
@@ -376,19 +376,19 @@
   },
   {
     "name": "s5-focus-stale-trusted",
-    "file": "src/Model.js",
-    "find": "    if (!(c.focusFresh || {})[a.session || \"\"]) return null\n",
-    "replace": "",
+    "file": "src/HerdrSession.qml",
+    "find": "        if (tab !== null) { root.setShownTab(tab); return }",
+    "replace": "        if (tab !== null) return",
     "why": "which tab Herdr shows trusted from a stale snapshot",
     "suites": [
-      "model"
+      "herdr"
     ]
   },
   {
     "name": "s14-told-ignored",
     "file": "src/Model.js",
-    "find": "(s.notifyDone !== true || told === true)",
-    "replace": "(s.notifyDone !== true)",
+    "find": "  if (status === \"done\") return s.notifyDone === true && told !== true",
+    "replace": "  if (status === \"done\") return s.notifyDone === true",
     "why": "a woken agent toasts 'finished' every time",
     "suites": [
       "model",
@@ -397,21 +397,23 @@
   },
   {
     "name": "s14-told-never-set",
-    "file": "src/Service.qml",
-    "find": "    if (status === \"done\") { var t = {}; for (var k in told) t[k] = told[k]; t[a.key] = true; told = t }\n",
-    "replace": "",
+    "file": "src/Model.js",
+    "find": "      if (w.status === \"done\" || a.source === \"codex\") told[k] = true",
+    "replace": "      if (a.source === \"codex\") told[k] = true",
     "why": "the finished toast isn't remembered",
     "suites": [
+      "model",
       "widget"
     ]
   },
   {
     "name": "s2-ask-every-merge",
-    "file": "src/Service.qml",
-    "find": "    var fresh = Object.keys(dd.pending).filter(function(k) { return !pendingDone[k] })",
-    "replace": "    var fresh = Object.keys(dd.pending)",
+    "file": "src/Model.js",
+    "find": "      if (w.since === now) ask.push(k)",
+    "replace": "      ask.push(k)",
     "why": "a waiting decision looks the windows up on every merge",
     "suites": [
+      "model",
       "widget"
     ]
   },
@@ -448,8 +450,8 @@
   {
     "name": "r2-wait-not-told",
     "file": "src/Model.js",
-    "find": "  return shown === false ? \"send\" : \"wait\"",
-    "replace": "  return \"send\"",
+    "find": "    if (needsWindows(a) && looked < w.since && now - w.since < limit) {",
+    "replace": "    if (needsWindows(a) && !facts.mapped && now - w.since < limit) {",
     "why": "can't tell is toasted at once instead of looked up",
     "suites": [
       "model"
@@ -468,8 +470,8 @@
   {
     "name": "herdr-any-window",
     "file": "src/Model.js",
-    "find": "    if (wins.indexOf(active) < 0) return false      // no Herdr window of its session in front\n",
-    "replace": "",
+    "find": "    return wins.some(inView)\n  }\n  if (!c.mapped) return null",
+    "replace": "    return true\n  }\n  if (!c.mapped) return null",
     "why": "any window counts as Herdr's",
     "suites": [
       "model"
@@ -488,8 +490,8 @@
   {
     "name": "toast-switch-blocked",
     "file": "src/Model.js",
-    "find": "  if (status === \"blocked\" && s.notifyBlocked !== true) return \"skip\"\n",
-    "replace": "",
+    "find": "  if (status === \"blocked\") return s.notifyBlocked === true && !(told === true && a.source === \"codex\")",
+    "replace": "  if (status === \"blocked\") return !(told === true && a.source === \"codex\")",
     "why": "needs-you toasts switched off still sent",
     "suites": [
       "model"
@@ -498,8 +500,8 @@
   {
     "name": "toast-switch-done",
     "file": "src/Model.js",
-    "find": "(s.notifyDone !== true || told === true)",
-    "replace": "(told === true)",
+    "find": "  if (status === \"done\") return s.notifyDone === true && told !== true",
+    "replace": "  if (status === \"done\") return told !== true",
     "why": "finished toasts switched off still sent",
     "suites": [
       "model"
@@ -508,9 +510,193 @@
   {
     "name": "toast-on-screen",
     "file": "src/Model.js",
-    "find": "  if (shown === true) return \"skip\"\n",
-    "replace": "",
+    "find": "  if (!a || shown === true) return false",
+    "replace": "  if (!a) return false",
     "why": "a toast for an agent already in front of the user",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "t1-seen-by-view-ignored",
+    "file": "src/Model.js",
+    "find": "    if (onScreenOf(byKey[k], facts) === true || (lastRaw[k] === \"done\" && raw[k] === \"idle\"))",
+    "replace": "    if ((lastRaw[k] === \"done\" && raw[k] === \"idle\"))",
+    "why": "looking at a finished agent never counts as seeing it (round 3 T1)",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "t1-told-not-cleared",
+    "file": "src/Model.js",
+    "find": "{ delete unseen[k]; delete told[k] }",
+    "replace": "{ delete unseen[k] }",
+    "why": "seen clears the mark but not told: its next finish is silent (T1)",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "t1-view-change-ignored",
+    "file": "src/Service.qml",
+    "find": "  function viewChanged() { if (owner &&",
+    "replace": "  function viewChanged() { if (false &&",
+    "why": "what's in view changing doesn't re-decide: seen only at the next agent event (T1)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "t2-toast-click-direct",
+    "file": "src/Service.qml",
+    "find": "\"--exec\", \"omarchy-shell\", \"-q\", \"io.github.cwilliams5.overherd.control\", \"jump\", a.key])",
+    "replace": "\"--exec\"].concat(jumpArgs(a)))",
+    "why": "a toast's click bypasses the service: not a seen (T2)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "t3-visible-ignored",
+    "file": "src/Model.js",
+    "find": "(mode !== \"focused\" && w.shown === true && w.covered !== true)",
+    "replace": "false",
+    "why": "seen when visible acts as focused (T3)",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "t3-focused-ignored",
+    "file": "src/Model.js",
+    "find": "(mode !== \"focused\" && w.shown === true",
+    "replace": "(w.shown === true",
+    "why": "seen when focused acts as visible (T3)",
+    "suites": [
+      "model",
+      "widget"
+    ]
+  },
+  {
+    "name": "t3-fullscreen-ignored",
+    "file": "src/Model.js",
+    "find": " && w.covered !== true)",
+    "replace": ")",
+    "why": "a window under a fullscreen one counts as visible (T3)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "t5-hyprctl-fail-open",
+    "file": "bin/overherd-jump",
+    "find": "    if cls is None:\n        return out(ok=False, error=\"hyprctl failed\")",
+    "replace": "    if cls is None:\n        cls = []",
+    "why": "a failing hyprctl reads as 'no Herdr window in front' (T5)",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "t6-herdr-title-loose",
+    "file": "src/Model.js",
+    "find": "  return title === label || title.slice(-(label.length + 2)) === \": \" + label",
+    "replace": "  return title.indexOf(label) >= 0",
+    "why": "a shell window mentioning the workspace counts as Herdr's (T6)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "t6-jump-title-loose",
+    "file": "bin/overherd-jump",
+    "find": "    return bool(label) and (title == label or title.endswith(\": \" + label))",
+    "replace": "    return bool(label) and label in title",
+    "why": "the jump picks a shell window that mentions the workspace (T6)",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "t10-codex-flood",
+    "file": "src/Model.js",
+    "find": "  if (status === \"blocked\") return s.notifyBlocked === true && !(told === true && a.source === \"codex\")",
+    "replace": "  if (status === \"blocked\") return s.notifyBlocked === true",
+    "why": "a Codex-shaped title flipping sends a toast per flip (T10)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "t13-near-limit-one-account",
+    "file": "src/Model.js",
+    "find": "  if (!record || !Array.isArray(record.accounts) || record.accounts.length < 2) return false",
+    "replace": "  if (!record) return false",
+    "why": "the updater every 3 min for a single account near a limit (T13)",
+    "suites": [
+      "model"
+    ]
+  },
+  {
+    "name": "t14-title-read-when-known",
+    "file": "src/Service.qml",
+    "find": "a.source === \"claude\" && !a.title && r.ask.indexOf(a.key) >= 0",
+    "replace": "a.source === \"claude\" && r.ask.indexOf(a.key) >= 0",
+    "why": "a 128 KB tail read on every finish, title known (T14)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "t18-constructor-key",
+    "file": "src/Settings.js",
+    "find": "function known(k) { return Object.prototype.hasOwnProperty.call(DEFAULTS, k) }",
+    "replace": "function known(k) { return k in DEFAULTS }",
+    "why": "'constructor' in a settings file breaks it (T18)",
+    "suites": [
+      "settings"
+    ]
+  },
+  {
+    "name": "t19-usage-record-kept",
+    "file": "src/Service.qml",
+    "find": "      Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted\n",
+    "replace": "",
+    "why": "a deleted usage record keeps its bars (T19)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "t20-remote-client-local",
+    "file": "bin/overherd-jump",
+    "find": "    if any(w in (\"--remote\", \"--machine\") or w.startswith((\"--remote=\", \"--machine=\")) for w in a[1:]):\n        return \"?\"",
+    "replace": "    pass",
+    "why": "a remote Herdr client counts as the local session's (T20)",
+    "suites": [
+      "jump"
+    ]
+  },
+  {
+    "name": "t24-save-race",
+    "file": "src/Service.qml",
+    "find": "    blockWrites: true                       // written before the next save re-reads the file\n",
+    "replace": "",
+    "why": "two settings saved in one go lose the first (T24)",
+    "suites": [
+      "widget"
+    ]
+  },
+  {
+    "name": "tab-shown-not-from-event",
+    "file": "src/Model.js",
+    "find": "    if (a.shown !== true) return false              // Herdr shows another tab\n",
+    "replace": "",
+    "why": "a Herdr agent in a tab Herdr isn't showing counts as in view",
     "suites": [
       "model"
     ]

@@ -20,7 +20,7 @@ trap cleanup EXIT
 
 cat > "$D/bin/hyprctl" <<'EOF'
 #!/bin/bash
-if [ "$1" = clients ]; then cat "$OVH_FIX"; exit 0; fi
+if [ "$1" = clients ]; then [ "${OVH_HYPR_FAIL:-}" = 1 ] && exit 1; cat "$OVH_FIX"; exit 0; fi
 echo "hyprctl $*" >> "$OVH_CALLS"
 if [ "$1" = dispatch ] && [ "${OVH_OLD_HYPR:-}" = 1 ] && [[ "$2" == hl.dsp* ]]; then echo "error: unknown"; exit 0; fi
 echo ok
@@ -136,6 +136,21 @@ check "...and each agent pid's windows (its terminal's)" "r.get('pids')=={'$S2':
 check "...read-only: nothing dispatched" "not any('dispatch' in x for x in c)"
 ARGS=(where "$S2" "1;reboot"); go
 check "where: a bad pid is refused" "r.get('ok') is False"
+ARGS=(where "$S2"); go OVH_HYPR_FAIL=1
+check "where: hyprctl failing is not-ok, never 'no windows' (the service keeps what it knew)" "r.get('ok') is False and 'clients' not in r"
+# A client of a remote machine isn't the local default session's.
+env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID HOME=$D/home HERDR_SESSION="" bash -c "sleep 600 | '$D/fake/herdr' -- - --remote box" > /dev/null 2>&1 & T6=$!; PIDS+=("$T6")
+for ((i = 0; i < 50; i++)); do pgrep -P "$T6" -x herdr > /dev/null && break; sleep 0.05; done
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xf1\",\"pid\":$T6,\"title\":\"remote\",\"focusHistoryID\":1}]" > "$FIX"
+ARGS=(where); go
+check "where: a client of a remote machine (--remote) isn't the local session's" "r.get('clients', {}).get('')==['0xa1']"
+# One terminal process, Herdr's window and a shell that only mentions the
+# workspace: Herdr's is the one with Herdr's own title ("<host>: <workspace>").
+echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
+ {\"address\":\"0xa3\",\"pid\":$T1,\"title\":\"cody@host: ~/alpha\",\"focusHistoryID\":1}]" > "$FIX"
+ARGS=(herdr "$SOCK" w1:p1 alpha); go
+check "single-instance terminal: Herdr's own title, not a shell that mentions the workspace" "r.get('window')=='0xa1'"
 
 echo "jump: $FAILS failed"
 exit $FAILS
