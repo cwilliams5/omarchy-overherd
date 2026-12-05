@@ -398,6 +398,16 @@ Herdr shows); seeing clears "finished" and "told" together, in one place.**
   (any agent's finish), so that agent's mark clears late and at most one
   "finished" toast is skipped. Needs Herdr closed and reopened in between.
 
+Round 3 result (31ad609, 1bbf2a2, 5abd01f): mutation set 82 of 82 killed
+(16 rewritten for the new code, 31 added). Weight of the redesign
+(31ad609): code +383 / -226; Service.qml net +8 lines. State: removed
+`whereAt`, `freshMs`, `jumped`, `pendingDone`, `pendingToasts` and
+HerdrSession's `snapAt`; added `whereOk`, `whereStarted`, `whereLooked`
+(the kept map and "a lookup started after it"), `pending` (one queue for
+both kinds of decision), ClaudeSessions' `stateSeen` (T16: a delegate is
+rebuilt, so its own record can't carry it), the `seenWhen` setting and the
+test seam `screenOverride`.
+
 **Outside that area (fix now):**
 - [x] T10 (medium) A Codex-shaped title flipping blocked/working sends a
   toast per flip, with a page-chosen headline (safety M3). Read. Fix: one
