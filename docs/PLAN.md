@@ -492,6 +492,76 @@ test seam `screenOverride`.
   left by a crashed server retries at the backoff cap (journal line per
   minute).
 
+#### Round 4 findings (2026-12-04, `~/Work/overherd-review/overherd-review4-{safety,fit}.md`)
+
+No critical. Shipped mutation set 82 of 82; the fit reviewer's own: 6 of 27
+killed (survivors listed in its appendix). Fix unless marked accepted.
+- [ ] U1 (high) A Claude in Herdr that switches session (`/clear`,
+  `/resume`) shows twice until a lifecycle event: Claude rewrites its state
+  file with the new id at once, Herdr's `report_agent_session` sends no event
+  (safety H1, reproduced on a throwaway server). The phantom row takes the
+  wait and a toast whose click lands nowhere. Fix: a Claude or Grok session
+  id no Herdr row has asks the live Herdr sessions for one snapshot, and one
+  retry 2 s later (once per id).
+- [ ] U2 (medium) The accepted "Herdr reopened" gap is wider than PLAN said:
+  background Herdr agents never look up, so a mark from "Herdr closed" and
+  its `told` can stick until the agent works again, and its later finished
+  toasts are skipped (safety C1, fit M1, both reproduced). Cody's call
+  (2026-12-04): one lookup when a window opens while a Herdr agent is marked
+  and its session had no Herdr window in the kept map (1.5 s after the open,
+  for Herdr's client to attach).
+- [ ] U3 (medium) Two Herdr windows on one session can show different tabs;
+  Overherd tracks one shown tab, so an agent finishing in the other window's
+  tab is marked and toasted (safety M1, from Herdr's docs). Fix: Herdr
+  finishes as idle only what some client shows, so a Herdr agent finishing
+  idle outside the tracked tab isn't marked.
+- [ ] U4 (low) A window address in the kept map reused by a new window counts
+  as seen (safety L1, reproduced). Fix: a closed window leaves the kept map.
+- [ ] U5 (low) A settings click whose text equals the saver's last write
+  after an outside edit says "saved" and writes nothing (safety L2,
+  reproduced). Fix: point the saver at the path afresh before every write.
+- [ ] U6 (low) A failed lookup decides pending finishes from the old map
+  (safety L3); a not-ok answer's handling in the service is untested (fit
+  m14). Fix: a failed lookup doesn't count; retry once.
+- [ ] U7 (low) `whereLooked` can take a newer lookup's start (safety L4).
+  Fix: capture it at exit.
+- [ ] U8 (low) Transcript and event tails have no time limit (safety L5).
+  Fix: `timeout 5`.
+- [ ] U9 (low) Usage bars keep a limit's value after its reset for up to
+  15 min; the built-in shows 0 (fit L1). Fix: a past `resetsAt` is 0, and
+  one timer to the next reset re-draws.
+- [ ] U10 (low) The bar's count spills out of its one-icon slot (fit L2,
+  measured). Fix: widen the slot while a label shows, as Omarchy's power
+  widget does.
+- [ ] U11 (low) The usage folder created after start is never noticed (fit
+  L3). Fix: look again after Overherd's own updater run finds none.
+- [ ] U12 (medium, tests) Core rules survive one-line mutants (fit M2: m1,
+  m2, m6, m8, m13, m14, m15, m16) and fixes ticked without a failing test
+  (fit L7: T22, T27, T13's wiring, the panel-open snapshot, Grok reads); the
+  jump suite keeps the real display and bus (fit L6). Fix: tests and mutants
+  for each that a suite can reach.
+- [ ] U13 (medium, honesty) CLAUDE.md and PLAN describe a usage ring, a dim
+  working count beside the needs-you count, and "pace": none exist (fit M3).
+  Cost figures leave out the processes' CPU and the panel's opening; the
+  README draft drops S7's caveats and counts the whole test shell's memory.
+  "Never writes to Herdr" (a click runs `herdr agent focus`); "a stale map
+  can only miss windows" (U4); "one place" (Service.seen also clears).
+  Fix: the words, and measure.sh reports children's CPU and the opening.
+- Accepted: a failed write with an empty re-read, and a deleted settings
+  file, fall back to the defaults (safety L6: rare; deleting it is a reset);
+  `is_client` misreads `herdr --session x <command>` (brief) and a session
+  named `server` (safety L7); a jump that lands nowhere still counts as seen
+  (nit); windows tabbed in a group count as visible (fit L4: knowing needs a
+  Hyprland IPC refresh per decision); needs-you toasts have no limit outside
+  Codex rows (fit L5: Cody's "needs-you always tells"); a toast from before a
+  Herdr restart can name a new agent with the same pane id (safety C4);
+  Overherd's updater doesn't carry the built-in's per-provider off switches
+  (fit C6: README, use `usageAgents`); the fit reviewer's m3 (Codex day
+  folder by time zone: unconfirmed which Codex uses).
+- Costs of decided calls, stated (not reopened): a locked screen counts as
+  "in view" (no away detection); a plugin reload forgets marks; without
+  Herdr's integration every Herdr Claude shows twice (README).
+
 ### E. Live use
 
 - [ ] E1 Installed on Cody's machine (2026-12-02, dotfiles 14c43f8), used
