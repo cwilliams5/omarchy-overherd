@@ -1,21 +1,22 @@
 # CLAUDE.md: Overherd
 
 For an agent (or the maintainer, months later) picking this up with no memory
-of how it was built. Read this first. Then read `docs/PLAN.md` (what's left
-to build), `README.md` (what users see) and `branding/BRANDING.md` (the
-name, logo and palette). The reasons below matter as much as the rules.
+of how it was built. Read this first. Then read `docs/PLAN.md` (what's left,
+the decisions not to reopen, the review findings already accepted),
+`README.md` (what users see) and `branding/BRANDING.md` (the name, logo and
+palette). The reasons below matter as much as the rules.
 
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
 ## Status (2026-12-05)
 
-Built, installed on the maintainer's machine for live use, D2 (idle cost)
-measured (re-measured after round 3). D3 strict review done: five rounds
-(docs/PLAN.md R1-R23, S1-S14, T1-T27, U1-U13, V1-V15), the last with no
-critical or high; mutation set 113 of 113. Round 3 redesigned "seen" into
-one rule (`Model.step`) with the `seenWhen` setting; `src/Windows.qml`
-holds the window facts. Next: live use (E1), then release prep (go-public).
+Built and in daily use on the maintainer's bar since 2026-12-02; idle cost
+measured (docs/PLAN.md, Measured cost). Strict review done in five rounds,
+the last with no critical or high (each round's commit lists its findings);
+mutation set 113 of 113. "Seen" is one rule (`Model.step`, the `seenWhen`
+setting); `src/Windows.qml` holds the window facts. Cody, on the current
+build (2026-12-05): "excellent". Next: release (the `go-public` skill).
 
 ## What Overherd is
 
@@ -68,8 +69,8 @@ a network listener. It is not a session manager and doesn't replace Herdr.
   (2026-12-02, kept outside the repo at `~/Work/agent-review/REPORT.md`, with
   per-plugin reviews in `reviews/` and read-only clones in `clones/`). No
   plugin did the whole job; the closest was Herd (cgranier/omarchy-herd,
-  MIT), whose code may seed the event bridge and focus script. If any of its
-  code is copied, keep its MIT notice (see Credits).
+  MIT). Overherd takes ideas from it and from others, no code (decided
+  2026-12-02; see Credits).
 
 ## Identity
 
@@ -112,7 +113,7 @@ tests/run              every suite; see Working on it
 spikes/                phase A's experiments and their RESULTS.md
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
-docs/PLAN.md           what's left to build
+docs/PLAN.md           what's left, decisions, accepted findings, measured cost
 ```
 
 ## Omarchy plugin design
@@ -395,7 +396,12 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   `CLAUDE_CONFIG_DIR` when set), one per live process, rewritten when its
   state changes. Keys include `pid`, `procStart`, `sessionId`, `cwd`,
   `name`, `kind`, `status` (`busy`, `waiting`, `idle`, also `shell`) and
-  `waitingFor`. Undocumented. Seen live (spike A2,
+  `waitingFor`. Undocumented. `procStart` is field 22 of `/proc/<pid>/stat`.
+  A transcript is
+  `<claude>/projects/<cwd, every non-alphanumeric character as "-">/<sessionId>.jsonl`;
+  the pending request is the last `assistant` record's `tool_use` (Bash
+  `command`, AskUserQuestion `questions[].question`) with no `tool_result`
+  after it. Seen live (spike A2,
   `spikes/a2-claude-sessions/RESULTS.md`): `busy` mid-turn, `waiting` with
   `waitingFor: "permission prompt"` or `"input needed"` (AskUserQuestion),
   `idle` otherwise; rewritten only on change; deleted on exit. `waitingFor`
@@ -440,14 +446,31 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Qt 6.12:** bare `Color.x` in plugin QML can resolve to Qt's new `Color`
   type (black text, blank UI). Use `import qs.Commons as Commons` and
   `Commons.Color`.
+- **Quickshell traps designed around:** never set a `Socket`'s `connected =
+  false` inside its `error` handler (segfaults the shell; `Qt.callLater`);
+  a widget exists once per bar (shared work lives in the service);
+  `ScriptModel` for lists, never a JS array model; no native text inputs; a
+  file change in any plugin reloads every service (teardown idempotent and
+  cheap).
 - **Grok 1.0.100 (live, 2026-12-03):** `$GROK_HOME/active_sessions.json`
-  lists running sessions; `sessions/<cwd URL-encoded>/<id>/events.jsonl`
-  streams `turn_started` / `phase_changed` / `permission_requested` /
-  `permission_resolved` / `turn_ended`; title `- grok` suffix in its terminal
-  title. **Codex 0.173 (live):** its app-server daemon outlives the TUI and
-  keeps every thread's flock, so no file tells an open session; the
-  rollout lacks approval waits; the terminal title has all states
-  (docs/PLAN.md, Known gaps, has the formats). Herdr's own Codex/Grok hooks
+  lists running sessions (`session_id`, `pid`, `pid_start` = /proc stat
+  field 22, `cwd`), an entry removed on exit;
+  `sessions/<cwd URL-encoded>/<id>/events.jsonl` streams `turn_started` /
+  `phase_changed` (working), `permission_requested` with no
+  `permission_resolved` after it (blocked), `turn_ended` (idle). Title:
+  `summary.json` `generated_title`; model and effort: `summary.json` +
+  `prompt_context.json` (`system_prompt_label`); exact context:
+  `signals.json` (`contextTokensUsed / contextWindowTokens`); the pending
+  command: the last `tool_call` in `updates.jsonl` (`rawInput.command`). Its
+  terminal title ends `- grok`. **Codex 0.173 (live):** its app-server
+  daemon outlives the TUI and keeps every thread's flock
+  (`thread-writer-locks/`), so no file tells an open session; the rollout
+  (`sessions/YYYY/MM/DD/rollout-<ts>-<thread>.jsonl`) has `task_started` /
+  `task_complete` / `turn_aborted` but no approval waits. The terminal title
+  has every state: `<folder>` (fresh), `<braille spinner> <thread name> |
+  <folder>` (working), `[ . ] Action Required | <thread name> | <folder>`
+  (blocked), `<thread name> | <folder>` (idle); thread names are in
+  `session_index.jsonl`. Herdr's own Codex/Grok hooks
   act only with `HERDR_ENV=1` (a Codex or Grok outside Herdr is unseen by
   Herdr).
 - **Herdr's focus events (0.9.5 source, `app/api.rs`

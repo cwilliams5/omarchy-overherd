@@ -2,7 +2,7 @@
 # GrokSessions.qml on a scratch Grok folder, offscreen and sealed
 # (tests/sealed.sh). A `sleep` process stands in for Grok (a real pid and
 # start time, so the /proc check is real); the files have the shapes Grok
-# 1.0.100 wrote live (docs/PLAN.md, Known gaps). Prints PASS/FAIL per check.
+# 1.0.100 wrote live (CLAUDE.md, platform facts). Prints PASS/FAIL per check.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/tests/sealed.sh"            # read the real bus before anything changes
