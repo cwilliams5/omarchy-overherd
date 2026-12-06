@@ -13,10 +13,14 @@ the maintainer's work setup.
 
 Built and in daily use on the maintainer's bar since 2026-12-02; idle cost
 measured (docs/PLAN.md, Measured cost). Strict review done in five rounds,
-the last with no critical or high (each round's commit lists its findings);
-mutation set 113 of 113. "Seen" is one rule (`Model.step`, the `seenWhen`
-setting); `src/Windows.qml` holds the window facts. Cody, on the current
-build (2026-12-05): "excellent". Next: release (the `go-public` skill).
+the last with no critical or high (each round's commit lists its findings),
+then a release review against the marketplace reviewer's December rules
+(docs/PLAN.md: no agent text in argv, files read only once size and type
+are known, no command from the settings file); mutation set 129. "Seen" is
+one rule (`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the
+window facts. Cody, on the build before the release review (2026-12-05):
+"excellent". Next: his live check of the release build, then go-public
+stage 4 (publish).
 
 ## What Overherd is
 

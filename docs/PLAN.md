@@ -13,8 +13,9 @@ Built and in daily use on the maintainer's bar since 2026-12-02, in place of
 Omarchy's Agents widget. Live tests with Cody passed: the jump (Herdr open,
 closed, across workspaces and sessions), toasts and their clicks, Grok,
 Codex and Claude outside Herdr. Strict review done in five rounds; the
-fifth found no critical or high. Mutation set: 113 of 113 killed
-(`node tests/mutate.js`). Cody, after using the current build
+fifth found no critical or high. Then the release review (below): its 26
+new and retargeted mutants all killed; the set is 129 (the other 103 were
+last run in full before it; `node tests/mutate.js`). Cody, after using the current build
 (2026-12-05): "excellent". Next: the `go-public` skill.
 
 ## Open
