@@ -813,3 +813,11 @@ skill's `testing.md` (no GUI windows on unseen workspaces).
   time); one finished toast until seen; toast text defanged; 51/51 mutants.
   S7 live: 15 Overherd processes in 10 min. Round 3 collected (one high on
   "seen"), not acted on.
+- 2026-12-04/05: strict review rounds 3-5 fixed and closed (round 5: no
+  critical or high): one "seen" rule (`Model.step`, `seenWhen`), the window
+  lookup kept and moved into `src/Windows.qml`, Cody's window-open lookup,
+  /clear in Herdr, fullscreen/maximized windows, toast clicks through the
+  service, the update notice, the IDLE tooltip, MIT licence. Mutation set
+  113 of 113. Installed at 8f72bd3; live after a shell restart. README edits
+  wait for Cody's review. Next: E1 live use, then go-public.
+

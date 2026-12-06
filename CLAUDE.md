@@ -8,13 +8,14 @@ name, logo and palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-04)
+## Status (2026-12-05)
 
 Built, installed on the maintainer's machine for live use, D2 (idle cost)
-measured (re-measured after round 3). D3 strict review: rounds 1-4 fixed
-(docs/PLAN.md R1-R23, S1-S14, T1-T27, U1-U13); round 3 redesigned "seen"
-into one rule (`Model.step`) with the `seenWhen` setting. Next: round 5
-with fresh reviewers, then release prep.
+measured (re-measured after round 3). D3 strict review done: five rounds
+(docs/PLAN.md R1-R23, S1-S14, T1-T27, U1-U13, V1-V15), the last with no
+critical or high; mutation set 113 of 113. Round 3 redesigned "seen" into
+one rule (`Model.step`) with the `seenWhen` setting; `src/Windows.qml`
+holds the window facts. Next: live use (E1), then release prep (go-public).
 
 ## What Overherd is
 
