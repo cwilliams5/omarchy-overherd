@@ -306,7 +306,7 @@ Panel {
                 spacing: Style.space(4)
                 Repeater {
                   model: usageGroup.modelData.bars
-                  delegate: UsageRow { required property var modelData; required property int index; width: usageGroup.width; who: index === 0 ? usageGroup.modelData.name : ""; bar: modelData }
+                  delegate: UsageRow { required property var modelData; required property int index; width: usageGroup.width; who: index === 0 ? usageGroup.modelData.name : ""; owner: usageGroup.modelData.name; bar: modelData }
                 }
               }
             }
@@ -504,8 +504,21 @@ Panel {
   component UsageRow: Item {
     id: urow
     property string who: ""
+    property string owner: ""          // the agent the bar belongs to (only the first row shows it)
     property var bar: null
+    readonly property string tipText: Model.usageTip(owner, bar, bar && !bar.stale ? root.untilText(bar.resetsAt) : "")
     implicitHeight: Math.max(nameText.implicitHeight, Style.space(18))
+    // The exact use on hover (95% and 99% look alike as a bar); no clicks taken.
+    MouseArea {
+      id: usageMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      acceptedButtons: Qt.NoButton
+    }
+    PanelToolTip {
+      visible: usageMouse.containsMouse && urow.tipText !== ""
+      text: urow.tipText
+    }
     Text {
       id: nameText
       width: parent.width * 0.32

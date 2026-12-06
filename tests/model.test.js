@@ -657,4 +657,18 @@ t('outside names never reach inherited keys (release review M2)', () => {
     assert.equal(M.usageFileId(bad), '', bad);
 });
 
+t('a usage bar\'s tooltip: the exact use, its reset, the limits drawn as ticks on it', () => {
+  assert.equal(M.percentText(0.95), '95%');
+  assert.equal(M.percentText(0.955), '95.5%');
+  assert.equal(M.percentText(0.999), '99.9%');
+  assert.equal(M.percentText(1.2), '100%');
+  assert.equal(M.percentText(-1), '0%');
+  const bar = { label: 'Weekly (7-day)', percent: 0.955, resetsAt: 'x', ticks: [{ label: 'Fable Weekly', percent: 0.21 }], stale: false };
+  assert.equal(M.usageTip('Claude Code', bar, '2d 1h'), 'Claude Code · Weekly (7-day): 95.5% used\nResets in 2d 1h\nFable Weekly: 21% used');
+  assert.equal(M.usageTip('Grok', { label: 'Weekly', percent: 0.01, ticks: [], stale: true }, ''), 'Grok · Weekly: 1% used\nNot updated lately (stale)');
+  assert.equal(M.usageTip('', { label: 'Weekly', percent: 0.5 }, ''), 'Weekly: 50% used');
+  assert.equal(M.usageTip('Claude', null, ''), '');
+  assert.equal(M.usageTip('<b>x</b>\nevil', { label: 'a\u202eb', percent: 0.5 }, '').split('\n').length, 1, 'outside text stays one line (clean)');
+});
+
 console.log(`model: ${n} groups passed`);

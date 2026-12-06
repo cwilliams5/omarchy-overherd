@@ -935,6 +935,26 @@ function usageBars(record, now) {
   return bars
 }
 
+// A usage percentage for reading, not drawing: whole when it is, else one
+// decimal (95.5% and 99% read apart; the bar can't show it).
+function percentText(p) {
+  var v = Math.round(Math.max(0, Math.min(1, Number(p) || 0)) * 1000) / 10
+  return (v === Math.round(v) ? String(v) : v.toFixed(1)) + "%"
+}
+
+// A usage bar's tooltip: whose limit, its exact use, when it resets (or that
+// the record is stale), and the other limits drawn as ticks on it. `until`
+// is the time left as the row shows it ("2d 1h"), or "".
+function usageTip(name, bar, until) {
+  if (!bar) return ""
+  var who = clean(name, 30)
+  var lines = [(who ? who + " · " : "") + clean(bar.label, 40) + ": " + percentText(bar.percent) + " used"]
+  if (bar.stale) lines.push("Not updated lately (stale)")
+  else if (until) lines.push("Resets in " + until)
+  ;(bar.ticks || []).forEach(function(t) { if (t) lines.push(clean(t.label, 40) + ": " + percentText(t.percent) + " used") })
+  return lines.join("\n")
+}
+
 // Should the usage updater run every 3 minutes instead of 15? Omarchy's own
 // Agents widget does only while a provider with several accounts has its
 // active one near the switch threshold (within 15 points, 80% at the default
