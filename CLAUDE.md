@@ -537,7 +537,7 @@ not at release. The README's "Built on" section is made from this list.
 - Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; ideas
   only (strict id checks, a NEEDS YOU section, one notification sender
   across monitors). Decided 2026-12-02: no code taken.
-- Ideas, no code (yet): njpatel/omaherdr (an event-driven Herdr helper,
+- Ideas, no code: njpatel/omaherdr (an event-driven Herdr helper,
   Apache-2.0); Majkelll/omarchy-herdr (finding Herdr's window through the
   process tree); drewdunne/omarchy-herdr-dot (an agent counts as seen after
   a second in view); stappmus/Udder (notify only when Herdr isn't showing
