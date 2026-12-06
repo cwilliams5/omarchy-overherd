@@ -24,8 +24,6 @@ fifth found no critical or high. Mutation set: 113 of 113 killed
   - README from the skeleton: the sections still in HTML comments (What you
     get, Install, Settings, Resources, Privacy, Built on), "Why another?"
     kept factual; screenshots and GIFs
-  - re-measure the live cost on the current build (the live numbers below
-    predate round 3)
   - CLAUDE.md current (status, rules, platform facts, Credits)
   - independent reviews, the privacy scan last, public repo, marketplace
 
@@ -128,12 +126,13 @@ Rare or by design; a review that finds one again needs a new reason.
   run 20 s after start), 0.00 s CPU; panel open: 0 processes; 24 real status
   changes in 2 min: 1 window lookup (the one finish in Herdr's shown tab;
   background tabs need none), 0 snapshots, 7 toasts, 0.06-0.08 s CPU.
-- **Live** (the maintainer's shell, a read-only 50 Hz /proc sample, so
-  processes under ~20 ms can be missed), before round 3: 10 min, ~12
-  agents: 15 Overherd processes (5 lookups, 7 snapshots, 2 updater runs, 1
-  session list) against 970 from the other plugins on that bar. Round 4's
-  reviewer, 10 min, 9 agents, still on code from before round 3: 2 against
-  about 315. Re-measure on the current build before quoting.
+- **Live** (the maintainer's shell, a read-only 50 Hz /proc sample of its
+  children, so processes under ~20 ms can be missed), 2026-12-05 on the
+  1.0.0 build (8f72bd3 + version), 10 min, 9 agents, normal work: 3
+  Overherd processes (1 window lookup, 1 Herdr snapshot, 1 usage update
+  `--limits-only`) against 455 from the other plugins on that bar; the
+  whole shell 1.58 % CPU (every plugin). Sampler:
+  `tests/live-sample.py <shell pid> 600` (read-only).
 
 ## Testing
 

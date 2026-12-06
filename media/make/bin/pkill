@@ -1,0 +1,44 @@
+#!/bin/bash
+# pkill for Omarchy's shell inside the media rig (first on its PATH). The
+# real one matches every process of the user: the shell's clipboard plugin
+# starts with `pkill -f "wl-paste .*--watch .*/shell/plugins/clipboard/capture\.sh"`,
+# which also matched the real desktop's clipboard watchers, so every rig
+# start killed them (the real shell restarts them a second later; a copy in
+# that second is lost). Omarchy's lock runs `pkill -x ttfx` and
+# `pkill -f '[o]rg.omarchy.screensaver'` the same way.
+#
+# This one signals only processes whose HOME is the rig's scratch HOME
+# (OVERHERD_RIG_HOME, set on the inner shell's launch line), never itself,
+# and logs each call to $OVERHERD_RIG_HOME/pkill.log. Without
+# OVERHERD_RIG_HOME it signals nothing. Exit status as pkill's: 0 if it
+# signalled a process, 1 if none.
+home=${OVERHERD_RIG_HOME:-}
+orig=("$@")
+sig=TERM
+args=()
+while (( $# )); do
+  case $1 in
+    --signal) sig=${2:-TERM}; shift ;;
+    --signal=*) sig=${1#*=} ;;
+    -e|--echo) ;;
+    -[0-9]*|-[A-Z][A-Z0-9]*) sig=${1#-} ;;   # -9, -TERM, -SIGHUP (one capital letter is an option)
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+log() { [[ -n $home && -d $home ]] && printf '%s pkill %s: %s\n' "$(date +%T)" "${orig[*]}" "$1" >> "$home/pkill.log"; }
+if [[ -z $home ]]; then
+  echo "pkill (Overherd's media rig): no OVERHERD_RIG_HOME, signalling nothing" >&2
+  exit 1
+fi
+n=0 left=0
+for p in $(pgrep "${args[@]}" 2>/dev/null); do
+  [[ $p == "$$" || $p == "$BASHPID" ]] && continue
+  if { tr '\0' '\n' < "/proc/$p/environ"; } 2>/dev/null | grep -qxF "HOME=$home"; then
+    kill -s "$sig" "$p" 2>/dev/null && n=$((n + 1))
+  else
+    left=$((left + 1))
+  fi
+done
+log "signalled $n, left $left outside the rig"
+(( n > 0 ))

@@ -1,0 +1,22 @@
+#!/bin/bash
+# killall for Omarchy's shell inside the media rig: each name goes to the
+# rig's pkill stand-in beside this file as an exact name (-x), so only
+# processes with the rig's scratch HOME are signalled (see pkill). Options
+# it doesn't know are refused, signalling nothing.
+here=$(cd "$(dirname "$0")" && pwd)
+sig=TERM
+names=()
+while (( $# )); do
+  case $1 in
+    -s|--signal) sig=${2:-TERM}; shift ;;
+    --signal=*) sig=${1#*=} ;;
+    -q|--quiet|-e|--exact|-w|--wait|-v|--verbose) ;;
+    -[0-9]*|-[A-Z][A-Z0-9]*) sig=${1#-} ;;
+    -*) echo "killall (Overherd's media rig): option $1 not supported, signalling nothing" >&2; exit 1 ;;
+    *) names+=("$1") ;;
+  esac
+  shift
+done
+rc=1
+for n in "${names[@]}"; do "$here/pkill" --signal "$sig" -x -- "$n" && rc=0; done
+exit $rc

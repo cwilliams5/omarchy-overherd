@@ -110,9 +110,15 @@ src/Registry.js        which copy of the service does the work (one per shell)
 bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
                        launch its window (tests/jump.test.sh)
 tests/run              every suite; see Working on it
+tests/live-sample.py   the live cost: the running shell's children, read-only
+media/                 the README's images; media/make/ makes them in a hidden
+                       Omarchy desktop (rig.sh: sealed nested Hyprland, Omarchy's
+                       real shell, a throwaway Herdr with made-up agents;
+                       shoot.sh; compose.sh), never on the real desktop
 spikes/                phase A's experiments and their RESULTS.md
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
+preview.png            the marketplace card: the README's hero (media/make/compose.sh)
 docs/PLAN.md           what's left, decisions, accepted findings, measured cost
 ```
 
@@ -534,6 +540,8 @@ not at release. The README's "Built on" section is made from this list.
 - Herdr: the socket API and event stream Overherd reads (herdrdev/herdr,
   Apache-2.0).
 - Omarchy's built-in Agents widget: the usage records and their updater.
+- The README's media show Omarchy's own shell, theme (Tokyo Night) and
+  wallpaper, with made-up agents (https://omarchy.org, MIT).
 - Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; ideas
   only (strict id checks, a NEEDS YOU section, one notification sender
   across monitors). Decided 2026-12-02: no code taken.

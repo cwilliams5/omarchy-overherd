@@ -10,33 +10,62 @@ bar:** a count of the agents waiting on you, the ones still working, and one
 click to land on the right one, whether it runs in Herdr or in a plain
 terminal, and whether Herdr's window is open, closed or on another workspace.
 
-<!-- media/hero.png: the bar icon with "2" lit, the panel open: NEEDS YOU
-(one blocked on a permission, one finished and unseen), WORKING, IDLE folded,
-compact usage bars at the bottom. -->
+<p align="center">
+  <img src="media/hero.png" alt="Overherd's bar icon showing 2, with its panel open: two agents under NEEDS YOU (one asking to run a command, one finished), three under WORKING, each with its model, effort and context %, the idle ones folded, and usage bars at the bottom" width="720">
+</p>
 
 Overherd sits in the bar and listens. When an agent stops to ask a question,
 asks for a permission, or finishes while you're elsewhere, the icon shows it;
 click the agent and you're there. (Overherd: it overhears your agents, and
 it keeps watch over the herd.)
 
-> In development. Not released yet.
+<p align="center">
+  <img src="media/jump.gif" alt="Working in an editor; an agent asks to run a command, so a notification appears and the bar's count goes to 2; the panel opens with that agent first; Enter, and Herdr opens beside the editor on that agent's question" width="720">
+</p>
 
 ## What you get
 
-<!-- One bullet per feature, each with what it does for you. Fill in as
-features land. Candidates from the plan: -->
+- **A count you can read from anywhere.** The icon shows how many agents
+  need you: waiting on a question or a permission, or finished while you
+  were elsewhere and not looked at yet. With nobody waiting, it shows how
+  many are working. Herdr's window can be open, closed or on another
+  workspace.
+- **One click to the agent.** Click a row and Overherd focuses that agent
+  in Herdr and raises Herdr's window, or opens one if none is open. An
+  agent in a plain terminal gets its terminal window focused. Middle-click
+  the icon to go straight to the most urgent one.
+- **What it wants, before you switch.** A waiting agent's row shows the
+  command it asks to run or the question it asks, where it runs (Herdr's
+  workspace and tab, or its folder) and, when known, its model and how much
+  of its context it has used.
+- **The real context %, with [Earmark](https://github.com/cwilliams5/herdr-earmark).**
+  Codex and Grok keep how full their context is in their own files, so
+  their rows can show it (`Grok 4.7 · high · 31%`). Claude Code shows that
+  number only in its own status line, so on its own Overherd can show a
+  Claude's tokens in use (`Opus 5.5 · xhigh · 76k`), not the percentage.
+  Add Earmark, a Herdr plugin that reads Claude's status line live and puts
+  model, effort and context on Herdr's agent rows, and every agent in Herdr
+  shows its real percentage (`Opus 5.5 · xhigh · 41%`), with no transcript
+  read for it. Earmark also files closed sessions under their workspace to
+  reopen with one key, suspends idle agents to free memory, and keeps a note
+  for each workspace. Overherd works without it.
+- **Notifications you can click, only when you can't already see the
+  agent.** One per change, never one per monitor. A click lands you on the
+  agent and counts as seeing it. An agent that keeps finishing in the
+  background tells you once, until you've looked. Like any Omarchy
+  notification, they wait in its history while you're away.
 
-- **A glance that works from anywhere.** <!-- needs-you count, working
-  count, Herdr closed or open -->
-- **One click to the agent.** <!-- focuses it in Herdr and raises or opens
-  Herdr's window; focuses a plain terminal's window -->
-- **Notifications you can click,** only when you can't already see the
-  agent. <!-- never doubled across monitors; "see" = its window visible on any
-  monitor, or only focused (setting); clicking one counts as seeing it -->
-- **Claude, Codex and Grok, in Herdr or out of it.** <!-- Codex outside Herdr by its window title; Grok by its own session registry -->
-- **Your limits at a glance.** <!-- compact usage bars from Omarchy's own
-  records -->
-- **A key for "take me to whoever needs me most".** <!-- you bind it -->
+  <img src="media/toast.png" alt="An Overherd notification with its logo: an agent needs you, with the command it asks to run" width="480">
+
+- **Claude Code, Codex and Grok, in Herdr or not.** Inside Herdr, every
+  agent Herdr tracks. Outside it: Claude Code from its own session files,
+  Grok from its own list of open sessions, Codex from its terminal
+  window's title.
+- **Your limits at a glance.** Compact usage bars under the list, from the
+  same records Omarchy's Agents widget shows.
+- **Keyboard all the way.** Arrows and Enter in the panel, `g` for the
+  settings, `i` to fold the idle agents, and a command to bind for "take me
+  to whoever needs me most" ([Keys](#keys)).
 
 ## Why another?
 
@@ -74,17 +103,64 @@ the whole job, and most had problems you can't see from a screenshot:
   **Overherd watches both, and works with Herdr's window closed.**
 - **Many don't fit Omarchy 4.5.** Plenty draw black text on Qt 6.12; two
   popular ones send notifications in a form Omarchy 4.5 rejects, so they
-  never appear. <!-- Overherd: tested on 4.5 / Qt 6.12; versions in
-  Resources -->
-
-<!-- Keep this section factual and unnamed: patterns, not plugins. Each
-claim is backed in the review (kept outside the repo). Re-check the numbers
-before release. -->
+  never appear. **Overherd is built and tested on Omarchy 4.5 with Qt
+  6.12** ([Resources](#resources) has the versions).
 
 ## Install
 
-<!-- omarchy plugin add ... ; where the icon goes; what it needs (Herdr
-optional? Claude optional?) -->
+```bash
+omarchy plugin add https://github.com/cwilliams5/omarchy-overherd --enable
+```
+
+When it asks where on the bar to put it, keep **right** (the default) or
+pick any section. Click the icon for the panel; the gear (or `g`) opens the
+settings.
+
+**Using Claude Code, Codex or Grok inside Herdr?** Install Herdr's
+integration for each, if you haven't already:
+
+```bash
+herdr integration install claude
+herdr integration install codex
+herdr integration install grok
+```
+
+That's Herdr's own hook, installed and kept up to date by Herdr. It lets
+Herdr report each agent's session id, which is how Overherd knows a Herdr
+agent and a Claude or Grok session are the same one (without it each shows
+twice), and how it finds a Codex's or Grok's own files for its model and
+context use.
+
+**Omarchy's own Agents widget** can stay on the bar: Overherd then leaves
+the usage updates to it. Or turn it off (`omarchy plugin disable
+omarchy.agents`) and Overherd keeps the usage bars fresh by running
+Omarchy's own updater on that widget's schedule. The widget's per-provider
+off switches don't carry over: to limit which providers are asked, set
+`usageAgents` ([Settings](#settings)). Its full detail (accounts, sign-in,
+history) is one `omarchy plugin enable omarchy.agents` away.
+
+**Dependencies:** none beyond Omarchy 4.5 (Herdr, Python 3 and Quickshell
+ship with it), and whichever of Claude Code, Codex and Grok you use. Only
+for development: `node`.
+
+**What it changes:** only its own settings file,
+`~/.config/omarchy/overherd.json`, written when you change a setting in its
+panel. It never edits any agent's settings or hooks, Herdr's config, your
+Hyprland config or `shell.json`. While it runs, a click moves Herdr's focus
+to the agent and focuses a window, notifications go through Omarchy's own
+notification command, and, when Omarchy's Agents widget is off, Omarchy's
+usage updater refreshes Omarchy's usage records, as that widget would.
+
+## Uninstall
+
+```bash
+omarchy plugin remove io.github.cwilliams5.overherd
+```
+
+Then, to forget your settings: `rm ~/.config/omarchy/overherd.json`. If you
+turned Omarchy's Agents widget off, `omarchy plugin enable omarchy.agents`
+brings it back. Herdr's integrations belong to Herdr; keep them, or remove
+them with `herdr integration uninstall claude` (and `codex`, `grok`).
 
 ## Keys
 
@@ -95,46 +171,63 @@ add a line like this to `~/.config/hypr/bindings.lua`:
 o.bind("SUPER + ALT + A", "Overherd: go to the agent that needs me", "omarchy-shell io.github.cwilliams5.overherd.control focusUrgent")
 ```
 
-## Settings
-
-<!-- ~/.config/omarchy/overherd.json: what each setting does, its default.
-Notifications on/off per kind, sources, usage bars. -->
-
 ## Resources
 
-<!-- Measured (docs/PLAN.md D2, a sealed rig with 16 Herdr agents and 2
-Claude sessions outside Herdr): nothing changing, panel closed or open:
-0 processes and 0.00 s CPU, apart from Omarchy's usage updater (15 min,
-only when its own widget isn't on the bar). 24 status changes in 2 minutes:
-one window lookup (a finish in the tab Herdr shows; background tabs need
-none), no snapshots, 0.05 s of the shell's CPU plus 0.04 s in the lookup.
-Opening the panel: a Herdr snapshot per session, and for each Claude session
-whose numbers don't come from Earmark one transcript tail (two short
-processes: timeout and tail). Live, 10 minutes with 9
-agents (a read-only 50 Hz sample, so processes under ~20 ms can be missed;
-the code before round 3, re-measure at release): 2 Overherd processes
-against about 315 from the other plugins. Overherd
-runs inside the shell's own process (no memory of its own to report).
-"Tested with" versions. -->
+Nothing polls. Herdr and Claude Code push their changes, so with nothing
+happening Overherd starts no process and uses no CPU. Measured:
+
+- **Live,** on a bar with 9 agents during normal work (10 minutes, the
+  shell's child processes sampled 50 times a second, so anything under
+  about 20 ms can be missed): **3 Overherd processes** (one window lookup
+  when an agent finished, one Herdr snapshot, one usage update), against
+  455 from the other plugins on that bar.
+- **In a test rig** with 16 Herdr agents and 2 Claude sessions outside
+  Herdr, every process counted: idle for 5 minutes, panel closed or open,
+  no process of its own (Omarchy's usage updater once, when its widget
+  isn't on the bar) and 0.00 s of CPU. 24 status changes in 2 minutes: one
+  window lookup (a finish in the tab Herdr shows; background tabs need
+  none), no Herdr snapshots, 0.06 to 0.08 s of CPU.
+- **Opening the panel:** one Herdr snapshot per session, and one short
+  transcript read per Claude session whose numbers don't come from Earmark
+  (two short processes each: `timeout` and `tail`).
+- Overherd runs inside the shell's own process: it has no memory of its own
+  to report.
+
+**Tested with** Omarchy 4.5.0, Hyprland 0.56.2 (Lua config), Quickshell
+0.3.2, Qt 6.12, Herdr 0.9.5, Claude Code 2.1.337, Codex 0.173 and Grok
+1.0.100, on a HiDPI laptop at 2x.
 
 ## Privacy and security
 
-<!-- What it reads, always (state, not transcripts): Herdr's socket,
-~/.claude/sessions, Grok's active_sessions.json and event logs, Codex's
-window titles and thread index, /proc (which window an agent runs in, via
-overherd-jump where, including /proc/<pid>/environ of herdr processes to
-tell your own Herdr clients apart), Omarchy's usage records. With "Read agent
-transcripts" on: the ends of Claude transcripts, Codex rollouts and Grok
-session files, never on a timer. Never: hooks, agent settings, credentials
-(its own code), listeners, writes to Herdr. Say plainly: with Omarchy's
-Agents widget off the bar, Overherd runs Omarchy's usage updater on that
-widget's cadence (every 15 min; 3 near an account switch with several
-accounts), which reads each provider's stored
-sign-in, calls its API and can switch accounts, as the widget does;
-"refreshUsage": "never" turns it off. Toasts: plain text (anything that
-Omarchy would render as markup or a link is defanged with lookalike characters),
-kept in Omarchy's history like any toast. Logs: nothing beyond Quickshell's
-own warnings. -->
+Everything stays on your machine. Overherd opens no network port and sends
+nothing anywhere.
+
+- **Always read** (the agents' state, not what they say): Herdr's socket
+  (events and snapshots), Claude Code's session files
+  (`~/.claude/sessions`), Grok's list of open sessions and its sessions'
+  event logs, Codex's window titles and its thread index, Omarchy's usage
+  records. To tell which window an agent is in, `bin/overherd-jump where`
+  walks `/proc` (process names, command lines, and the environment of
+  `herdr` processes, to tell your Herdr clients apart from another
+  user's), only when a decision needs it.
+- **Read with "Read agent transcripts" on** (the default): the end of an
+  agent's own files (Claude's transcript, Codex's rollout, Grok's session
+  files) for the request it's waiting on, its title, and its model and
+  context use. Fixed-size tails, read when an agent starts waiting, when one
+  outside Herdr finishes, and while the panel is open; never on a timer.
+  Turn it off and nothing of what agents say is read.
+- **Never:** hooks, agent settings, credentials, network listeners, writes
+  to Herdr (a click only moves Herdr's focus).
+- **Omarchy's usage updater:** with Omarchy's Agents widget off, Overherd
+  runs Omarchy's own `omarchy-agent-usage-update` on that widget's schedule
+  (every 15 minutes; every 3 near an account switch when you have several
+  accounts). Like the widget, it reads each provider's stored sign-in,
+  asks the provider for your limits, and can switch accounts.
+  `"refreshUsage": "never"` turns it off.
+- **Notifications** are plain text: anything Omarchy would show as markup
+  or a link is defanged with lookalike characters. They stay in Omarchy's
+  history like any other notification.
+- **Logs:** nothing beyond Quickshell's own warnings.
 
 ## Known limits
 
@@ -165,10 +258,6 @@ own warnings. -->
   either way (they wait in Omarchy's history if you're away). If you'd
   rather have only Overherd's, turn Herdr's off in its config
   (`ui.toast.delivery = "off"`).
-<!-- Install should lead with this: on a stock setup it's the difference
-between one row per agent and two. Also there: usageAgents to limit which
-providers Omarchy's updater asks (the built-in widget's per-provider off
-switches don't carry over once it's off the bar). -->
 - **Claude and Grok in Herdr need Herdr's integration for them**
   (`herdr integration install claude`, and the same for `grok`), so Herdr
   reports each session's id and Overherd can match the two. Without it, a
@@ -197,8 +286,105 @@ switches don't carry over once it's off the bar). -->
 
 ## Built on
 
-<!-- From CLAUDE.md's Credits: Herdr's socket API, Omarchy's Agents usage
-records, Herd (MIT) if its code is used, and the ideas borrowed. -->
+- [Herdr](https://github.com/herdrdev/herdr) (Apache-2.0): its socket API
+  and event stream are what Overherd reads.
+- [Omarchy](https://omarchy.org)'s built-in Agents widget: the usage records
+  and the updater that writes them.
+- Ideas, no code, from the plugins read before writing this one:
+  [Herd](https://github.com/cgranier/omarchy-herd) (strict id checks, a
+  NEEDS YOU section, one notification sender across monitors),
+  [omaherdr](https://github.com/njpatel/omaherdr) (an event-driven Herdr
+  helper), [omarchy-herdr](https://github.com/Majkelll/omarchy-herdr)
+  (finding Herdr's window through the process tree),
+  [omarchy-herdr-dot](https://github.com/drewdunne/omarchy-herdr-dot) (an
+  agent counts as seen once in view),
+  [Udder](https://github.com/stappmus/Udder) (notify only when Herdr isn't
+  showing it), [Signpost](https://github.com/TammyX44/Signpost) (the alert
+  recipe),
+  [omarchy-claude-sessions](https://github.com/Edward-Kulyk/omarchy-claude-sessions)
+  (watching Claude's session files without polling),
+  [omarchy-claude-pulse](https://github.com/iammhador/omarchy-claude-pulse)
+  and [omarchy-clawdius](https://github.com/cybercivizen/omarchy-clawdius)
+  (reading Claude's session registry),
+  [omarchy-everything](https://github.com/brianblakely/omarchy-everything)
+  (the jump chain) and
+  [omarchy-agent-watcher](https://github.com/5d0tal1gat0r/omarchy-agent-watcher)
+  (its waiting / done / seen model).
+
+---
+
+## Panel keys and commands
+
+The panel: arrows move, Enter jumps to the agent (or toggles a setting),
+`g` switches between the agents and the settings, `i` folds or unfolds the
+idle agents, Esc goes back or closes. On the bar icon, a middle-click jumps
+to the most urgent agent.
+
+Commands to bind (see [Keys](#keys) for a `bindings.lua` line):
+
+| Command | Does |
+|---|---|
+| `omarchy-shell io.github.cwilliams5.overherd.control focusUrgent` | Jump to the agent that needs you most: one waiting on you before one that finished, the longest waiting first |
+| `omarchy-shell io.github.cwilliams5.overherd toggle` | Open or close the panel |
+| `omarchy-shell io.github.cwilliams5.overherd.control refresh` | Look at every source again (never needed in normal use) |
+| `omarchy-shell io.github.cwilliams5.overherd.control state` | The current agents as JSON, read-only |
+
+## Settings
+
+In the panel behind the gear, or by hand in
+`~/.config/omarchy/overherd.json` (hand-editable, so dotfile managers can
+track it). The file holds only what differs from the defaults. A broken file
+is never saved over: Overherd says so in the panel and, at start-up, runs on
+safe defaults with notifications and transcript reads off until it's fixed.
+
+<p align="center">
+  <img src="media/settings.png" alt="Overherd's settings view: rows, agent transcripts, notifications and panel options" width="420">
+</p>
+
+| In the panel | Key | Default | What |
+|---|---|---|---|
+| Use Herdr names | `herdrNames` | `false` | Name Herdr agents by workspace and tab instead of their own title, with model and context under it. Agents outside Herdr keep their title. |
+| Off / Earmark / Transcripts | `details` | `"transcripts"` | What rows show under the name: `"off"`, `"earmark"` (only what [Earmark](https://github.com/cwilliams5/herdr-earmark) reports in Herdr) or `"transcripts"` (Earmark's when it reports, else read from each agent's own files while the panel is open). |
+| Read agent transcripts | `readTranscripts` | `true` | The one switch for every read of what agents say (requests, titles, details). Off: rows fall back to folder names and the kind of wait. |
+| Show what a waiting agent asks | `showRequests` | `true` | Show the command or question a waiting agent asks. |
+| When an agent needs you | `notifyBlocked` | `true` | A notification when an agent starts waiting on you. |
+| When an agent finishes | `notifyDone` | `true` | A notification when an agent finishes while you can't see it. |
+| Visible / Focused | `seenWhen` | `"visible"` | When an agent counts as seen: `"visible"` (its window is on a workspace shown on any monitor) or `"focused"` (only the window you're using). Seen agents get no notification and aren't marked finished. |
+| Usage bars | `showUsage` | `true` | The compact usage bars under the list. |
+| | `usageAgents` | `[]` | Which agents' usage to show and refresh, e.g. `["claude"]`; empty: every one with limits. |
+| | `refreshUsage` | `"auto"` | Run Omarchy's usage updater: `"auto"` (only when Omarchy's Agents widget isn't on the bar), `"always"` or `"never"`. |
+| | `showWorking` | `true` | With nobody waiting, the icon shows how many agents are working. |
+| | `launchCommand` | `[]` | How to open Herdr when no window is open, as a list of words (`"{session}"` becomes the session name); empty: Omarchy's own launcher. |
+
+## How it works
+
+- **Herdr:** one long-lived connection per running Herdr session for its
+  lifecycle events and one for its agents' status changes, both pushed by
+  Herdr. A snapshot (one short `herdr api snapshot`) only after a change to
+  workspaces, tabs or panes, or when the panel opens. Reconnects back off up
+  to a minute.
+- **Outside Herdr:** Claude Code rewrites a small state file per session
+  when its state changes; Grok keeps a list of open sessions and an event
+  log per session; Codex puts its state in its window's title, which
+  Hyprland announces. Overherd watches those files and Hyprland's events.
+- **Seen:** an agent counts as seen when a window the jump would land on is
+  in view (and, in Herdr, its tab is the one Herdr shows). Which windows are
+  an agent's comes from the jump's own `/proc` walk, run only when a
+  decision needs it: an agent finished, or a notification is due.
+- **The jump:** `bin/overherd-jump` asks Herdr to focus the agent
+  (`herdr agent focus`), then focuses the window of a Herdr client attached
+  to that session, or opens one; outside Herdr it focuses the agent's
+  terminal window.
+
+## Developing
+
+`tests/run` runs every suite (a few minutes): node tests for the pure logic
+(`tests/model.test.js`, `tests/settings.test.js`) and offscreen suites that
+run the real service and widget in Quickshell against throwaway Herdr
+servers, scratch homes and stand-in commands, on a private D-Bus, never your
+desktop or your Herdr sessions. `node tests/mutate.js` plants known bugs and
+checks a suite catches each one (`tests/mutations.json`). `CLAUDE.md` has the
+design rules and the platform facts they rest on.
 
 ## License
 
