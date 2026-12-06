@@ -4,6 +4,7 @@
   "name": "Overherd",
   "version": "1.0.0",
   "author": "Cody Williams",
+  "license": "MIT",
   "homepage": "https://github.com/cwilliams5/omarchy-overherd",
   "description": "Which of your coding agents need you, from the Omarchy bar: Claude, Codex and Grok, in Herdr or out, event-driven, no hooks.",
   "kinds": ["service", "bar-widget"],

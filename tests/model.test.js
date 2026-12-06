@@ -300,7 +300,7 @@ t('merge: a Claude outside Herdr takes its own title and folder', () => {
 });
 
 t('Grok: registry, state, request, title, details', () => {
-  assert.equal(M.grokFolder('/home/cody/.cache/x-y/a_b.c~d'), '%2Fhome%2Fcody%2F.cache%2Fx-y%2Fa_b.c~d', "Grok's folder names (unreserved kept)");
+  assert.equal(M.grokFolder('/home/u/.cache/x-y/a_b.c~d'), '%2Fhome%2Fu%2F.cache%2Fx-y%2Fa_b.c~d', "Grok's folder names (unreserved kept)");
   assert.equal(M.grokFolder("/a b/(x)!'*"), '%2Fa%20b%2F%28x%29%21%27%2A');
   const reg = JSON.stringify([{ session_id: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 2966649, pid_start: 6706144, cwd: '/h/work', opened_at: 'x' },
     { session_id: '../etc', pid: 5, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-123', pid: 1, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-1234', pid: 77, cwd: 'relative' }]);
