@@ -27,6 +27,71 @@ fifth found no critical or high. Mutation set: 113 of 113 killed
   - CLAUDE.md current (status, rules, platform facts, Credits)
   - independent reviews, the privacy scan last, public repo, marketplace
 
+## Release review (go-public stage 3, 2026-12-05)
+
+A fresh correctness reviewer on 3f7c12a..HEAD (round 5's fixes, the
+Windows.qml refactor): no critical, high or medium; the refactor changed no
+behaviour. A "predict the marketplace reviewer" agent read HANCORE-linux's
+comments on ~300 submissions; precedents checked by hand. Cody's calls: all
+of the below.
+
+- [x] W1 (low) A jump during a pending decision still toasts: `seen()`
+  leaves `pending` (reproduced in node). Fixed: `Model.jumpSeen` drops it
+  too. Node test (fails on the old code).
+- [x] W2 (low) A failed snapshot leaves `statusDuringSnap` for the next one
+  (a state flips back). Fixed: cleared when a snapshot starts. Herdr suite:
+  a held snapshot that fails, a change during it, one after it; no flip back
+  (fails 2/2 without the fix).
+- [x] M1 (Medium, Locus #16774) `launchCommand`: a command from the synced
+  settings file, run on a click. Removed (an old key is kept, unused);
+  the helper's custom-launch code too. Settings and widget tests.
+- [x] M2 (#15342) Prototype keys: a Herdr session named `constructor` throws
+  in `onScreenOf`; `__proto__` in the settings file's unknown keys; a usage
+  file `__proto__.json`. Fixed: `Model.own`, `Model.usageFileId`,
+  `Settings.put`. Node tests.
+- [x] M3 (#16728) `usageAgents` values starting with `-` reach the updater's
+  argv. Must start with a letter or digit. Settings test.
+- [x] M4 (#16850) `timeout -k` on every helper (one ignoring SIGTERM kept
+  `snapProc.running` for good). Not testable offscreen without a
+  SIGTERM-ignoring stand-in; no mutant.
+- [x] M5 (#16770) `spikes/a3b-live/live.sh` falls back to `/tmp`. The spike
+  scripts went; their RESULTS.md stay (the scripts are in git history).
+- [x] M6 (Medium, #16792) Agent text in argv: toasts (title, request) and the
+  jump (title, workspace). Toasts go through `overherd-jump notify` (D-Bus
+  via PyGObject, Omarchy's own hints), text in the environment (readable
+  only by the user); the jump takes title and label from its environment.
+  Jump suite: `notify` against a stand-in notification server on a private
+  bus (hints as Omarchy's); widget suite: every helper run's arguments are
+  only subcommands and ids.
+- [x] M7 (Medium, #16930, #16929) Whole files read into the shell before a
+  size or type check. A file is read only when a folder model lists it (a
+  regular file: no FIFO, no folder) with 1 byte to a cap (measured: Qt's
+  model skips FIFOs, sees an in-place append and an atomic replace; a link
+  to a device shows size 0). Codex's growing index and models cache: capped
+  helper reads. Herdr's snapshot and session list: a 16 MB cap, failing
+  closed (#16116). Built as `src/FileGate.qml`: Qt lists no FIFO, but never
+  re-lists on a write in place, so the gate watches each listed file and
+  lists again on a write; readers read on its `settledFiles`; answers settle
+  for 250 ms (Qt rebuilds the rows when any file in the folder changes); a
+  new name's size counts only from a second listing (a file listed while
+  being written; a race the tests can't force); `expect()` after our own
+  save. Qt can't list a folder named with "%2F": Grok's session files go
+  through a capped `head`. `tests/filegate.test.sh` (FIFO, link to a
+  device, over the cap, created empty then written, grown in place, other
+  files saved in the folder) and widget checks (a 70 KB settings file, a
+  FIFO named like it).
+- [x] M8 (#16870) A Codex row is known by its window title alone: before a
+  Codex toast or a jump to it, the helper checks a `codex` process runs in
+  that window's terminal (decision time only, Cody), in the same helper
+  run. Jump suite (a copy of sleep named codex under a stand-in terminal).
+- Kept, explained in the submission: the usage updater on `auto` (the cited
+  precedents were about sending data to AI providers); Herdr's socket lines
+  uncapped (Herdr's own local API, rule 8).
+- Accepted: a window closed during a lookup can come back into the kept
+  answer until the next one; Herdr's shown tab isn't frozen with a decision's
+  view; `jump pid` doesn't recheck the process start time (a reused pid in
+  the seconds after an exit).
+
 ## Decisions (don't reopen)
 
 - **Build our own** rather than adopt or fork (the agent-status review of

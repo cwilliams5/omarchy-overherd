@@ -21,6 +21,12 @@ D=$(mktemp -d -t ovh-w.XXXXXX)
 H=$D/home
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
 cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
+# The helper, wrapped: every run's arguments go to $ARGVS (agent text must
+# never be among them); `notify` is logged to $CALLS as one line from its
+# environment instead of reaching a notification server (tests/jump.test.sh
+# tests the real send); everything else runs the real helper.
+ARGVS=$D/argvs.txt; : > "$ARGVS"
+mv "$D/repo/bin/overherd-jump" "$D/repo/bin/overherd-jump.real"
 # The files on disk one version ahead of the running code (an update the
 # shell hasn't restarted for).
 python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); m["version"]="9.9.9"; json.dump(m, open(sys.argv[2],"w"))' "$ROOT/manifest.json" "$D/repo/manifest.json"
@@ -89,9 +95,19 @@ Item {
 EOF
 
 # ---- stand-ins
-for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui myterm; do
+for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$c" "$CALLS" > "$D/bin/$c"
 done
+cat > "$D/repo/bin/overherd-jump" <<WRAP
+#!/bin/sh
+printf '%s\n' "\$*" >> "$ARGVS"
+if [ "\$1" = notify ]; then
+  echo "notify image=\$OVERHERD_IMAGE click=\$OVERHERD_CLICK codex=\$OVERHERD_CODEX_WINDOW head=\$OVERHERD_HEAD body=\$OVERHERD_BODY" >> "$CALLS"
+  exit 0
+fi
+exec python3 -I "$D/repo/bin/overherd-jump.real" "\$@"
+WRAP
+chmod +x "$D/repo/bin/overherd-jump"
 # One window, owned by this script: the terminal the stand-in Claude and Grok
 # (its children) run in, as `overherd-jump where` and the jump find it.
 # While $D/twowin exists, that terminal has a second window showing the
@@ -246,7 +262,7 @@ grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys
 eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 [ "$(ipc test barFits)" = true ] && pass "...in a slot wide enough for the mark and the count" || fail "the count spills out of the bar slot: $(ipc test barFits)"
-eventually 15 "an update the shell hasn't restarted for: one notice to restart it" 'grep -q "^omarchy-notification-send .*Overherd updated Version 9.9.9 is installed: run omarchy restart shell" "$CALLS"'
+eventually 15 "an update the shell hasn't restarted for: one notice to restart it" 'grep -q "^notify .*head=Overherd updated body=Version 9.9.9 is installed: run omarchy restart shell" "$CALLS"'
 sleep 1; [ "$(grep -c "Overherd updated" "$CALLS")" = 1 ] && pass "...just one" || fail "update notices: $(grep -c "Overherd updated" "$CALLS")"
 
 agent_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key']==sys.argv[1]]; print(a[0]['status'] if a else '(none)')" "$1"; }
@@ -256,7 +272,7 @@ E herdr pane report-agent --source test --agent claude --state working "$P1" >/d
 eventually 5 "(the focused pane's agent works)" '[ "$(agent_status "default/$P1")" = working ]'
 E herdr pane report-agent --source test --agent claude --state idle "$P1" >/dev/null
 eventually 5 "Herdr's active-tab agent finishing with no client attached: finished, not seen" '[ "$(agent_status "default/$P1")" = done ]'
-eventually 3 "...with a finished toast, its click a jump through the service" 'grep -q "^omarchy-notification-send .*finished.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump default/$P1\$" "$CALLS"'
+eventually 3 "...with a finished toast, its click a jump through the service" 'grep -q "^notify .*click=default/$P1 .*head=.*finished" "$CALLS"'
 E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
 eventually 5 "(back to waiting)" '[ "$(agent_status "default/$P1")" = blocked ]'
 
@@ -314,7 +330,7 @@ eventually 5 "panel open: a state change re-reads that one session's details" '[
 # Busy -> idle outside Herdr, while not on screen: finished, not seen.
 status_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[0] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 3 "outside Herdr: busy -> idle while not on screen counts as finished, not seen" '[ "$(status_of "proj · outside")" = done ]'
-eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^omarchy-notification-send .*finished.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump claude/$SID\$" "$CALLS"'
+eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^notify .*click=claude/$SID .*head=.*finished" "$CALLS"'
 ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
@@ -401,7 +417,7 @@ for ((i = 0; i < 30; i++)); do grep -q seenWhen "$H/.config/omarchy/overherd.jso
 rmsettings
 eventually 3 "(back to seen when visible, still finished: its window isn't in view)" '[ "$(claude_status)" = done ]'
 sleep 4
-CLICK=$(grep "^omarchy-notification-send .*finished.*jump claude/$SID" "$CALLS" | tail -1 | sed 's/.*--exec //')
+CLICK="omarchy-shell -q io.github.cwilliams5.overherd.control jump $(grep "^notify .*click=claude/$SID .*finished" "$CALLS" | tail -1 | sed 's/.* click=\([^ ]*\) .*/\1/')"
 H0=$(grep -c "^hyprctl dispatch" "$CALLS")
 CLICKOUT=$(E $CLICK 2>&1)
 eventually 3 "a finished toast clicked 4 s later clears the mark (its click is the service's jump)" '[ "$(claude_status)" = idle ]'
@@ -437,9 +453,10 @@ FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load
 : > "$CALLS"
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
 eventually 5 "a newly blocked agent sends one clickable notification" \
-  'grep -q "^omarchy-notification-send .*needs you.*--exec omarchy-shell -q io.github.cwilliams5.overherd.control jump default/$P2\$" "$CALLS"'
-grep -q "^omarchy-notification-send --app-name Overherd --image $D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep notification-send "$CALLS")"
-[ "$(grep -c '^omarchy-notification-send' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^omarchy-notification-send' "$CALLS")"
+  'grep -q "^notify .*click=default/$P2 .*head=.*needs you" "$CALLS"'
+grep -q "^notify image=$D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep '^notify' "$CALLS")"
+[ "$(grep -c '^notify' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^notify' "$CALLS")"
+grep -q '^omarchy-notification-send' "$CALLS" && fail "a notification went through omarchy-notification-send (its text in argv)" || pass "...sent by the helper, not omarchy-notification-send (whose arguments carry the text)"
 
 # (Quickshell writes the file after the call returns: wait for it.)
 [ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
@@ -648,12 +665,24 @@ eventually 3 "(an outside edit puts it back on)" '[ "$(ipc test setting notifyDo
 ipc test toggle notifyDone >/dev/null
 eventually 3 "the same click again writes it (the saver's last text is no reason to skip)" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 rmsettings
-# The launch command setting reaches the jump (no Herdr window open).
+# The old launchCommand key (a command from a synced file, run on a click)
+# does nothing now: a jump with no Herdr window open uses Omarchy's launcher.
 echo '{"launchCommand": ["myterm", "herdr"]}' > "$H/.config/omarchy/overherd.json"
-eventually 3 "(launch command set)" '[ "$(ipc test setting launchCommand)" = "[\"myterm\",\"herdr\"]" ]'
+sleep 1; [ "$(ipc test setting launchCommand)" != '["myterm","herdr"]' ] && pass "(an old launchCommand in the file: not a setting)" || fail "launchCommand still read as a setting"
 ROWS=$(ipc test rows); HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.endswith('|alpha')][0])" "$ROWS" 2>/dev/null)
 [ -n "$HIDX" ] && ipc test tapRow "$HIDX" >/dev/null
-eventually 5 "a jump with no Herdr window open launches with the launch command setting" 'grep -q "^myterm herdr" "$CALLS"'
+eventually 5 "an old launchCommand is ignored: a jump with no Herdr window open uses Omarchy's own launcher" 'grep -q "^omarchy-launch-terminal-herdr" "$CALLS"'
+grep -q '^myterm' "$CALLS" && fail "the old launchCommand ran" || pass "...and never the command from the file"
+rmsettings
+# The settings file is read only when the folder's listing shows a regular
+# file of 1 byte to 64 KB (release review M7).
+python3 -I -c 'import json,sys; json.dump({"notifyDone": False, "pad": "x" * 70000}, open(sys.argv[1], "w"))' "$H/.config/omarchy/overherd.json"
+eventually 5 "a settings file over 64 KB isn't read: saving paused, and it says why" '[ "$(ipc test settingsError)" = "the file is over 64 KB" ]'
+rmsettings
+mkfifo "$H/.config/omarchy/overherd.json"
+sleep 1.5
+[ "$(ipc test diskEmpty)" = true ] && pass "a FIFO named like the settings file is never opened (the shell would hang reading it): read as no file" || fail "a FIFO as the settings file: diskEmpty $(ipc test diskEmpty), error $(ipc test settingsError)"
+rm -f "$H/.config/omarchy/overherd.json"
 rmsettings
 # Herdr reopened by its own key after an agent finished with it closed: the
 # window opening looks again, so looking at it clears the mark.
@@ -686,6 +715,13 @@ ipc test open >/dev/null; sleep 1.5; ipc test close >/dev/null
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
 [ $((C1 - C0)) -le 3 ] && pass "idle: $((C1 - C0)) cpu ticks in 10 s" || fail "idle: $((C1 - C0)) cpu ticks in 10 s"
+
+# Agent text (titles, requests, workspace names) never in a helper's
+# arguments, which every account can read: only subcommands and ids.
+grep -q '^notify$' "$ARGVS" && grep -q '^herdr ' "$ARGVS" && grep -q '^pid ' "$ARGVS" && pass "(the helper ran: toasts and jumps)" || fail "helper runs: $(sort -u "$ARGVS" | head -5 | tr '\n' '|')"
+BAD=$(grep -E 'Fix the hello|touch hello|alpha|bravo|needs you|finished|herdr\.sock' "$ARGVS" | head -3)
+[ -z "$BAD" ] && pass "no agent text, workspace name or socket path in any helper's arguments" || fail "agent text in argv: $BAD"
+grep -v -E '^(notify|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | grep -q . && fail "unexpected helper arguments: $(grep -v -E '^(notify|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | tr '\n' '|')" || pass "...only subcommands, pane ids, pids and window addresses"
 
 SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS")
 [ -z "$SEALS" ] && pass "sealed: the test's Quickshell is on the private bus (which starts nothing), scratch HOME and XDG, no real display" || fail "seals: $SEALS"

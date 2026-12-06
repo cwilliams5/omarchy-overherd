@@ -106,12 +106,17 @@ Item {
   function requestSnapshot() {
     if (!wanted) return
     if (snapProc.running || snapRetry.running) { snapAgain = true; return }
+    // Status changes kept over the last run's result go with it: this run
+    // reads Herdr after them (a failed run's would flip a later state back).
+    statusDuringSnap = ({})
     snapProc.running = true
   }
 
   function snapFailed() { snapRetry.interval = snapBackoff.next(); snapRetry.restart() }
 
+  readonly property int maxSnapshot: 16777216
   function takeSnapshot(text) {
+    if (text.length > maxSnapshot) return false
     var m = null
     try { m = JSON.parse(text) } catch (e) { return false }
     var s = m && m.result && m.result.snapshot
@@ -137,7 +142,9 @@ Item {
 
   Process {
     id: snapProc
-    command: ["timeout", "5", "herdr", "api", "snapshot"]
+    // Capped at 16 MB (a full snapshot is ~40 KB with 15 agents): past it the
+    // pipe breaks and the run fails, rather than half a snapshot being read.
+    command: ["bash", "-c", "set -o pipefail; timeout -k 2 5 herdr api snapshot | head -c " + (root.maxSnapshot + 1)]
     environment: ({ HERDR_SOCKET_PATH: root.socketPath, HERDR_SESSION: null, HERDR_PANE_ID: null })
     property bool ok: false
     stdout: StdioCollector {

@@ -66,12 +66,16 @@ Item {
 QML
 
 # ---- wrappers that log, then run the real command; stand-ins for Omarchy's
-for c in herdr tail timeout; do
+for c in herdr tail head timeout; do
   printf '#!/bin/sh\necho "$(date +%%s.%%N) %s $*" >> "%s"\nexec %s "$@"\n' "$c" "$SPAWNS" "$(command -v $c)" > "$D/bin/$c"
 done
 for c in omarchy-notification-send omarchy-agent-usage-update omarchy-launch-terminal-herdr omarchy-launch-tui; do
   printf '#!/bin/sh\necho "$(date +%%s.%%N) %s $*" >> "%s"\n' "$c" "$SPAWNS" > "$D/bin/$c"
 done
+# The helper: logged; `notify` (a toast) stops there, the rest runs for real.
+mv "$D/repo/bin/overherd-jump" "$D/repo/bin/overherd-jump.real"
+printf '#!/bin/sh\necho "$(date +%%s.%%N) overherd-jump $*" >> "%s"\n[ "$1" = notify ] && exit 0\nexec python3 -I "%s" "$@"\n' "$SPAWNS" "$D/repo/bin/overherd-jump.real" > "$D/repo/bin/overherd-jump"
+chmod +x "$D/repo/bin/overherd-jump"
 # hyprctl: no windows (an empty list, as Hyprland answers; empty output is a failure)
 printf '#!/bin/sh\necho "$(date +%%s.%%N) hyprctl $*" >> "%s"\n[ "$1" = clients ] && echo "[]"\n' "$SPAWNS" > "$D/bin/hyprctl"
 chmod +x "$D/bin/"*
@@ -174,7 +178,7 @@ done
 t1=$(date +%s.%N)
 phase "a status change every 5 s ($n)" "$CHURN" "$t0" "$c0" "$k0"
 inwin() { awk -v a="$t0" -v b="$t1" '$1 >= a && $1 < b' "$SPAWNS"; }
-echo "  per change ($n real changes): $(inwin | grep -c ' timeout .*overherd-jump where') window lookups, $(inwin | grep -c ' herdr api snapshot') snapshots, $(inwin | grep -c ' omarchy-notification-send') toasts"
+echo "  per change ($n real changes): $(inwin | grep -c ' timeout .*overherd-jump where') window lookups, $(inwin | grep -c ' herdr api snapshot') snapshots, $(inwin | grep -c ' overherd-jump notify') toasts"
 sleep 3
 t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks)
 ipc open >/dev/null; sleep 5; phase "the panel opening (first 5 s)" 5 "$t0" "$c0" "$k0"

@@ -15,8 +15,7 @@ var DEFAULTS = {
   refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
   showWorking: true,         // with nobody waiting, the bar shows how many agents are working
   herdrNames: false,         // Herdr agents named by workspace and tab, not their own title (others keep their title)
-  details: "transcripts",    // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
-  launchCommand: []          // how to open Herdr when no window is; [] = Omarchy's own
+  details: "transcripts"     // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)
 }
 
 // Broken at start-up: nothing good read yet. Run without anything that acts
@@ -32,8 +31,7 @@ var SAFE = {
   refreshUsage: "never",
   showWorking: true,
   herdrNames: false,
-  details: "earmark",
-  launchCommand: []
+  details: "earmark"
 }
 
 var DETAILS = ["off", "earmark", "transcripts"]
@@ -43,6 +41,10 @@ var SEEN = ["visible", "focused"]
 // A key Overherd knows (its own: not "constructor" or "toString", which every
 // object answers to).
 function known(k) { return Object.prototype.hasOwnProperty.call(DEFAULTS, k) }
+
+// Set a key as the object's own, whatever it's called: plain assignment to
+// "__proto__" would change the object's prototype instead of keeping the key.
+function put(o, k, v) { Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }) }
 
 function copy(o) { return JSON.parse(JSON.stringify(o)) }
 
@@ -59,17 +61,15 @@ function parse(text) {
   try { data = JSON.parse(text) } catch (e) { out.problems.push("not valid JSON"); return out }
   if (!data || typeof data !== "object" || Array.isArray(data)) { out.problems.push("not a JSON object"); return out }
   for (var k in data) {
-    if (!known(k)) { out.extra[k] = data[k]; continue }
+    if (!known(k)) { put(out.extra, k, data[k]); continue }
     var v = data[k], ok = false
     if (typeof DEFAULTS[k] === "boolean") ok = typeof v === "boolean"
     else if (k === "refreshUsage") ok = REFRESH.indexOf(v) >= 0
     else if (k === "details") ok = DETAILS.indexOf(v) >= 0
     else if (k === "seenWhen") ok = SEEN.indexOf(v) >= 0
-    else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9_-]{1,32}$/.test(s) })
-    // (It travels as one argument, OVERHERD_LAUNCH=<json>: Omarchy refuses
-    // a click command with a word over 4096 characters.)
-    else if (k === "launchCommand") ok = Array.isArray(v) && v.length <= 32 && JSON.stringify(v).length <= 3000
-      && v.every(function(s) { return typeof s === "string" && s !== "" && s.length <= 400 })
+    // Agent ids go to Omarchy's updater as arguments: never one that starts
+    // like an option.
+    else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(s) })
     if (ok) out.settings[k] = copy(v)
     else out.problems.push(k + ": not a valid value (using " + JSON.stringify(DEFAULTS[k]) + ")")
   }
@@ -87,6 +87,12 @@ function apply(text, current, currentExtra, readBefore) {
   return { settings: r.settings, extra: r.extra, error: "", read: true }
 }
 
+// A file that can't be read at all (over the size cap): the same as a
+// broken one, without reading it.
+function problem(msg, current, currentExtra, readBefore) {
+  return { settings: readBefore ? current : safe(), extra: currentExtra || {}, error: String(msg), read: !!readBefore }
+}
+
 // What a save writes: the settings that differ from the defaults, plus the
 // unknown keys as they were, in a stable order.
 function serialize(settings, extra) {
@@ -94,7 +100,7 @@ function serialize(settings, extra) {
   Object.keys(DEFAULTS).forEach(function(k) {
     if (JSON.stringify(settings[k]) !== JSON.stringify(DEFAULTS[k])) o[k] = settings[k]
   })
-  Object.keys(extra || {}).sort().forEach(function(k) { if (!Object.prototype.hasOwnProperty.call(o, k)) o[k] = extra[k] })
+  Object.keys(extra || {}).sort().forEach(function(k) { if (!Object.prototype.hasOwnProperty.call(o, k)) put(o, k, extra[k]) })
   return JSON.stringify(o, null, 2) + "\n"
 }
 

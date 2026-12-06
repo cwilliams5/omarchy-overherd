@@ -31,7 +31,10 @@ for v in $(compgen -e | grep -E '^(HERDR_.*|XDG_(CONFIG|STATE|DATA|CACHE)_HOME|H
 # for 1.5 s while $D/hold exists (a snapshot that read Herdr before a change).
 mkdir -p "$D/bin"; REAL_HERDR=$(command -v herdr)
 # While $D/badsnap exists, a snapshot has a shape this version doesn't know.
-printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/badsnap" ]; then echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
+# $D/holdbad: one snapshot held 1.5 s, then answered in that unknown shape
+# (a failed snapshot), touching $D/snapstart as it starts and $D/snapdone as
+# it answers.
+printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/holdbad" ]; then touch "%s/snapstart"; sleep 1.5; rm -f "%s/holdbad"; touch "%s/snapdone"; echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/badsnap" ]; then echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$D" "$D" "$D" "$D" "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
 chmod +x "$D/bin/herdr"
 CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET" PATH="$D/bin:$PATH")
 clean() { "${CLEANV[@]}" "$@"; }
@@ -171,6 +174,30 @@ H tab rename "$T1" again >/dev/null; sleep 2
 NB=$(last_state | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["agents"]))')
 rm -f "$D/badsnap"
 [ "$NB" = "$N0" ] && [ "$N0" -gt 0 ] && echo "PASS a snapshot without an agents list keeps the agents known (not \"no agents\")" || { echo "FAIL a reshaped snapshot: $N0 agents, then $NB"; FAILS=$((FAILS + 1)); }
+
+# A status change kept over a snapshot that then fails must not be laid over
+# a later one (release review W2): Herdr says working, so working it stays.
+H pane report-agent --source test --agent claude --state working "$PNOW" >/dev/null
+expect 5 "(the agent works again)" "any(x.startswith('$PNOW=working') for x in a)"
+SN=$(snaps)
+rm -f "$D/snapdone" "$D/snapstart"; touch "$D/holdbad"
+H tab rename "$T1" third >/dev/null                          # a lifecycle event: a snapshot, held, then failing
+for ((i = 0; i < 100; i++)); do [ -e "$D/snapstart" ] && break; sleep 0.05; done
+sleep 0.2
+H pane report-agent --source test --agent claude --state blocked "$PNOW" >/dev/null   # kept over that snapshot's result
+for ((i = 0; i < 50; i++)); do [ -e "$D/snapdone" ] && break; sleep 0.05; done
+sleep 0.25                                                   # its failure is in; the retry waits 0.5 s
+H pane report-agent --source test --agent claude --state working "$PNOW" >/dev/null   # no snapshot out: applied as is
+LW=$(grep -c . "$LOG")
+expect 8 "(every snapshot in, Herdr says working)" "s['snapshots'] >= $SN + 2 and any(x.startswith('$PNOW=working') for x in a)"
+sleep 1.5
+if tail -n +$((LW + 1)) "$LOG" | grep -o 'STATE {.*}' | sed 's/^STATE //' | python3 -I -c '
+import json, sys
+p = sys.argv[1]
+for line in sys.stdin:
+    if any(x.startswith(p + "=blocked") for x in json.loads(line)["agents"]): sys.exit(1)
+' "$PNOW"; then echo "PASS a failed snapshot's kept status isn't laid over a later one (no flip back to blocked)"
+else echo "FAIL a stale status from the failed snapshot came back for a moment"; FAILS=$((FAILS + 1)); fi
 
 for who in "Quickshell:$QPID" "Herdr server:$SPID"; do
   SEALS=$(sealed_problems "${who#*:}" "$ET" "$SEALED_BUS")

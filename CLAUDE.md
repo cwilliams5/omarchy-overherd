@@ -109,13 +109,15 @@ src/Settings.js        the settings file's rules (tests/settings.test.js)
 src/Registry.js        which copy of the service does the work (one per shell)
 bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
                        launch its window (tests/jump.test.sh)
-tests/run              every suite; see Working on it
+tests/run              every suite; see Working on it (tests/filegate.test.sh: FileGate on a
+                       scratch folder; tests/notify-server.py: a stand-in notification server)
 tests/live-sample.py   the live cost: the running shell's children, read-only
 media/                 the README's images; media/make/ makes them in a hidden
                        Omarchy desktop (rig.sh: sealed nested Hyprland, Omarchy's
                        real shell, a throwaway Herdr with made-up agents;
                        shoot.sh; compose.sh), never on the real desktop
-spikes/                phase A's experiments and their RESULTS.md
+src/FileGate.qml       whether a small file may be read (a regular file under a cap) and when to read it again
+spikes/                phase A's results (RESULTS.md; their scripts are in git history)
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
 preview.png            the marketplace card: the README's hero (media/make/compose.sh)
@@ -172,28 +174,52 @@ Omarchy facts behind each answer.
    toast's body as markup, decoding entities first (so escaping comes undone)
    and linking bare URLs, so the text is defanged: lookalike characters for
    `< > &` and a word joiner inside `://` (tested through Omarchy's own
-   Markup.js); a headline or body that starts like an option
-   (`--app-name=...`) is read as that option, so neither starts with `-`.
-6. **Notifications: `omarchy-notification-send ... --exec <program> <args...>`,
-   with `--exec` last and the click command as separate argv words.** Why:
-   Omarchy 4.5 takes everything after `--exec` as the command and rejects a
-   single quoted string; two widely copied plugins in the review pass one
-   string and their toasts never appear.
+   Markup.js); a headline or body that starts like an option is read as
+   one by some senders, so neither starts with `-`.
+6. **Agent text never in a command line.** Titles, requests, workspace
+   names and socket paths reach `bin/overherd-jump` in its environment
+   (`Quickshell.execDetached({ command, environment })`); its arguments are
+   only a subcommand and ids (pane id, pid, window address). Notifications
+   go through `overherd-jump notify` (D-Bus, Omarchy's own hints), never
+   `omarchy-notification-send`, which passes the text on to `busctl` as
+   arguments. Why: `/proc/<pid>/cmdline` is readable by every account on the
+   machine, `/proc/<pid>/environ` only by the user's own; a request is the
+   command an agent wants to run and can hold a secret. The marketplace's
+   reviewer blocks this (a Medium on #16792, Dec 2026). The tests check it:
+   the widget suite logs every helper run's arguments.
 7. **Never touch credentials.** Usage comes from Omarchy's records
    (`omarchy-agent-usage-update` writes them; run it on the built-in's
    cadence when it isn't running already). An unknown `schemaVersion` hides
    the usage bars, never the agent list. Why: one usage plugin refreshes
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
-8. **Bounded reads where size grows with use.** Transcripts and logs are
-   read as fixed-size tails (`tail -c`, under `timeout`); JSON files are
-   size-checked before they're parsed (Codex's thread index, a line per
-   thread, is read whole up to 4 MB). No small fixed line limit on Herdr's socket or snapshot
-   (they aren't capped at all: local, from Herdr). Why: a full Herdr
-   snapshot is already ~40 KB with 15 agents; one plugin's 64 KiB line cap
-   silently drops Herdr past that.
+8. **A file is read into the shell only once its size and type are known.**
+   Small files (the settings, `shell.json`, Claude's session files, Grok's
+   registry, Omarchy's usage records) go through `src/FileGate.qml`: read
+   only while Qt's listing of the folder shows a regular file of 1 byte to a
+   cap, and again on its `settledFiles` (readers never watch their files
+   themselves; the gate watches them and lists again on an in-place write;
+   a new file's size counts only from a listing made after its watch was set
+   up, since a file is listed while it's still being written).
+   Files that grow with use (transcripts, event logs, Codex's thread index
+   and models cache, Grok's session files in folders Qt can't list) are read
+   as fixed-size ends by `tail -c` / `head -c` under `timeout -k`. Herdr's
+   snapshot and session list are capped at 16 MB / 4 MB, failing closed (a
+   generous cap: a full snapshot is ~40 KB with 15 agents, and one plugin's
+   64 KiB line cap silently dropped Herdr past that). Herdr's socket lines
+   are not capped (Herdr's own local API). Why: a big file or a FIFO read in
+   the shell stalls every bar; the marketplace's reviewer blocks a read
+   that checks after loading (Mediums on #16930, #16929, #16116).
+   Every helper runs under `timeout -k` (one that ignores SIGTERM would keep
+   its Process "running" and block the next run for good).
 9. **No network listeners.** Why: Tailscale traffic bypasses ufw; a phone
    pairing plugin in the review exposed agent control on the tailnet.
+10. **No command comes from the settings file.** The file is meant to be
+    synced by dotfile managers; a command in it would run on another
+    machine without local approval (a Medium on Locus, #16774). The old
+    `launchCommand` was removed (an existing key is kept, unused). Outside
+    strings never index a plain object without `Model.own` (a Herdr session
+    named `constructor`); an unknown `__proto__` key is kept as a key.
 
 ## How it works, in one screen
 
@@ -221,7 +247,8 @@ Omarchy facts behind each answer.
   between the snapshot that found the panes and the subscription going live
   sends no event (the test widens that gap with `subscribeDelay`).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
-  watched `FileView` per file, `/proc/<pid>/stat` read on each change; for a
+  `FileView` per file read through `FileGate` (rule 8), `/proc/<pid>/stat`
+  read on each change; for a
   waiting session, `tail -c 256K` of its transcript, once per wait. Every
   tail it reads also gives the session's own title (Claude's `ai-title`
   record, rewritten each turn; a user's `custom-title` wins).
@@ -273,14 +300,19 @@ Omarchy facts behind each answer.
   goes quiet (at most every 2 s while it keeps changing): `Model.grokState`.
   Title from `summary.json`, the request from `updates.jsonl`, details from
   `summary.json` / `prompt_context.json` / `signals.json` (exact %), all
-  behind `readTranscripts`. A Grok Herdr also reports (same session id) is
-  Herdr's row.
+  behind `readTranscripts`, read by one capped `head` (`readCommand`: Qt
+  can't list Grok's session folders, named with "%2F"). A Grok Herdr also
+  reports (same session id) is Herdr's row.
 - **`CodexWindows`**: Codex keeps no registry of open sessions, so a window
   whose title is Codex's (`Model.codexTitle`: spinner = working, "Action
   Required" = blocked, a known thread name = idle) is a Codex row; thread
-  names from `session_index.jsonl`; jump = focus that window
-  (`overherd-jump window`). Details from the rollout tail (found by the
-  thread id's UUIDv7 day), behind `readTranscripts`.
+  names from the last 1 MB of `session_index.jsonl` (a capped `tail`, at
+  start and on its change); jump = focus that window (`overherd-jump
+  window`), and a toast for it is sent, only if a `codex` process runs in
+  that window's terminal (`codex_owns`: the title alone can be set by any
+  program; checked in the same helper run, at decision time only). Details
+  from the rollout tail (found by the thread id's UUIDv7 day), behind
+  `readTranscripts`.
 - **In view** (`Model.onScreenOf`, `Model.visibleWindows`): an agent is in
   view when a window the jump would focus is, and in Herdr, it's in the tab
   Herdr shows (`shown`; Herdr counts its whole shown tab as seen). The
@@ -332,23 +364,31 @@ Omarchy facts behind each answer.
   turning idle; it clears the mark and `told` together. What's in view
   changing (active window, workspaces, the setting) re-runs the merge, in
   memory, only while something is marked.
-- **Notifications**: `omarchy-notification-send`, not transient: they wait
-  in Omarchy's history for a user away from the machine (Cody). The click
+- **Notifications**: `overherd-jump notify` (rule 6), not transient: they
+  wait in Omarchy's history for a user away from the machine (Cody). The
+  helper calls `org.freedesktop.Notifications.Notify` with PyGObject the way
+  `omarchy-notification-send` does (app name, urgency byte 1, `image-path`,
+  `omarchy-exec-argv` as a JSON argument list), the text from
+  `OVERHERD_HEAD` / `OVERHERD_BODY`. The click
   is `omarchy-shell -q io.github.cwilliams5.overherd.control jump <key>`:
   the service's own jump, so a click counts as seen (a toast for an agent
   that's gone does nothing). After `omarchy plugin update` the shell keeps
   the old compiled QML until it restarts: `Model.VERSION` against
   manifest.json on disk gives one "restart the shell" notice per shell run
   (`Registry.firstUpdateNotice`: Registry.js outlives plugin reloads). Herdr's own pop-ups may show too while its
-  window is in front (README: turn them off in Herdr). Each carries `--image
-  <plugin>/icon.svg` (the tile): Omarchy's card shows a sender's picture only
+  window is in front (README: turn them off in Herdr). Each carries the
+  `image-path` hint `<plugin>/icon.svg` (the tile): Omarchy's card shows a sender's picture only
   from the `image-path` hint, and Qt paints an SVG's `currentColor` black, so
   `build.py` writes the tile's colours out.
-- **Jump**: `bin/overherd-jump` (`herdr`, `pid <pid> [<title>]`, `window
-  <address>`, read-only `where`) through Omarchy's `bash -lc 'exec "$@"'`
-  pattern (`Util.execArgv`); the custom launch command passes as
-  `env OVERHERD_LAUNCH=<json>`.
-- **Usage**: one watched `FileView` per Omarchy usage record; Omarchy's
+- **Jump**: `bin/overherd-jump` (`herdr <pane>`, `pid <pid>`, `window
+  <address>`, `notify`, read-only `where`) through Omarchy's
+  `bash -lc 'exec "$@"'` pattern (`Service.runHelper`, detached), the
+  socket, workspace label and title in `OVERHERD_SOCKET` / `OVERHERD_LABEL`
+  / `OVERHERD_TITLE`. With no Herdr window open it opens one with Omarchy's
+  own launcher (`omarchy-launch-terminal-herdr`; a named session with
+  `omarchy-launch-tui herdr --session <name>`), without the helper's
+  `OVERHERD_*` / `HERDR_*` variables.
+- **Usage**: one `FileView` per Omarchy usage record, read through `FileGate`; Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
   `refreshUsage: auto`), on that widget's cadence (15 min; 3 min only near
@@ -426,10 +466,21 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   widget runs `omarchy-agent-usage-update` every 900 s (180 s with
   `--limits-only` near a limit) from its own Main.qml; nothing refreshes
   them if it isn't on the bar.
-- **`omarchy-notification-send`:** options, headline, description, then
-  `--exec <program> <args...>` last (a single argument containing a space is
-  rejected). Verified live: the click runs the program. Also `--action
-  <label> <program> [words...]` buttons and `--transient`.
+- **`omarchy-notification-send`** (not used: it hands the text to `busctl`
+  as arguments): calls `org.freedesktop.Notifications.Notify` with app name,
+  replaces 0, icon "", headline, body, no actions, hints (`urgency` byte, 0
+  low / 1 normal; `image-path`; `omarchy-exec-argv`, a JSON list Omarchy
+  runs on a click, no shell; `omarchy-actions` for buttons), timeout -1.
+  Verified live: the click runs the program.
+- **Qt's `FolderListModel` (Qt 6.12, measured 2026-12-05):** lists no FIFO,
+  socket or device (no `QDir::System`); a link to a device shows size 0; a
+  link to a regular file shows that file's size. It lists the folder again
+  on a create, rename or delete in it, rebuilding every row (another
+  program's file saved there makes a listed file vanish and come back), but
+  never on a write in place: its `fileSize` stays stale until something else
+  changes (`FileGate` watches each file and lists again). It can't address
+  a folder with "%2F" in its name (decoded to "/", whatever the URL's
+  encoding). `Quickshell.execDetached` takes `{ command, environment }`.
 - **Herdr's socket, verified (spike A1, `spikes/a1-socket/RESULTS.md`):**
   a QML `Socket` + `SplitParser` talks to it directly, no helper process.
   One request per connection (Herdr closes after the reply); one
@@ -501,7 +552,7 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Tests:** `tests/run` (about 3-6 minutes, longer on a loaded machine). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; a mutant's suites run fastest first and stop at its first kill; `--all` every suite per mutant; each suite under `timeout`, which kills its whole process group). The widget suite sets what's in view through `Service.screenOverride` (offscreen there's no Hyprland). Node: `tests/model.test.js`,
   `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
   scratch HOMEs and stand-in commands (never the desktop or the user's
-  Herdr): `tests/jump.test.sh`, `tests/herdr-session.test.sh`,
+  Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/filegate.test.sh`, `tests/herdr-session.test.sh`,
   `tests/claude-sessions.test.sh`, `tests/widget.test.sh` (the real service
   and widget together). A failing suite keeps its scratch folder and prints
   `kept: <path>`; delete that exact path when done.

@@ -21,6 +21,14 @@ function isSessionName(s) { return typeof s === "string" && /^[A-Za-z0-9][A-Za-z
 function isUuid(s) { return typeof s === "string" && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(s) }
 function isPid(n) { return typeof n === "number" && n === Math.floor(n) && n > 1 && n < 4194304 }
 
+// A map's own entry for a key from outside (a Herdr session name, a file
+// name): never what every object inherits ("constructor", "toString").
+function own(o, k) { return o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined }
+
+// The agent id an Omarchy usage record's file name gives, or "" (a name
+// that starts like an option or an inherited key, like __proto__, isn't one).
+function usageFileId(name) { var m = /^([a-z0-9][a-z0-9_-]{0,31})\.json$/.exec(String(name || "")); return m ? m[1] : "" }
+
 // ------------------------------------------------------------------- text
 
 // One line of plain text: control characters (newlines, escapes, bidi
@@ -531,7 +539,8 @@ function onScreenOf(a, ctx) {
   if (a.source === "herdr") {
     if (a.shown !== true) return false              // Herdr shows another tab
     if (!c.mapped) return null
-    var wins = (c.clients || {})[a.session || ""] || []
+    var wins = own(c.clients, a.session || "")
+    if (!Array.isArray(wins)) wins = []
     // A terminal that keeps several windows in one process: Herdr's is the
     // one with Herdr's own title.
     if (wins.length > 1) {
@@ -784,6 +793,18 @@ function shallow(o) { var r = {}; for (var k in o) r[k] = o[k]; return r }
 // done turning idle (Herdr marked it seen). A mark also ends when the agent
 // works again. Returns { raw, unseen, told, pending, toasts: [{ key, status }],
 // ask: [keys that started waiting] }.
+// A jump to the agent: seen at once. Its mark, `told` and a decision still
+// waiting for the windows all go (the user is looking at it by the time the
+// lookup answers). Returns { unseen, told, pending } without the key.
+function jumpSeen(state, key) {
+  var st = state || {}, out = { unseen: {}, told: {}, pending: {} }
+  ;["unseen", "told", "pending"].forEach(function(f) {
+    var src = st[f] || {}
+    for (var k in src) if (k !== key) out[f][k] = src[k]
+  })
+  return out
+}
+
 function step(state, list, facts, looked, now, settings, waitMs) {
   var st = state || {}, lastRaw = st.raw || {}
   var limit = waitMs || 10000

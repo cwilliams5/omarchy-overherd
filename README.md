@@ -147,9 +147,11 @@ for development: `node`.
 `~/.config/omarchy/overherd.json`, written when you change a setting in its
 panel. It never edits any agent's settings or hooks, Herdr's config, your
 Hyprland config or `shell.json`. While it runs, a click moves Herdr's focus
-to the agent and focuses a window, notifications go through Omarchy's own
-notification command, and, when Omarchy's Agents widget is off, Omarchy's
-usage updater refreshes Omarchy's usage records, as that widget would.
+to the agent and focuses a window, notifications go to Omarchy's
+notification center like any app's, and, when Omarchy's Agents widget is
+off, Omarchy's usage updater refreshes Omarchy's usage records, as that
+widget would (it can also switch accounts: see
+[Privacy and security](#privacy-and-security)).
 
 ## Uninstall
 
@@ -210,6 +212,12 @@ nothing anywhere.
   walks `/proc` (process names, command lines, and the environment of
   `herdr` processes, to tell your Herdr clients apart from another
   user's), only when a decision needs it.
+- **How files are read:** a file is read into the shell only after Qt's
+  listing of its folder shows a regular file within a size cap (64 KB for
+  the settings, 256 KB for most agent files); a FIFO, a device or an
+  oversized file is never opened. Files that grow with use (Codex's thread
+  index, transcripts, event logs) are read only as fixed-size ends, by
+  `tail` or `head` under a timeout. Herdr's answers are capped at 16 MB.
 - **Read with "Read agent transcripts" on** (the default): the end of an
   agent's own files (Claude's transcript, Codex's rollout, Grok's session
   files) for the request it's waiting on, its title, and its model and
@@ -225,8 +233,13 @@ nothing anywhere.
   asks the provider for your limits, and can switch accounts.
   `"refreshUsage": "never"` turns it off.
 - **Notifications** are plain text: anything Omarchy would show as markup
-  or a link is defanged with lookalike characters. They stay in Omarchy's
-  history like any other notification.
+  or a link is defanged with lookalike characters. `bin/overherd-jump
+  notify` sends them to the notification server over D-Bus, as
+  `omarchy-notification-send` would, but with the agent's title and request
+  passed in its environment: a process's arguments are readable by every
+  account on the machine, its environment only by yours. The same goes for
+  the jump's titles and workspace names. They stay in Omarchy's history like
+  any other notification.
 - **Logs:** nothing beyond Quickshell's own warnings.
 
 ## Known limits
@@ -268,7 +281,8 @@ nothing anywhere.
   panel, refreshes it).
 - **A window titled like Codex is listed as Codex.** Overherd can't ask
   Codex which windows are its own, so any window with Codex's title format
-  gets a row; its toast only jumps to that window.
+  gets a row. A notification or a jump for it happens only when a `codex`
+  process runs in that window's terminal.
 - **A crashed agent shows until you open the panel.** Overherd doesn't poll,
   so a Claude or Grok killed without cleaning up is noticed when the panel
   opens.
@@ -354,7 +368,6 @@ safe defaults with notifications and transcript reads off until it's fixed.
 | | `usageAgents` | `[]` | Which agents' usage to show and refresh, e.g. `["claude"]`; empty: every one with limits. |
 | | `refreshUsage` | `"auto"` | Run Omarchy's usage updater: `"auto"` (only when Omarchy's Agents widget isn't on the bar), `"always"` or `"never"`. |
 | | `showWorking` | `true` | With nobody waiting, the icon shows how many agents are working. |
-| | `launchCommand` | `[]` | How to open Herdr when no window is open, as a list of words (`"{session}"` becomes the session name); empty: Omarchy's own launcher. |
 
 ## How it works
 

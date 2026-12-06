@@ -133,7 +133,7 @@ Item {
     var q = detailQueue[0]
     detailQueue = detailQueue.slice(1)
     detailProc.sid = q.sid
-    detailProc.command = ["timeout", "5", "tail", "-c", "131072", "--", q.path]
+    detailProc.command = ["timeout", "-k", "2", "5", "tail", "-c", "131072", "--", q.path]
     detailProc.running = true
   }
   Process {
@@ -155,6 +155,10 @@ Item {
     onExited: Qt.callLater(root.nextDetail)
   }
 
+  // Session files are read only once this says so (a regular file, 1 byte to
+  // the cap), and again on its settledFiles: it watches them and knows each
+  // one's size first (FileGate).
+  FileGate { id: gate; dir: root.claudeDir !== "" ? root.claudeDir + "/sessions" : ""; names: ["*.json"]; cap: root.maxFileBytes }
   FolderListModel {
     id: folder
     folder: root.claudeDir !== "" ? "file://" + root.claudeDir + "/sessions" : ""
@@ -172,6 +176,7 @@ Item {
       id: entry
       required property string fileName
       required property string filePath
+      readonly property bool readable: gate.ok(fileName)
       readonly property int pid: /^[0-9]+\.json$/.test(fileName) ? Number(fileName.slice(0, -5)) : 0
       property var record: null
       property bool fileReady: false        // FileView's text() is current
@@ -198,7 +203,7 @@ Item {
           if (root.requestRead[r.sessionId] !== key) {
             root.requestRead[r.sessionId] = key
             var p = Model.transcriptPath(root.claudeDir, r.cwd, r.sessionId)
-            if (p !== "") { tail.sid = r.sessionId; tail.command = ["timeout", "5", "tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
+            if (p !== "") { tail.sid = r.sessionId; tail.command = ["timeout", "-k", "2", "5", "tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
           }
         } else if (r) {
           delete root.requestRead[r.sessionId]   // not waiting (or reading off): its next wait is read
@@ -206,12 +211,15 @@ Item {
       }
 
       property FileView file: FileView {
-        path: Model.isPid(entry.pid) ? entry.filePath : ""
-        watchChanges: true
+        path: Model.isPid(entry.pid) && entry.readable ? entry.filePath : ""    // read again on the gate's settledFiles
         printErrors: false
-        onFileChanged: { entry.fileReady = false; reload() }
+        onPathChanged: if (path === "") { entry.fileReady = false; entry.record = null; collectSoon.restart() }
         onLoaded: { entry.fileReady = true; entry.checkProc() }
         onLoadFailed: function(err) { entry.fileReady = false; entry.record = null; collectSoon.restart() }
+      }
+      property Connections reread: Connections {
+        target: gate
+        function onSettledFiles(changed) { if (changed.indexOf(entry.fileName) >= 0 && entry.file.path !== "") { entry.fileReady = false; entry.file.reload() } }
       }
       property FileView stat: FileView {
         path: ""

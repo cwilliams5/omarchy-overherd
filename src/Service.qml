@@ -66,19 +66,39 @@ Item {
     settingsRead = r.read
   }
 
+  // Read only after the folder's listing shows a regular file of 1 byte to
+  // 64 KB (FileGate): never a FIFO, a link to a device or a huge file.
+  readonly property int settingsCap: 65536
+  FileGate {
+    id: settingsGate
+    dir: root.configHome + "/omarchy"; names: ["overherd.json"]; cap: root.settingsCap
+    onSettledFiles: function(changed) { if (changed.indexOf("overherd.json") >= 0 && settingsFile.path !== "") settingsFile.reload() }
+  }
+  readonly property string settingsState: settingsGate.state("overherd.json")
+  onSettingsStateChanged: {
+    if (settingsState === "missing") { applySettingsText(null, false); settingsRead = true }
+    else if (settingsState === "empty") applySettingsText("", false)
+    else if (settingsState === "large") applySettingsProblem("the file is over " + (settingsCap / 1024) + " KB")
+  }
+  function applySettingsProblem(msg) {
+    var r = Settings.problem(msg, settings, settingsExtra, settingsRead)
+    settings = r.settings
+    settingsExtra = r.extra
+    settingsError = r.error
+    settingsRead = r.read
+    settingsProblem.restart()
+  }
   FileView {
     id: settingsFile
-    path: root.settingsPath
-    watchChanges: true
+    path: root.settingsState === "ok" ? root.settingsPath : ""    // read again on the gate's settledFiles
     printErrors: false
-    onFileChanged: reload()
     onLoaded: root.applySettingsText(text(), false)
     onLoadFailed: function(err) {
       if (err === FileViewError.FileNotFound) { root.applySettingsText(null, false); root.settingsRead = true }
       else root.applySettingsText("", false)
     }
   }
-  FileView { id: settingsCheck; path: root.settingsPath; blockAllReads: true; printErrors: false }
+  FileView { id: settingsCheck; path: root.settingsState === "ok" ? root.settingsPath : ""; blockAllReads: true; printErrors: false }
 
   // A problem that lasts half a second gets one notification (an editor
   // saving in place empties the file for a moment).
@@ -86,23 +106,23 @@ Item {
     id: settingsProblem
     interval: 500
     onTriggered: if (root.settingsError !== "" && root.owner)
-      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
-                     "Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError
-                     + (root.settingsRead ? "" : ". Until then notifications are off and no transcripts are read.")])
+      root.toast("Overherd: settings not saved", "Fix " + root.settingsPath + ": " + root.settingsError
+                 + (root.settingsRead ? "" : ". Until then notifications are off and no transcripts are read."), "", "")
   }
 
   // Save one setting (a user's click only). Returns false when refused.
   function saveSetting(key, value) {
     if (settingsError !== "") return false
-    settingsCheck.reload()
-    var now = settingsCheck.text()
+    if (settingsState !== "ok" && settingsState !== "missing") return false
+    var now = ""
+    if (settingsState === "ok") { settingsCheck.reload(); now = settingsCheck.text() }
     // Read back empty while we know it has text: an editor saving in place,
     // or the file just removed. Save nothing now (the watcher catches up).
     if (now === "" && diskText !== "") return false
     if (now !== diskText) {                    // changed behind our back (or a replaced symlink)
       applySettingsText(now === "" ? null : now, false)
       settingsFile.path = ""
-      settingsFile.path = root.settingsPath
+      settingsFile.path = Qt.binding(function() { return root.settingsState === "ok" ? root.settingsPath : "" })
       if (settingsError !== "") return false
     }
     var next = Settings.withChange(settings, key, value)
@@ -116,6 +136,7 @@ Item {
     saver.path = root.settingsPath
     saveError = ""
     saver.setText(text)
+    settingsGate.expect("overherd.json", text.length)
     return true
   }
   property string saveError: ""             // the last write failed; the next click tries again
@@ -124,10 +145,12 @@ Item {
     path: root.settingsPath
     atomicWrites: true
     blockWrites: true                       // written before the next save re-reads the file
+    preload: false                          // it only writes: the reads go through the gate
     printErrors: false
     onSaveFailed: function(err) {
-      settingsCheck.reload()
-      root.applySettingsText(settingsCheck.text() || null, false)   // roll back to what's on disk
+      var back = null
+      if (root.settingsState === "ok") { settingsCheck.reload(); back = settingsCheck.text() || null }
+      root.applySettingsText(back, false)   // roll back to what's on disk
       root.saveError = "could not write " + root.settingsPath
     }
   }
@@ -139,12 +162,15 @@ Item {
 
   Process {
     id: listSessions
-    command: ["timeout", "5", "herdr", "session", "list", "--json"]
+    // Capped (a list of sessions is a few hundred bytes a session): past it
+    // the run fails rather than half a list being read.
+    command: ["bash", "-c", "set -o pipefail; timeout -k 2 5 herdr session list --json | head -c 4194305"]
     stdout: StdioCollector { onStreamFinished: root.readSessions(text) }
   }
   Component.onCompleted: listSessions.running = true
 
   function readSessions(text) {
+    if (text.length > 4194304) return               // over the cap: not a list to trust
     var d = null
     try { d = JSON.parse(text) } catch (e) { return }
     var list = [], all = []
@@ -275,7 +301,8 @@ Item {
     if (!owner) return
     for (var i = 0; i < agents.length; i++) {
       var a = agents[i]
-      if (a.source === "herdr" && unseen[a.key] && ((win.info.clients || {})[a.session || ""] || []).length === 0) { win.askLater(); return }
+      var wins = Model.own(win.info.clients, a.session || "")
+      if (a.source === "herdr" && unseen[a.key] && !(Array.isArray(wins) && wins.length)) { win.askLater(); return }
     }
   }
 
@@ -385,50 +412,60 @@ Item {
              details: Model.detailsLine(a, settings.details, a && a.sessionId ? details[a.sessionId] : null) }
   }
 
+  // Overherd's helper, detached, through a login shell (Omarchy's
+  // Util.execArgv pattern). Agent text (titles, requests, workspace names)
+  // goes in its environment, never its arguments: arguments are readable by
+  // every account on the machine, the environment only by the user's own.
+  function runHelper(args, env) {
+    Quickshell.execDetached({ command: ["bash", "-lc", 'exec "$@"', "bash", jumpPath].concat(args), environment: env || {} })
+  }
+  // A notification: the helper sends it over D-Bus as omarchy-notification-send
+  // would (Overherd's picture; a click asks this service to jump to `key`).
+  // `codexWindow`: a Codex row's window, sent only if a codex runs in it.
+  function toast(head, body, key, codexWindow) {
+    runHelper(["notify"], { OVERHERD_HEAD: head, OVERHERD_BODY: body, OVERHERD_IMAGE: imagePath,
+                            OVERHERD_CLICK: key || "", OVERHERD_CODEX_WINDOW: codexWindow || "" })
+  }
+
   // Send one (Model.step said so). Its click asks this service to jump, so
   // a click counts as seeing the agent, like a click in the panel.
   function notify(a, status) {
     if (!owner || !a || !jumpArgs(a)) return
     var n = Model.toastText(Model.notifyText(a, status, nameOptions(a)))
-    Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", imagePath, "-u", "normal", n.head, n.body,
-                   "--exec", "omarchy-shell", "-q", "io.github.cwilliams5.overherd.control", "jump", a.key])
+    toast(n.head, n.body, a.key, a.source === "codex" ? a.address : "")
   }
 
   // ================================================================= jump
+  // { args, env } for the helper, or null.
   function jumpArgs(a) {
-    var base = launchEnv().concat([jumpPath])
     if (a.source === "herdr") {
       var sock = socketOf(a.session)
       if (sock === "" || !Model.isPaneId(a.paneId)) return null
-      return base.concat(["herdr", sock, a.paneId, a.workspace || ""])
+      return { args: ["herdr", a.paneId], env: { OVERHERD_SOCKET: sock, OVERHERD_LABEL: a.workspace || "" } }
     }
     if ((a.source === "claude" || a.source === "grok") && Model.isPid(a.pid))
-      return base.concat(["pid", String(a.pid)]).concat(a.title ? [Model.firstChars(a.title, 24)] : [])
-    if (a.source === "codex" && /^0x[0-9a-fA-F]{1,16}$/.test(String(a.address))) return base.concat(["window", a.address])
+      return { args: ["pid", String(a.pid)], env: { OVERHERD_TITLE: a.title ? Model.firstChars(a.title, 24) : "" } }
+    if (a.source === "codex" && /^0x[0-9a-fA-F]{1,16}$/.test(String(a.address))) return { args: ["window", a.address], env: {} }
     return null
-  }
-  function launchEnv() {
-    var c = settings.launchCommand
-    return Array.isArray(c) && c.length ? ["env", "OVERHERD_LAUNCH=" + JSON.stringify(c)] : []
   }
 
   function jump(key) {
     var a = find(key)
-    var args = a ? jumpArgs(a) : null
-    if (!args) return false
-    Util.execArgv(args)
+    var j = a ? jumpArgs(a) : null
+    if (!j) return false
+    runHelper(j.args, j.env)
     seen(key)
     return true
   }
-  // Jumped to: seen. Its mark and `told` go now (Model.step clears them the
-  // same way when it comes into view).
+  // Jumped to: seen. Its mark, `told` and a decision still waiting for the
+  // windows go now (Model.jumpSeen; Model.step clears the first two the same
+  // way when it comes into view).
   function seen(key) {
-    if (!unseen[key] && !told[key]) return
-    var u = {}, t = {}, k
-    for (k in unseen) if (k !== key) u[k] = true
-    for (k in told) if (k !== key) t[k] = true
-    unseen = u
-    told = t
+    if (!unseen[key] && !told[key] && !pending[key]) return
+    var r = Model.jumpSeen({ unseen: unseen, told: told, pending: pending }, key)
+    unseen = r.unseen
+    told = r.told
+    pending = r.pending
     mergeSoon.restart()
   }
   function jumpUrgent() {
@@ -464,6 +501,10 @@ Item {
   // Overherd runs it on the same cadence (refreshUsage "auto").
   property var usageRecords: ({})           // agent id -> record
   property bool usageFolderOn: true         // off for a moment: look at the folder again
+  FileGate {
+    id: usageGate
+    dir: root.owner && root.settings.showUsage === true ? root.usageDir : ""; names: ["*.json"]; cap: 262144
+  }
   FolderListModel {
     id: usageFiles
     folder: root.owner && root.settings.showUsage === true && root.usageFolderOn ? "file://" + root.usageDir : ""
@@ -475,13 +516,16 @@ Item {
     delegate: QtObject {
       required property string fileName
       required property string filePath
-      readonly property string agentId: fileName.replace(/\.json$/, "")
+      readonly property string agentId: Model.usageFileId(fileName)
       Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted
+      property Connections reread: Connections {
+        target: usageGate
+        function onSettledFiles(changed) { if (changed.indexOf(fileName) >= 0 && file.path !== "") file.reload() }
+      }
       property FileView file: FileView {
-        path: /^[a-z0-9_-]{1,32}\.json$/.test(fileName) ? filePath : ""
-        watchChanges: true
+        path: agentId !== "" && usageGate.ok(fileName) ? filePath : ""    // read again on the gate's settledFiles
         printErrors: false
-        onFileChanged: reload()
+        onPathChanged: if (path === "") root.setUsage(agentId, null)       // gone, or no longer readable
         onLoaded: {
           var rec = null
           var t = text()
@@ -521,11 +565,17 @@ Item {
 
   // Is Omarchy's Agents widget on the bar (so its updater runs)?
   property bool builtinAgentsOnBar: false
+  FileGate {
+    id: shellGate
+    dir: root.owner ? root.home + "/.config/omarchy" : ""; names: ["shell.json"]; cap: 2097152
+    onSettledFiles: function(changed) { if (changed.indexOf("shell.json") >= 0 && shellFile.path !== "") shellFile.reload() }
+  }
+  readonly property bool shellJsonOk: shellGate.ok("shell.json")
+  onShellJsonOkChanged: if (!shellJsonOk) builtinAgentsOnBar = false
   FileView {
-    path: root.home + "/.config/omarchy/shell.json"    // Omarchy reads it from HOME, whatever XDG says
-    watchChanges: true
+    id: shellFile
+    path: root.shellJsonOk ? root.home + "/.config/omarchy/shell.json" : ""    // Omarchy reads it from HOME, whatever XDG says
     printErrors: false
-    onFileChanged: reload()
     onLoaded: {
       var t = text()
       root.builtinAgentsOnBar = t.length < 2097152 && Model.builtinAgentsOnBar(t)
@@ -551,7 +601,7 @@ Item {
     var only = Array.isArray(settings.usageAgents) ? settings.usageAgents : []
     // Limits only: they're all the bars show (the full run also walks
     // every transcript for Omarchy's own history view).
-    updater.command = ["timeout", "300", "omarchy-agent-usage-update", "--limits-only"].concat(only)
+    updater.command = ["timeout", "-k", "5", "300", "omarchy-agent-usage-update", "--limits-only"].concat(only)
     updater.running = true
   }
   Timer { id: usageReset; onTriggered: usageSoon.restart() }
@@ -579,8 +629,7 @@ Item {
     interval: 10000
     running: root.owner && root.updatePending
     onTriggered: if (Registry.firstUpdateNotice())
-      Util.execArgv(["omarchy-notification-send", "--app-name", "Overherd", "--image", root.imagePath, "-u", "normal",
-                     "Overherd updated", "Version " + Model.clean(root.diskVersion, 20) + " is installed: run omarchy restart shell to finish."])
+      root.toast("Overherd updated", "Version " + Model.clean(root.diskVersion, 20) + " is installed: run omarchy restart shell to finish.", "", "")
   }
 
   // ================================================================== IPC

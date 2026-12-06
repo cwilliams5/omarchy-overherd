@@ -10,7 +10,7 @@ source "$ROOT/tests/sealed.sh"            # read the real bus before anything ch
 D=$(mktemp -d -t ovh-cs.XXXXXX)
 CD=$D/claude; mkdir -p "$CD/sessions" "$CD/projects" "$D/cfg"
 SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.cache"
-cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
+cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/FileGate.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
 LOG=$D/qs.log
 FAILS=0
 PIDS=()

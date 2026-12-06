@@ -2,9 +2,12 @@
 # bin/overherd-jump with stand-in hyprctl / herdr / launchers (each logs its
 # argv). Fake Herdr clients are real processes named "herdr" (a copy of cat
 # reading a pipe that never closes) under a scratch HOME, so the /proc walk
-# is real and the user's own Herdr client (another HOME) is never matched.
+# is real and the user's own Herdr client (another HOME) is never matched; a
+# fake Codex is a copy of sleep named "codex". `notify` talks to a stand-in
+# notification server (tests/notify-server.py) on a private D-Bus.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+source "$ROOT/tests/sealed.sh"
 D=$(mktemp -d -t ovh-jump.XXXXXX)
 mkdir -p "$D/bin" "$D/fake" "$D/home"
 CALLS=$D/calls.log
@@ -14,6 +17,7 @@ PIDS=()
 cleanup() {
   for p in "${PIDS[@]}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done
   wait 2>/dev/null
+  sealed_bus_stop
   if [ "$FAILS" = 0 ]; then rm -rf "$D"; else echo "kept: $D"; fi
 }
 trap cleanup EXIT
@@ -31,11 +35,12 @@ echo "herdr $* SOCK=${HERDR_SOCKET_PATH:-}" >> "$OVH_CALLS"
 [ -n "${HERDR_SESSION:-}${HERDR_PANE_ID:-}${HERDR_TAB_ID:-}" ] && echo "herdr-env-leak" >> "$OVH_CALLS"
 echo '{"result":{}}'
 EOF
-for l in omarchy-launch-terminal-herdr omarchy-launch-tui myterm; do
-  printf '#!/bin/bash\necho "%s $*" >> "$OVH_CALLS"\n' "$l" > "$D/bin/$l"
+for l in omarchy-launch-terminal-herdr omarchy-launch-tui; do
+  printf '#!/bin/bash\necho "%s $*" >> "$OVH_CALLS"\nenv | grep -E "^(OVERHERD|HERDR)_" | sed "s/^/launch-env /" >> "$OVH_CALLS"\n' "$l" > "$D/bin/$l"
 done
 chmod +x "$D/bin/"*
 cp /usr/bin/cat "$D/fake/herdr"
+cp /usr/bin/sleep "$D/fake/codex"
 
 # A "terminal" (bash) whose child is a fake Herdr client; prints the terminal's pid.
 term_with_client() { # term_with_client <HERDR_SESSION value or "">
@@ -69,39 +74,42 @@ echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHisto
  {\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ work-65\",\"focusHistoryID\":7},
  {\"address\":\"0xZZ; rm -rf x\",\"pid\":$T2,\"title\":\"evil\",\"focusHistoryID\":0}]" > "$FIX"
 
-ARGS=(herdr "$SOCK" w1:p1 alpha); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" OVERHERD_LABEL=alpha
 check "default session: agent focus on that socket, then its client window" \
   "r.get('action')=='focused' and r.get('window')=='0xa1' and 'herdr agent focus w1:p1 SOCK=$SOCK' in c and any('address:0xa1' in x for x in c)"
 
 echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
  {\"address\":\"0xa2\",\"pid\":$T1,\"title\":\"notes\",\"focusHistoryID\":1}]" > "$FIX"
-ARGS=(herdr "$SOCK" w1:p1 alpha); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" OVERHERD_LABEL=alpha
 check "single-instance terminal: the window naming the workspace" "r.get('window')=='0xa1'"
-ARGS=(herdr "$SOCK" w1:p1); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK"
 check "single-instance terminal, no label: the most recently used window" "r.get('window')=='0xa2'"
 
-ARGS=(herdr "$WORK" w3:p1 beta); go
+ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta
 check "named session without a client: launch one for that session" \
   "r.get('action')=='launched' and 'herdr agent focus w3:p1 SOCK=$WORK' in c and any(x=='omarchy-launch-tui herdr --session work' for x in c)"
 
 term_with_client "work"; TW=$TERM_PID
 echo "[{\"address\":\"0xc1\",\"pid\":$TW,\"title\":\"x: beta\",\"focusHistoryID\":2},{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5}]" > "$FIX"
-ARGS=(herdr "$WORK" w3:p1 beta); go
+ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta
 check "named session with a client: that session's window, not the default's" "r.get('window')=='0xc1'"
 
 pkill -P "$T1"; kill "$T1"; wait "$T1" 2>/dev/null
-ARGS=(herdr "$SOCK" w1:p1); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK"
 check "no client open: Omarchy's own Herdr launcher" "r.get('action')=='launched' and any(x=='omarchy-launch-terminal-herdr ' or x=='omarchy-launch-terminal-herdr' for x in c)"
-go OVERHERD_LAUNCH='["myterm","-e","herdr","--session","{session}"]'
-check "a custom launch command; --session dropped for the default session" "any(x.strip()=='myterm -e herdr' for x in c)"
+check "...and the terminal it opens gets none of the helper's OVERHERD_* or HERDR_* variables" "not any(x.startswith('launch-env') for x in c)"
 
-ARGS=(herdr "$SOCK" w1:p1); go HERDR_SESSION=leak HERDR_PANE_ID=w9:p9 HERDR_TAB_ID=w9:t9
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" HERDR_SESSION=leak HERDR_PANE_ID=w9:p9 HERDR_TAB_ID=w9:t9
 check "the caller's HERDR_* (a jump run from inside Herdr) never reach herdr: only the socket it was given" \
   "'herdr agent focus w1:p1 SOCK=$SOCK' in c and not any('herdr-env-leak' in x for x in c)"
-ARGS=(herdr "$SOCK" 'w1:p1;rm'); go
+ARGS=(herdr 'w1:p1;rm'); go OVERHERD_SOCKET="$SOCK"
 check "a bad pane id is refused and nothing runs" "r.get('ok') is False and c==[]"
-ARGS=(herdr "relative/herdr.sock" w1:p1); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET=relative/herdr.sock
 check "a relative socket path is refused" "r.get('ok') is False and c==[]"
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" OVERHERD_LABEL=$'alpha\nx'
+check "a label with a control character is refused" "r.get('ok') is False and c==[]"
+ARGS=(herdr "$SOCK" w1:p1 alpha); go
+check "the old form (socket and label as arguments) is refused: agent text never goes in argv" "r.get('ok') is not True and c==[]"
 
 echo "[{\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ work-65\",\"focusHistoryID\":7},{\"address\":\"0xZZ; rm -rf x\",\"pid\":$T2,\"title\":\"evil\",\"focusHistoryID\":0}]" > "$FIX"
 ARGS=(pid "$S2"); go
@@ -116,12 +124,18 @@ check "an older Hyprland: falls back to focuswindow" "r.get('ok') is True and an
 # One terminal process, two windows (a single-instance terminal): the label
 # (the agent's own title) picks the window that shows it, not the latest.
 echo "[{\"address\":\"0xb1\",\"pid\":$T2,\"title\":\"✳ Other work\",\"focusHistoryID\":1},{\"address\":\"0xb2\",\"pid\":$T2,\"title\":\"✳ Quickshell SIGSEGV crash\",\"focusHistoryID\":5}]" > "$FIX"
-ARGS=(pid "$S2" "Quickshell SIGSEGV crash"); go
+ARGS=(pid "$S2"); go OVERHERD_TITLE="Quickshell SIGSEGV crash"
 check "Claude or Grok outside Herdr: of one terminal's windows, the one showing its title" "r.get('window')=='0xb2'"
 ARGS=(pid "$S2"); go
 check "...without a title, the latest used" "r.get('window')=='0xb1'"
 ARGS=(window 0xb2); go
-check "Codex outside Herdr: its own window, by address" "r.get('ok') is True and any('address:0xb2' in x for x in c)"
+check "a window no codex runs in (its title can be set by any program): not focused" "r.get('ok') is False and not any('dispatch' in x for x in c)"
+# A terminal with a codex in it (a copy of sleep named codex, under bash).
+bash -c "'$D/fake/codex' 600; :" > /dev/null 2>&1 & T8=$!; PIDS+=("$T8")
+for ((i = 0; i < 50; i++)); do pgrep -P "$T8" -x codex > /dev/null && break; sleep 0.05; done
+echo "[{\"address\":\"0xb2\",\"pid\":$T2,\"title\":\"[ . ] Action Required | fake | x\",\"focusHistoryID\":5},{\"address\":\"0xc8\",\"pid\":$T8,\"title\":\"[ . ] Action Required | t | y\",\"focusHistoryID\":3}]" > "$FIX"
+ARGS=(window 0xc8); go
+check "Codex outside Herdr: its own window, by address, a codex running in it" "r.get('ok') is True and any('address:0xc8' in x for x in c)"
 ARGS=(window '0xb2; rm -rf x'); go
 check "a malformed window address is refused and nothing runs" "r.get('ok') is False and c==[]"
 ARGS=(window 0xdead); go
@@ -166,8 +180,39 @@ check "where: a client of a remote machine (--remote) isn't the local session's"
 # workspace: Herdr's is the one with Herdr's own title ("<host>: <workspace>").
 echo "[{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5},
  {\"address\":\"0xa3\",\"pid\":$T1,\"title\":\"cody@host: ~/alpha\",\"focusHistoryID\":1}]" > "$FIX"
-ARGS=(herdr "$SOCK" w1:p1 alpha); go
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" OVERHERD_LABEL=alpha
 check "single-instance terminal: Herdr's own title, not a shell that mentions the workspace" "r.get('window')=='0xa1'"
+
+# notify: to a stand-in notification server on a private bus, as Omarchy's
+# own sender would call it, the text from the environment.
+NLOG=$D/notify.log
+echo "[{\"address\":\"0xb2\",\"pid\":$T2,\"title\":\"[ . ] Action Required | fake | x\",\"focusHistoryID\":5},{\"address\":\"0xc8\",\"pid\":$T8,\"title\":\"[ . ] Action Required | t | y\",\"focusHistoryID\":3}]" > "$FIX"
+if sealed_bus_start "$ROOT/tests/nested-bus.conf"; then
+  env -u DISPLAY -u WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" python3 -I "$ROOT/tests/notify-server.py" "$NLOG" > /dev/null 2>&1 & NS=$!; PIDS+=("$NS")
+  for ((i = 0; i < 50; i++)); do [ -e "$NLOG.ready" ] && break; sleep 0.1; done
+  N() { : > "$CALLS"; rm -f "$NLOG"; RESULT=$(env -u HERDR_SOCKET_PATH -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY \
+      DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$D/home" PATH="$D/bin:$PATH" OVH_CALLS="$CALLS" OVH_FIX="$FIX" "$@" "$ROOT/bin/overherd-jump" notify 2>/dev/null | tail -1); }
+  sent() { python3 -I -c "import json,os,sys; L=[json.loads(x) for x in open(sys.argv[1])] if os.path.exists(sys.argv[1]) else []; n=L[-1] if L else {}; sys.exit(0 if ($1) else 1)" "$NLOG"; }
+  ncheck() { if sent "$2"; then echo "PASS $1"; else echo "FAIL $1 (result: $RESULT; sent: $(cat "$NLOG" 2>/dev/null))"; FAILS=$((FAILS + 1)); fi; }
+  N OVERHERD_HEAD="Fix it needs you" OVERHERD_BODY="Run: export TOKEN=s3cret && make" OVERHERD_IMAGE="$ROOT/icon.svg" OVERHERD_CLICK="default/w1:p1"
+  ncheck "notify: the title and request reach the server (from the environment)" "len(L)==1 and n['app']=='Overherd' and n['summary']=='Fix it needs you' and n['body']=='Run: export TOKEN=s3cret && make'"
+  ncheck "...with Omarchy's hints: urgency normal, Overherd's picture, the click as an argument list" "n['hints']=={'urgency': 1, 'image-path': '$ROOT/icon.svg', 'omarchy-exec-argv': json.dumps(['omarchy-shell', '-q', 'io.github.cwilliams5.overherd.control', 'jump', 'default/w1:p1'])} and n['timeout']==-1 and n['icon']=='' and n['replaces']==0"
+  N OVERHERD_HEAD="Overherd updated" OVERHERD_BODY="Version 9 is installed."
+  ncheck "notify without a click: no click hint" "len(L)==1 and 'omarchy-exec-argv' not in n['hints'] and 'image-path' not in n['hints']"
+  N OVERHERD_HEAD="x" OVERHERD_BODY="y" OVERHERD_CLICK="default/w1:p1; rm -rf ~"
+  ncheck "notify: a malformed click key is refused, nothing sent" "L==[]"
+  N OVERHERD_HEAD="" OVERHERD_BODY="y"
+  ncheck "notify: no headline, nothing sent" "L==[]"
+  N OVERHERD_HEAD="Fake needs you" OVERHERD_BODY="y" OVERHERD_CLICK="codex/0xb2" OVERHERD_CODEX_WINDOW=0xb2
+  ncheck "notify for a Codex row whose window runs no codex (a title any program can set): nothing sent" "L==[]"
+  N OVERHERD_HEAD="Thread needs you" OVERHERD_BODY="y" OVERHERD_CLICK="codex/0xc8" OVERHERD_CODEX_WINDOW=0xc8
+  ncheck "notify for a Codex row with a codex in its window: sent" "len(L)==1 and n['summary']=='Thread needs you'"
+  N OVERHERD_HEAD="x" OVERHERD_BODY="y" OVERHERD_CODEX_WINDOW="0xc8;x"
+  ncheck "notify: a malformed Codex window is refused" "L==[]"
+  kill "$NS" 2>/dev/null; wait "$NS" 2>/dev/null
+else
+  echo "FAIL no private bus for the notify checks"; FAILS=$((FAILS + 1))
+fi
 
 echo "jump: $FAILS failed"
 exit $FAILS

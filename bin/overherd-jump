@@ -1,18 +1,33 @@
 #!/usr/bin/python3 -I
-"""Overherd's jump: land the user on an agent. Acts only on a click (the
-panel, the bar, a notification) or a bound key; the read-only `where` is
-the service's question "which window is this agent in?".
+"""Overherd's helper: land the user on an agent, and send its notifications.
+Acts only on a click (the panel, the bar, a notification), a bound key or a
+toast the service decided on; the read-only `where` is the service's
+question "which window is this agent in?".
 
-  overherd-jump herdr <socket> <pane-id> [<workspace-label>]
-      Focus the agent in that Herdr session, then raise the window of a
-      Herdr client attached to that session; with none open, launch one
-      (it lands on the focused agent).
-  overherd-jump pid <pid> [<title>]
+Text that comes from agents (titles, the request a waiting agent makes, Herdr
+workspace names) arrives in the environment, never as arguments: a process's
+arguments are readable by every account on the machine, its environment only
+by the user's own.
+
+  overherd-jump herdr <pane-id>         (OVERHERD_SOCKET, OVERHERD_LABEL)
+      Focus the agent in that Herdr session (its socket), then raise the
+      window of a Herdr client attached to that session (of several windows
+      of one terminal, the one titled with the workspace label); with none
+      open, launch one (it lands on the focused agent).
+  overherd-jump pid <pid>               (OVERHERD_TITLE)
       A Claude or Grok session outside Herdr: raise the terminal window it
       runs in (of several owned by one terminal process, the one whose title
-      shows <title>, the agent's own title).
+      shows the agent's own title).
   overherd-jump window <address>
-      A Codex outside Herdr (found by its window's title): focus that window.
+      A Codex outside Herdr (found by its window's title): focus that window,
+      if a codex process runs in it (any program can set a window's title).
+  overherd-jump notify                  (OVERHERD_HEAD, OVERHERD_BODY,
+                                         OVERHERD_IMAGE, OVERHERD_CLICK,
+                                         OVERHERD_CODEX_WINDOW)
+      Send a notification to the desktop's notification server over D-Bus,
+      as omarchy-notification-send does (its image and click hints), with
+      the click asking the service to jump to OVERHERD_CLICK (an agent key).
+      With OVERHERD_CODEX_WINDOW, only if a codex process runs in it.
   overherd-jump where [<pid>...]
       Read-only, run by the service when a decision needs it (an agent
       finished or a toast is due): the windows of attached Herdr clients by
@@ -20,11 +35,9 @@ the service's question "which window is this agent in?".
       process-tree walk the jump acts on, so "on screen" means "the window
       the jump would focus is the active one".
 
-Every argument is checked against a strict pattern, every command runs as an
-argument list (no shell), and hyprctl and herdr run under a timeout. Prints
-one JSON line saying what it did. The launch command can be overridden with
-OVERHERD_LAUNCH (a JSON list of words; "{session}" is replaced by the
-session name, and words containing it are dropped for the default session).
+Every argument and environment value is checked before use, every command
+runs as an argument list (no shell), and hyprctl and herdr run under a
+timeout. Prints one JSON line saying what it did.
 """
 import json
 import os
@@ -35,6 +48,8 @@ import time
 
 PANE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$")
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
+KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$")
+IPC = "io.github.cwilliams5.overherd.control"
 SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Omarchy's own way to open Herdr for the default session; a named session
 # needs --session, which only the TUI launcher passes on.
@@ -217,29 +232,43 @@ def herdr_env(socket):
 
 
 def launch_argv(session):
-    words = NAMED_LAUNCH if session else DEFAULT_LAUNCH
-    raw = os.environ.get("OVERHERD_LAUNCH", "")
-    if raw:
-        try:
-            custom = json.loads(raw)
-            if isinstance(custom, list) and custom and all(isinstance(w, str) and w for w in custom):
-                words = custom
-        except ValueError:
-            pass
-    result = []
-    for w in words:
-        if "{session}" in w:
-            if not session:
-                if result and result[-1].startswith("--"):
-                    result.pop()      # "--session {session}" goes as a pair
-                continue
-            w = w.replace("{session}", session)
-        result.append(w)
-    return result
+    if not session:
+        return list(DEFAULT_LAUNCH)
+    return [w.replace("{session}", session) for w in NAMED_LAUNCH]
 
 
-def jump_herdr(socket, pane, label):
-    if not (os.path.isabs(socket) and socket.endswith("herdr.sock") and PANE.match(pane)):
+def text_env(name, limit=200):
+    """Agent text from the environment: bounded, one line, or None if not."""
+    value = os.environ.get(name, "")
+    if len(value) > limit or any(ord(c) < 32 for c in value):
+        return None
+    return value
+
+
+def codex_owns(address, cls):
+    """A Codex row is known by its window's title, which any program can set:
+    before it's toasted or focused, a codex process must run in that window's
+    terminal (the terminal's process is one of its ancestors). Codex's
+    app-server daemon runs detached, outside any terminal."""
+    win = next((c for c in cls if c["address"] == address), None)
+    if win is None:
+        return False
+    for p in os.listdir("/proc"):
+        if not p.isdigit() or comm(p) != "codex":
+            continue
+        pid, seen = int(p), 0
+        while pid > 1 and seen < 64:
+            if pid == win["pid"]:
+                return True
+            pid = ppid(pid)
+            seen += 1
+    return False
+
+
+def jump_herdr(pane):
+    socket = os.environ.get("OVERHERD_SOCKET", "")
+    label = text_env("OVERHERD_LABEL")
+    if label is None or not (os.path.isabs(socket) and socket.endswith("herdr.sock") and len(socket) < 4096 and PANE.match(pane)):
         return out(ok=False, error="bad arguments")
     session = session_of_socket(socket)
     focused = run(["herdr", "agent", "focus", pane], env=herdr_env(socket)) is not None
@@ -258,14 +287,16 @@ def jump_herdr(socket, pane, label):
         time.sleep(0.1)
     argv = launch_argv(session)
     try:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("OVERHERD_", "HERDR_"))}
+        subprocess.Popen(argv, env=clean, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as e:
         return out(ok=False, action="launch", error=str(e)[:200], agentFocused=focused)
     return out(ok=True, action="launched", command=argv, agentFocused=focused)
 
 
-def jump_pid(pid_text, label=""):
-    if not re.match(r"^[0-9]{2,7}$", pid_text) or len(label) > 200 or any(ord(c) < 32 for c in label):
+def jump_pid(pid_text):
+    label = text_env("OVERHERD_TITLE")
+    if not re.match(r"^[0-9]{2,7}$", pid_text) or label is None:
         return out(ok=False, error="bad arguments")
     ws = windows_of(int(pid_text), clients() or [])
     if not ws:
@@ -277,18 +308,58 @@ def jump_pid(pid_text, label=""):
 def jump_window(address):
     if not ADDRESS.match(address):
         return out(ok=False, error="bad arguments")
-    if not any(c["address"] == address for c in clients() or []):
+    cls = clients() or []
+    if not any(c["address"] == address for c in cls):
         return out(ok=False, action="none", error="no window")
+    if not codex_owns(address, cls):
+        return out(ok=False, action="none", error="no codex runs in that window")
     return out(ok=focus(address), action="focused", window=address)
 
 
+def notify():
+    head, body = text_env("OVERHERD_HEAD", 400), text_env("OVERHERD_BODY", 2000)
+    image, key = os.environ.get("OVERHERD_IMAGE", ""), os.environ.get("OVERHERD_CLICK", "")
+    codex = os.environ.get("OVERHERD_CODEX_WINDOW", "")
+    if not head or body is None or (key and not KEY.match(key)) or (codex and not ADDRESS.match(codex)) \
+            or (image and not (os.path.isabs(image) and len(image) < 4096)):
+        return out(ok=False, error="bad arguments")
+    if codex:
+        cls = clients()
+        if cls is None or not codex_owns(codex, cls):
+            return out(ok=False, action="none", error="no codex runs in that window")
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+    except (ImportError, ValueError):
+        return out(ok=False, error="PyGObject missing")
+    # omarchy-notification-send's call: urgency normal, Overherd's picture,
+    # the click as a JSON argument list (Omarchy runs it, no shell).
+    hints = {"urgency": GLib.Variant("y", 1)}
+    if image:
+        hints["image-path"] = GLib.Variant("s", image)
+    if key:
+        hints["omarchy-exec-argv"] = GLib.Variant("s", json.dumps(["omarchy-shell", "-q", IPC, "jump", key]))
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                              "org.freedesktop.Notifications", "Notify",
+                              GLib.Variant("(susssasa{sv}i)", ("Overherd", 0, "", head, body, [], hints, -1)),
+                              GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
+    except GLib.Error as e:
+        return out(ok=False, error=str(e.message)[:200])
+    return out(ok=True, action="notified", id=reply.unpack()[0])
+
+
 def main(argv):
-    if len(argv) >= 3 and argv[0] == "herdr" and len(argv) <= 4:
-        return jump_herdr(argv[1], argv[2], argv[3] if len(argv) == 4 else "")
-    if len(argv) in (2, 3) and argv[0] == "pid":
-        return jump_pid(argv[1], argv[2] if len(argv) == 3 else "")
+    if len(argv) == 2 and argv[0] == "herdr":
+        return jump_herdr(argv[1])
+    if len(argv) == 2 and argv[0] == "pid":
+        return jump_pid(argv[1])
     if len(argv) == 2 and argv[0] == "window":
         return jump_window(argv[1])
+    if len(argv) == 1 and argv[0] == "notify":
+        return notify()
     if len(argv) >= 1 and argv[0] == "where":
         return where(argv[1:])
     print(__doc__, file=sys.stderr)

@@ -21,12 +21,12 @@ t('broken files are problems, never silent', () => {
   assert.deepEqual(plain(S.parse('[1]')).problems, ['not a JSON object']);
 });
 t('good values read; bad ones default and are reported', () => {
-  const r = plain(S.parse(JSON.stringify({ notifyDone: false, refreshUsage: 'never', usageAgents: ['claude', 'codex'], launchCommand: ['myterm', '-e', 'herdr'] })));
+  const r = plain(S.parse(JSON.stringify({ notifyDone: false, refreshUsage: 'never', usageAgents: ['claude', 'codex'] })));
   assert.deepEqual(r.problems, []);
   assert.equal(r.settings.notifyDone, false);
   assert.deepEqual(r.settings.usageAgents, ['claude', 'codex']);
-  const bad = plain(S.parse(JSON.stringify({ notifyDone: 'no', refreshUsage: 'sometimes', usageAgents: ['../x'], launchCommand: [''] })));
-  assert.equal(bad.problems.length, 4);
+  const bad = plain(S.parse(JSON.stringify({ notifyDone: 'no', refreshUsage: 'sometimes', usageAgents: ['../x'] })));
+  assert.equal(bad.problems.length, 3);
   assert.equal(bad.settings.notifyDone, true);
   assert.equal(bad.settings.refreshUsage, 'auto');
 });
@@ -82,10 +82,22 @@ t("keys every object answers to aren't settings (constructor, toString)", () => 
   assert.deepEqual(JSON.parse(S.serialize(S.parse('{"constructor": "x"}').settings, r.extra)), { constructor: 'x', toString: 1 }, '...and written back');
   assert.equal(S.withChange(plain(S.defaults()), 'constructor', 1), null);
 });
-t("the launch command fits in one click argument (Omarchy's 4096-character word limit)", () => {
-  const long = Array.from({ length: 10 }, () => 'x'.repeat(390));
-  assert.equal(plain(S.parse(JSON.stringify({ launchCommand: long }))).problems.length, 1);
-  assert.deepEqual(plain(S.parse('{"launchCommand": ["ghostty", "-e", "herdr"]}')).problems, []);
+t('usageAgents never starts like an option (they reach the updater as arguments)', () => {
+  for (const v of ['--force', '-x', '_a']) assert.equal(plain(S.parse(JSON.stringify({ usageAgents: [v] }))).problems.length, 1, v);
+  assert.deepEqual(plain(S.parse('{"usageAgents": ["claude", "open-code_2"]}')).problems, []);
+});
+t('the old launchCommand is an unknown key now: kept, never used', () => {
+  const r = plain(S.parse('{"launchCommand": ["myterm", "herdr"]}'));
+  assert.deepEqual(r.problems, []);
+  assert.equal('launchCommand' in r.settings, false);
+  assert.deepEqual(r.extra, { launchCommand: ['myterm', 'herdr'] });
+});
+t('an unknown "__proto__" key stays a key through a save (not the prototype)', () => {
+  const r = S.parse('{"__proto__": {"x": 1}, "notifyDone": false}');
+  assert.deepEqual(Object.keys(r.extra), ['__proto__']);
+  assert.equal(r.extra.x, undefined, 'not made the prototype');
+  assert.deepEqual(JSON.parse(S.serialize(r.settings, r.extra)), JSON.parse('{"notifyDone": false, "__proto__": {"x": 1}}'));
+  assert.equal(S.serialize(r.settings, r.extra).includes('"__proto__"'), true);
 });
 
 console.log(`settings: ${n} groups passed`);

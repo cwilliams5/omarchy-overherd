@@ -9,7 +9,7 @@ source "$ROOT/tests/sealed.sh"            # read the real bus before anything ch
 D=$(mktemp -d -t ovh-gs.XXXXXX)
 GD=$D/grok; mkdir -p "$GD" "$D/cfg"
 SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.cache"
-cp "$ROOT/src/GrokSessions.qml" "$ROOT/src/Model.js" "$ROOT/tests/grok/shell.qml" "$D/cfg/"
+cp "$ROOT/src/GrokSessions.qml" "$ROOT/src/FileGate.qml" "$ROOT/src/Model.js" "$ROOT/tests/grok/shell.qml" "$D/cfg/"
 LOG=$D/qs.log
 TAILS=$D/tails.txt; : > "$TAILS"
 mkdir -p "$D/bin"

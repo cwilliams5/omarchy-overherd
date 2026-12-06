@@ -54,7 +54,7 @@
   {
     "name": "finished-not-cleared-by-jump",
     "file": "src/Service.qml",
-    "find": "  function seen(key) {\n    if (!unseen[key] && !told[key]) return",
+    "find": "  function seen(key) {\n    if (!unseen[key] && !told[key] && !pending[key]) return",
     "replace": "  function seen(key) {\n    return",
     "why": "jumping to a finished agent doesn't mark it seen",
     "suites": [
@@ -115,8 +115,8 @@
   {
     "name": "safe-startup-full-defaults",
     "file": "src/Settings.js",
-    "find": "settings: readBefore ? current : safe(),",
-    "replace": "settings: readBefore ? current : defaults(),",
+    "find": "settings: readBefore ? current : safe(), extra: currentExtra || {}, error: r.problems",
+    "replace": "settings: readBefore ? current : defaults(), extra: currentExtra || {}, error: r.problems",
     "why": "a broken file at start-up runs on full defaults",
     "suites": [
       "settings"
@@ -125,7 +125,7 @@
   {
     "name": "unknown-keys-dropped",
     "file": "src/Settings.js",
-    "find": "    if (!known(k)) { out.extra[k] = data[k]; continue }",
+    "find": "    if (!known(k)) { put(out.extra, k, data[k]); continue }",
     "replace": "    if (!known(k)) continue",
     "why": "a save drops keys Overherd doesn't know",
     "suites": [
@@ -135,8 +135,8 @@
   {
     "name": "save-over-broken-file",
     "file": "src/Service.qml",
-    "find": "    if (settingsError !== \"\") return false\n    settingsCheck.reload()",
-    "replace": "    settingsCheck.reload()",
+    "find": "    if (settingsError !== \"\") return false\n    if (settingsState !== \"ok\"",
+    "replace": "    if (settingsState !== \"ok\"",
     "why": "a click saves over a settings file that couldn't be read",
     "suites": [
       "widget"
@@ -155,8 +155,8 @@
   {
     "name": "jump-pid-unchecked",
     "file": "bin/overherd-jump",
-    "find": "if not re.match(r\"^[0-9]{2,7}$\", pid_text) or len(label) > 200",
-    "replace": "if len(label) > 200",
+    "find": "if not re.match(r\"^[0-9]{2,7}$\", pid_text) or label is None:",
+    "replace": "if label is None:",
     "why": "a malformed pid is accepted",
     "suites": [
       "jump"
@@ -541,12 +541,12 @@
   },
   {
     "name": "t2-toast-click-direct",
-    "file": "src/Service.qml",
-    "find": "\"--exec\", \"omarchy-shell\", \"-q\", \"io.github.cwilliams5.overherd.control\", \"jump\", a.key])",
-    "replace": "\"--exec\"].concat(jumpArgs(a)))",
-    "why": "a toast's click bypasses the service: not a seen (T2)",
+    "file": "bin/overherd-jump",
+    "find": "hints[\"omarchy-exec-argv\"] = GLib.Variant(\"s\", json.dumps([\"omarchy-shell\", \"-q\", IPC, \"jump\", key]))",
+    "replace": "hints[\"omarchy-exec-argv\"] = GLib.Variant(\"s\", json.dumps([os.path.abspath(__file__), \"window\", key]))",
+    "why": "a toast's click bypasses the service's jump: not a seen (T2)",
     "suites": [
-      "widget"
+      "jump"
     ]
   },
   {
@@ -704,8 +704,8 @@
   {
     "name": "usage-limits-only-dropped",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\"].concat(only)",
+    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\"].concat(only)",
     "why": "the updater walks every transcript though only limits are shown (S10)",
     "suites": [
       "widget"
@@ -714,8 +714,8 @@
   {
     "name": "usage-agents-not-passed",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"timeout\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"]",
+    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
+    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"]",
     "why": "usageAgents not passed to the updater (R14)",
     "suites": [
       "widget"
@@ -902,20 +902,10 @@
     ]
   },
   {
-    "name": "m15-launch-setting-dropped",
-    "file": "src/Service.qml",
-    "find": "    return Array.isArray(c) && c.length ? [\"env\", \"OVERHERD_LAUNCH=\" + JSON.stringify(c)] : []",
-    "replace": "    return []",
-    "why": "the launchCommand setting is ignored",
-    "suites": [
-      "widget"
-    ]
-  },
-  {
     "name": "m16-jump-title-dropped",
     "file": "src/Service.qml",
-    "find": ".concat(a.title ? [Model.firstChars(a.title, 24)] : [])",
-    "replace": "",
+    "find": "env: { OVERHERD_TITLE: a.title ? Model.firstChars(a.title, 24) : \"\" } }",
+    "replace": "env: { OVERHERD_TITLE: \"\" } }",
     "why": "a jump to a Claude in a shared terminal picks the latest window, not its own",
     "suites": [
       "widget"
@@ -1140,5 +1130,175 @@
     "suites": [
       "widget"
     ]
+  },
+  {
+    "name": "w1-jump-keeps-pending",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "var st = state || {}, out = { unseen: {}, told: {}, pending: {} }\n  ;[\"unseen\", \"told\", \"pending\"]",
+    "replace": "var st = state || {}, out = { unseen: {}, told: {}, pending: st.pending || {} }\n  ;[\"unseen\", \"told\"]",
+    "why": "a jump leaves a decision waiting for the windows: a toast after the jump (W1)"
+  },
+  {
+    "name": "w2-stale-snapshot-overrides",
+    "file": "src/HerdrSession.qml",
+    "suites": [
+      "herdr"
+    ],
+    "find": "    statusDuringSnap = ({})\n    snapProc.running = true",
+    "replace": "    snapProc.running = true",
+    "why": "a failed snapshot's kept statuses are laid over a later one (W2)"
+  },
+  {
+    "name": "m2-proto-onscreen",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "    var wins = own(c.clients, a.session || \"\")\n    if (!Array.isArray(wins)) wins = []",
+    "replace": "    var wins = (c.clients || {})[a.session || \"\"] || []",
+    "why": "a Herdr session named \"constructor\" reaches an inherited key (M2)"
+  },
+  {
+    "name": "m2-usage-file-proto",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "var m = /^([a-z0-9][a-z0-9_-]{0,31})\\.json$/.exec(",
+    "replace": "var m = /^([a-z0-9_-]{1,32})\\.json$/.exec(",
+    "why": "a usage file named __proto__.json is accepted (M2)"
+  },
+  {
+    "name": "m2-extra-proto-assign",
+    "file": "src/Settings.js",
+    "suites": [
+      "settings"
+    ],
+    "find": "    if (!known(k)) { put(out.extra, k, data[k]); continue }",
+    "replace": "    if (!known(k)) { out.extra[k] = data[k]; continue }",
+    "why": "an unknown \"__proto__\" key becomes the prototype and is lost (M2)"
+  },
+  {
+    "name": "m3-usage-agents-option",
+    "file": "src/Settings.js",
+    "suites": [
+      "settings"
+    ],
+    "find": "/^[a-z0-9][a-z0-9_-]{0,31}$/.test(s)",
+    "replace": "/^[a-z0-9_-]{1,32}$/.test(s)",
+    "why": "a usageAgents value starting like an option reaches the updater's argv (M3)"
+  },
+  {
+    "name": "m6-toast-text-argv",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    toast(n.head, n.body, a.key, a.source === \"codex\" ? a.address : \"\")",
+    "replace": "    Util.execArgv([\"omarchy-notification-send\", \"--app-name\", \"Overherd\", \"-u\", \"normal\", n.head, n.body, \"--exec\", \"omarchy-shell\", \"-q\", \"io.github.cwilliams5.overherd.control\", \"jump\", a.key])",
+    "why": "a toast's title and request in argv (M6)"
+  },
+  {
+    "name": "m6-toast-without-click",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    toast(n.head, n.body, a.key, a.source === \"codex\" ? a.address : \"\")",
+    "replace": "    toast(n.head, n.body, \"\", a.source === \"codex\" ? a.address : \"\")",
+    "why": "a toast without its click (M6)"
+  },
+  {
+    "name": "m6-jump-title-argv",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "return { args: [\"pid\", String(a.pid)], env:",
+    "replace": "return { args: [\"pid\", String(a.pid), a.title || \"\"], env:",
+    "why": "the jump's agent title in argv (M6)"
+  },
+  {
+    "name": "m6-jump-label-argv",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "return { args: [\"herdr\", a.paneId], env:",
+    "replace": "return { args: [\"herdr\", a.paneId, a.workspace || \"\"], env:",
+    "why": "the jump's Herdr workspace name in argv (M6)"
+  },
+  {
+    "name": "m6-launch-env-leak",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "clean = {k: v for k, v in os.environ.items() if not k.startswith((\"OVERHERD_\", \"HERDR_\"))}",
+    "replace": "clean = dict(os.environ)",
+    "why": "the launched Herdr terminal inherits the helper's agent text (M6)"
+  },
+  {
+    "name": "m7-gate-no-cap",
+    "file": "src/FileGate.qml",
+    "suites": [
+      "filegate"
+    ],
+    "find": "    return s > cap ? \"large\" : \"ok\"",
+    "replace": "    return \"ok\"",
+    "why": "a file over the cap is read into the shell (M7)"
+  },
+  {
+    "name": "m7-gate-unsettled",
+    "file": "src/FileGate.qml",
+    "suites": [
+      "filegate"
+    ],
+    "find": "    var s = Model.own(settled, name)",
+    "replace": "    var s = Model.own(sizes, name)",
+    "why": "other programs' files saved in the folder make a read file look gone for a moment (M7)"
+  },
+  {
+    "name": "m7-gate-no-relist",
+    "file": "src/FileGate.qml",
+    "suites": [
+      "filegate"
+    ],
+    "find": "        onFileChanged: gate.written(fileName)",
+    "replace": "        onFileChanged: {}",
+    "why": "a file written in place keeps its stale listed size: grown past the cap, still read (M7)"
+  },
+  {
+    "name": "m7-settings-cap-ignored",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    else if (settingsState === \"large\") applySettingsProblem(",
+    "replace": "    else if (false) applySettingsProblem(",
+    "why": "a settings file over the cap is silently ignored, not reported (M7)"
+  },
+  {
+    "name": "m8-window-unchecked",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "    if not codex_owns(address, cls):\n        return out(ok=False, action=\"none\", error=\"no codex runs in that window\")\n    return out(ok=focus(address)",
+    "replace": "    return out(ok=focus(address)",
+    "why": "a jump focuses any window titled like Codex (M8)"
+  },
+  {
+    "name": "m8-notify-unchecked",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "        if cls is None or not codex_owns(codex, cls):",
+    "replace": "        if cls is None:",
+    "why": "a toast goes out for any window titled like Codex (M8)"
   }
 ]

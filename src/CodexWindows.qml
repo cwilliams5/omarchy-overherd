@@ -34,12 +34,33 @@ Item {
   // Thread names -> ids: tells an idle Codex title from any "a | b" title.
   property var names: ({})
   property bool installed: false             // Codex has kept a thread index: watch window titles
+  // Codex appends to its index (a line per thread), so it's never read
+  // whole into the shell: its last 1 MB (the recent threads; a cut first line
+  // is skipped), by a capped `tail`, at start and when it changes.
   FileView {
     path: root.codexDir !== "" ? root.codexDir + "/session_index.jsonl" : ""
+    preload: false
     watchChanges: true
     printErrors: false
-    onFileChanged: reload()
-    onLoaded: { var t = text(); root.installed = true; root.names = t.length <= 4194304 ? Model.codexIndex(t) : ({}); root.collectSoon() }
+    onFileChanged: root.readIndex()
+  }
+  onCodexDirChanged: readIndex()
+  Component.onCompleted: readIndex()
+  property bool indexAgain: false
+  function readIndex() {
+    if (codexDir === "") { names = ({}); installed = false; return }
+    if (indexProc.running) { indexAgain = true; return }
+    indexProc.command = ["timeout", "-k", "2", "5", "tail", "-c", "1048576", "--", codexDir + "/session_index.jsonl"]
+    indexProc.running = true
+  }
+  Process {
+    id: indexProc
+    stdout: StdioCollector { onStreamFinished: { root.names = Model.codexIndex(text); root.collectSoon() } }
+    onExited: function(code) {
+      root.installed = code === 0
+      root.collectSoon()
+      if (root.indexAgain) { root.indexAgain = false; Qt.callLater(root.readIndex) }
+    }
   }
 
   function collect() {
@@ -79,11 +100,17 @@ Item {
   onReadTranscriptsChanged: if (!readTranscripts) { details = ({}); detailsUpdated() }
 
   // Model names and default efforts, read only while some details are wanted.
+  // Read by a capped `head` (over 4 MB: not read), each time details start
+  // being wanted.
   property var catalog: ({})
-  FileView {
-    path: root.wanted.length > 0 && root.codexDir !== "" ? root.codexDir + "/models_cache.json" : ""
-    printErrors: false
-    onLoaded: { root.catalog = Model.codexCatalog(text()); root.rereadDetails() }
+  readonly property bool catalogWanted: wanted.length > 0 && codexDir !== ""
+  onCatalogWantedChanged: if (catalogWanted && !catalogProc.running) {
+    catalogProc.command = ["timeout", "-k", "2", "5", "head", "-c", "4194305", "--", codexDir + "/models_cache.json"]
+    catalogProc.running = true
+  }
+  Process {
+    id: catalogProc
+    stdout: StdioCollector { onStreamFinished: { root.catalog = Model.codexCatalog(text); root.rereadDetails() } }
   }
   function rereadDetails() { for (var i = 0; i < threads.count; i++) { var o = threads.objectAt(i); if (o) o.read() } }
 
@@ -114,7 +141,7 @@ Item {
       }
       function read() {
         if (day.status !== FolderListModel.Ready || day.count === 0 || proc.running) return
-        proc.command = ["timeout", "5", "tail", "-c", "131072", "--", String(day.get(0, "filePath"))]
+        proc.command = ["timeout", "-k", "2", "5", "tail", "-c", "131072", "--", String(day.get(0, "filePath"))]
         proc.running = true
       }
       property Process proc: Process {

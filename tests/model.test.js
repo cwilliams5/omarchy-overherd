@@ -623,4 +623,38 @@ t('every Text in the widget is plain text (rule 5)', () => {
   }
 });
 
+t('a jump during a decision waiting for the windows: no toast after it (release review W1)', () => {
+  const on = { notifyBlocked: true, notifyDone: true };
+  const away = { visible: { '0xz': true }, titles: {}, mapped: true, clients: { '': [] }, pids: { 42: { windows: ['0xc'] } } };
+  const looking = { ...away, visible: { '0xc': true } };
+  const c = (status) => ({ key: 'c', source: 'claude', pid: 42, title: 'T', status });
+  for (const [from, to, kind] of [['working', 'blocked', 'blocked'], ['working', 'idle', 'done']]) {
+    const S0 = { raw: { c: from }, unseen: {}, told: {}, pending: {} };
+    const r = M.step(S0, [c(to)], away, 900, 1000, on);
+    assert.deepEqual(Object.keys(plain(r.pending)), ['c'], kind + ': waiting for the windows');
+    // Without the jump, the lookup lands and (judged by the view at the event) it toasts.
+    assert.deepEqual(plain(M.step(r, [c(to)], looking, 1050, 1200, on).toasts), [{ key: 'c', status: kind }], kind + ': no jump, a toast');
+    // The user jumps first: the decision goes with the mark.
+    const j = M.jumpSeen(r, 'c');
+    assert.deepEqual(plain(j.pending), {}, kind + ': a jump drops the waiting decision');
+    const after = M.step({ ...r, ...j }, [c(to)], looking, 1050, 1200, on);
+    assert.deepEqual(plain(after.toasts), [], kind + ': jumped to before the lookup answered: no toast');
+    assert.deepEqual(plain(after.unseen), {}, kind + ': ...and no mark');
+  }
+  const other = M.jumpSeen({ unseen: { a: true, c: true }, told: { c: true }, pending: { b: { status: 'done' } } }, 'c');
+  assert.deepEqual(plain(other), { unseen: { a: true }, told: {}, pending: { b: { status: 'done' } } }, "other agents' marks stay");
+});
+
+t('outside names never reach inherited keys (release review M2)', () => {
+  const herdr = { source: 'herdr', key: 'constructor/w1:p1', session: 'constructor', shown: true, workspace: 'x' };
+  const facts = { visible: { '0xa': true }, titles: {}, mapped: true, clients: { '': ['0xa'] }, pids: {} };
+  assert.equal(M.onScreenOf(herdr, facts), false, 'a Herdr session named "constructor" with no client: not in view (it threw)');
+  assert.equal(M.onScreenOf({ ...herdr, session: 'toString' }, facts), false);
+  assert.equal(M.onScreenOf({ ...herdr, session: 'constructor' }, { ...facts, clients: { constructor: ['0xa'] } }), true, '...and its own client counts');
+  assert.equal(M.usageFileId('claude.json'), 'claude');
+  assert.equal(M.usageFileId('open-code_2.json'), 'open-code_2');
+  for (const bad of ['__proto__.json', '-x.json', '_a.json', 'Claude.json', 'a.json.bak', '.json', 'a/b.json'])
+    assert.equal(M.usageFileId(bad), '', bad);
+});
+
 console.log(`model: ${n} groups passed`);

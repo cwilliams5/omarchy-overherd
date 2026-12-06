@@ -48,7 +48,7 @@ Item {
     if (proc.running) { again = true; return }
     var seen = {}
     ;(pids || []).forEach(function(p) { if (Model.isPid(p)) seen[p] = true })
-    proc.command = ["timeout", "5", jumpPath, "where"].concat(Object.keys(seen).slice(0, 200))
+    proc.command = ["timeout", "-k", "2", "5", jumpPath, "where"].concat(Object.keys(seen).slice(0, 200))
     started = Date.now()
     answered = false
     proc.running = true
