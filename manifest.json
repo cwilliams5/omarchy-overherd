@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.cwilliams5.overherd",
   "name": "Overherd",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "Cody Williams",
   "homepage": "https://github.com/cwilliams5/omarchy-overherd",
-  "description": "Which of your coding agents need you, from the Omarchy bar: Herdr and Claude Code, event-driven, no hooks.",
+  "description": "Which of your coding agents need you, from the Omarchy bar: Claude, Codex and Grok, in Herdr or out, event-driven, no hooks.",
   "kinds": ["service", "bar-widget"],
   "entryPoints": {
     "service": "src/Service.qml",
@@ -15,7 +15,7 @@
     "displayName": "Overherd",
     "description": "How many coding agents need you; click for the list, and click an agent to land on it, in Herdr or not.",
     "category": "AI",
-    "aliases": ["overherd", "agents", "herdr", "claude", "codex"],
+    "aliases": ["overherd", "agents", "herdr", "claude", "codex", "grok"],
     "allowMultiple": false,
     "defaultSection": "right"
   }
