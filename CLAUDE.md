@@ -20,9 +20,8 @@ bounded read, generic toasts by default, deadlines around whole pipelines,
 no command from the settings file); mutation set 137, all killed. "Seen" is one rule
 (`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the window
 facts. Cody, on the build before the release review (2026-12-05):
-"excellent". Next: deploy round 2 for his live check, re-shoot the toast
-and re-measure the cost (docs/PLAN.md, Open), then go-public stage 4
-(publish).
+"excellent". Round 2 live on his machine since 2026-12-08. Next: his
+README review, then go-public stage 4 (publish).
 
 ## What Overherd is
 

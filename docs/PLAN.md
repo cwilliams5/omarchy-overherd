@@ -20,15 +20,12 @@ second guard (a deleted usage record, a save's read-back) and one check
 could never move (no transcript to read); fixed in the commit after
 8991d2f, those 3 and a new one killed twice each (`--confirm`).
 Cody, after using the build before the release review (2026-12-05):
-"excellent". Round 2 of the release review isn't deployed on his machine
-yet. Next: the open items, then go-public stage 4.
+"excellent". Round 2 of the release review is live on his machine since
+2026-12-08 (d6f8d73). Next: his README review (the README's round-2 edits
+are uncommitted for it), then go-public stage 4.
 
 ## Open
 
-- [ ] X8 Re-measure the cost on the round-2 build. Rig done (2026-12-08,
-  Measured cost; README Resources updated, uncommitted with the README).
-  Live left: deploy, then `tests/live-sample.py <shell pid> 600` during
-  normal work, then README Resources' live line.
 - [ ] Publish (go-public stage 4, each step on Cody's go): privacy scan
   last, public repo, private vulnerability reporting on (#17312), release
   v1.0.0, install test from the public URL, marketplace scan, submit; then
@@ -176,13 +173,14 @@ Rare or by design; a review that finds one again needs a new reason.
   (Before 2026-12-08 the lookup and snapshot counts read command lines that
   only mention the program; they count the wrappers' own lines now.)
 - **Live** (the maintainer's shell, a read-only 50 Hz /proc sample of its
-  children, so processes under ~20 ms can be missed), 2026-12-05 on the
-  1.0.0 build before the release review (8f72bd3 + version; to re-measure
-  on round 2: X8), 10 min, 9 agents, normal work: 3
-  Overherd processes (1 window lookup, 1 Herdr snapshot, 1 usage update
-  `--limits-only`) against 455 from the other plugins on that bar; the
-  whole shell 1.58 % CPU (every plugin). Sampler:
-  `tests/live-sample.py <shell pid> 600` (read-only).
+  children, so processes under ~20 ms can be missed: the bounded reads
+  are): 2026-12-08 on d6f8d73 (release review round 2), 10 min, 7 agents,
+  a quiet stretch (no Claude session changed state): 2 Overherd processes
+  (a notification, a usage update `--limits-only`) against 361 from the
+  other plugins on that bar; the whole shell 2.55 % CPU (every plugin). On
+  2026-12-05 (8f72bd3, 9 agents, normal work): 3 (a window lookup, a Herdr
+  snapshot, a usage update) against 455. Sampler: `tests/live-sample.py
+  <shell pid> 600` (read-only).
 
 ## Testing
 
