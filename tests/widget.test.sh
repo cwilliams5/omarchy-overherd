@@ -224,6 +224,7 @@ ShellRoot {
     function enter(): string { wl.item.panelKeys.activateRequested(); return "ok" }
     function clickToggle(key: string): string { var t = findIn(wl.item.panelKeys, "toggle-" + key); if (!t) return "none"; t.clicked(); return "ok" }
     function setting(key: string): string { return JSON.stringify(svc.setting(key)) }
+    function watchSettings(on: string): string { svc.watchSettings = on === "true"; return "ok" }
     function saveTwo(): string { return (svc.saveSetting("notifyBlocked", false) && svc.saveSetting("showWorking", false)) ? "saved" : "refused" }
   }
 }
@@ -446,6 +447,14 @@ echo '{"bar":{"layout":{"right":[{"id":"omarchy.agents"},{"id":"io.github.cwilli
 eventually 5 "...and doesn't once Omarchy's own Agents widget is on the bar (it runs it)" '[ "$(ipc test runUpdater)" = false ]'
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
 eventually 5 "...named elsewhere (not on the bar) doesn't count" '[ "$(ipc test runUpdater)" = true ]'
+# Qt rebuilds every row when anything in the folder changes: a record whose
+# re-read then fails keeps its bars (it's still listed).
+chmod 000 "$H/.local/state/omarchy/agents/usage/claude.json"
+echo '{"schemaVersion":1}' > "$H/.local/state/omarchy/agents/usage/other.json"; sleep 2
+usage_claude() { ipc test usage | python3 -I -c "import json,sys; u=[x for x in json.load(sys.stdin) if x['agent']=='claude']; print(u[0]['bars'][0]['percent'] if u else 'none')" 2>/dev/null; }
+[ "$(usage_claude)" = 0.42 ] && pass "another record saved in the folder: the bars stay though a re-read fails" || fail "usage after a folder change with a failing read: $(ipc test usage)"
+rm -f "$H/.local/state/omarchy/agents/usage/other.json"
+chmod 644 "$H/.local/state/omarchy/agents/usage/claude.json"
 mv "$H/.local/state/omarchy/agents/usage/claude.json" "$D/claude-usage.json"
 eventually 5 "a usage record deleted: its bars go" '[ "$(ipc test usage)" = "[]" ]'
 mv "$D/claude-usage.json" "$H/.local/state/omarchy/agents/usage/claude.json"
@@ -486,6 +495,15 @@ echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
 [ "$(ipc test saveTwo)" = saved ] || fail "saveTwo refused"
 eventually 3 "two settings saved in one go: both kept" \
   'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"notifyBlocked\") is False and d.get(\"showWorking\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+# A save is confirmed by its own read-back, not only by the file watch (which
+# also sees the write): with the watch off, one click, then the next, both on disk.
+echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
+ipc test watchSettings false >/dev/null
+ipc test toggle notifyDone >/dev/null
+eventually 3 "(the first click on disk)" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a save is read back by itself: the next click is written too (no file watch)" '! grep -q notifyDone "$H/.config/omarchy/overherd.json" 2>/dev/null'
+ipc test watchSettings true >/dev/null
 # A write that fails (the folder read-only), then succeeds: the next click saves.
 echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
 chmod a-w "$H/.config/omarchy"
@@ -598,7 +616,14 @@ E herdr pane report-agent-session --source herdr:claude --agent claude --seq "$(
 sleep 0.5
 eventually 4 "after /clear (a new session id, no Herdr event): still one row" '[ "$(agent_status "claude/$SID7")" = "(none)" ] && [ "$(agent_status "default/$P6")" = idle ]' \
   || echo "  (rows: $(ipc io.github.cwilliams5.overherd.control state | python3 -I -c "import json,sys; print([a['key']+'='+a['status'] for a in json.load(sys.stdin)['agents']])"); Herdr has: $(E herdr api snapshot | python3 -I -c "import json,sys; print([(a['pane_id'], (a.get('agent_session') or {}).get('value')) for a in json.load(sys.stdin)['result']['snapshot']['agents']])"); new id $SID7)"
-# Earmark's numbers on a Herdr Claude win: opening the panel reads no transcript for it.
+# Its transcript (bin/overherd-read runs tail only on a file that exists, so
+# without one the count below could never move): read while Earmark's numbers
+# aren't there...
+printf '%s\n' "{\"type\":\"assistant\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":3000},\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}" > "$H/.claude/projects/-home-u-proj/$SID7.jsonl"
+T5=$(grep -c -- "-c 131072 .*$SID7" "$TAILS")
+ipc test open >/dev/null; sleep 1.5; ipc test close >/dev/null
+[ "$(grep -c -- "-c 131072 .*$SID7" "$TAILS")" -gt "$T5" ] && pass "a panel opening reads a Herdr Claude's transcript for its details" || fail "no transcript read for a Herdr Claude's details"
+# ...and Earmark's numbers on it win: opening the panel reads no transcript for it.
 E herdr pane report-metadata "$P6" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_ctx_1=40% >/dev/null
 ipc test open >/dev/null; sleep 1; ipc test close >/dev/null              # (a snapshot brings Earmark's tokens)
 eventually 5 "(Earmark's numbers on that Herdr Claude)" 'ipc test tokens "default/$P6" | grep -q "40%"'

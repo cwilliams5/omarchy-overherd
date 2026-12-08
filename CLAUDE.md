@@ -17,7 +17,7 @@ the last with no critical or high (each round's commit lists its findings),
 then two release-review rounds against the marketplace reviewer's December
 rules (a5e45c3, 36e038c: no agent text in argv, every file through a
 bounded read, generic toasts by default, deadlines around whole pipelines,
-no command from the settings file); mutation set 136. "Seen" is one rule
+no command from the settings file); mutation set 137, all killed. "Seen" is one rule
 (`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the window
 facts. Cody, on the build before the release review (2026-12-05):
 "excellent". Next: deploy round 2 for his live check, re-shoot the toast
@@ -415,7 +415,10 @@ Omarchy facts behind each answer.
   own launcher (`omarchy-launch-terminal-herdr`; a named session with
   `omarchy-launch-tui herdr --session <name>`), without the helper's
   `OVERHERD_*` / `HERDR_*` variables.
-- **Usage**: one watch-only `FileView` per Omarchy usage record, read in batches through `BoundedRead`; Omarchy's
+- **Usage**: one watch-only `FileView` per Omarchy usage record, read in batches through `BoundedRead`; a
+  record's bars go only when Qt's listing no longer shows it (`pruneUsage`:
+  Qt rebuilds every row on any change in the folder, and a failed re-read
+  keeps the last); Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
   `refreshUsage: auto`), on that widget's cadence (15 min; 3 min only near
@@ -585,7 +588,7 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 
 ## Working on it
 
-- **Tests:** `tests/run` (about 3-6 minutes, longer on a loaded machine). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; a mutant's suites run fastest first and stop at its first kill; `--all` every suite per mutant; each suite under `timeout`, which kills its whole process group). The widget suite sets what's in view through `Service.screenOverride` (offscreen there's no Hyprland). Node: `tests/model.test.js`,
+- **Tests:** `tests/run` (about 3-6 minutes, longer on a loaded machine). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; a mutant's suites run fastest first and stop at its first kill; `--all` every suite per mutant; each suite under `timeout`, which kills its whole process group). The widget suite sets what's in view through `Service.screenOverride` (offscreen there's no Hyprland), and turns the settings file's watch off with `Service.watchSettings` (the watch also sees a save, so it would hide a save that's never read back). Node: `tests/model.test.js`,
   `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
   scratch HOMEs and stand-in commands (never the desktop or the user's
   Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/read.test.sh`, `tests/static.test.sh`, `tests/herdr-session.test.sh`,

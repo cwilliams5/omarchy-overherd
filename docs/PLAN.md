@@ -14,7 +14,11 @@ Omarchy's Agents widget. Live tests with Cody passed: the jump (Herdr open,
 closed, across workspaces and sessions), toasts and their clicks, Grok,
 Codex and Claude outside Herdr. Strict review done in five rounds; the
 fifth found no critical or high. Then two release-review rounds against the
-marketplace reviewer (below); mutation set 136 (`node tests/mutate.js`).
+marketplace reviewer (below). Mutation set 137 (`node tests/mutate.js`):
+the full run at 36e038c killed 133 of 136; two survivors were hidden by a
+second guard (a deleted usage record, a save's read-back) and one check
+could never move (no transcript to read); fixed in the commit after
+8991d2f, those 3 and a new one killed twice each (`--confirm`).
 Cody, after using the build before the release review (2026-12-05):
 "excellent". Round 2 of the release review isn't deployed on his machine
 yet. Next: the open items, then go-public stage 4.

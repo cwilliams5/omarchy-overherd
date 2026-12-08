@@ -654,7 +654,7 @@
   {
     "name": "t19-usage-record-kept",
     "file": "src/Service.qml",
-    "find": "      Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted\n",
+    "find": "      Component.onDestruction: Qt.callLater(root.pruneUsage)  // deleted, or only the rows rebuilt\n",
     "replace": "",
     "why": "a deleted usage record keeps its bars (T19)",
     "suites": [
@@ -1371,5 +1371,15 @@
     "find": "      Qt.callLater(function() { if (code === 0) root.seen(k); root.nextJump() })",
     "replace": "      Qt.callLater(function() { root.seen(k); root.nextJump() })",
     "why": "a jump that didn't land still counts as seen (X6, #17056)"
+  },
+  {
+    "name": "usage-null-on-rebuild",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      Component.onDestruction: Qt.callLater(root.pruneUsage)  // deleted, or only the rows rebuilt",
+    "replace": "      Component.onDestruction: root.setUsage(agentId, null)",
+    "why": "any change in the usage folder drops every record's bars until it's read again, and for good if that read fails"
   }
 ]

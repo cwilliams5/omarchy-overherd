@@ -73,8 +73,9 @@ Item {
   // save. A failed read changes nothing; one that finds it too big, or not a
   // regular file, is a problem like a broken file (saving paused, said why).
   readonly property int settingsCap: 65536
+  property bool watchSettings: true         // (tests: a save confirmed by its own read-back alone)
   FileView {
-    path: root.owner ? root.settingsPath : ""
+    path: root.owner && root.watchSettings ? root.settingsPath : ""
     preload: false
     watchChanges: true
     printErrors: false
@@ -588,7 +589,8 @@ Item {
   // Listed (Qt's folder model, one small fixed folder), each record watched
   // without being read, and read only through a bounded read: the first 64
   // records, at most 256 KB each and 4 MB in all, one run at a time. A
-  // failed read keeps the record last read.
+  // failed read keeps the record last read; a record goes only when the
+  // listing no longer shows it (pruneUsage).
   readonly property int usageMax: 64
   BoundedRead {
     helper: root.readPath
@@ -600,7 +602,6 @@ Item {
         var id = Model.usageFileId(paths[i].replace(/^.*\//, ""))
         if (id === "") continue
         if (results[i].code === 0) root.setUsage(id, Model.readJson(results[i].text) || null)
-        else if (results[i].code === 3) root.setUsage(id, null)              // gone
       }
     }
   }
@@ -619,7 +620,7 @@ Item {
       readonly property string agentId: Model.usageFileId(fileName)
       readonly property bool wanted: agentId !== "" && index < root.usageMax
       Component.onCompleted: if (wanted) usageReader.read([filePath])
-      Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted
+      Component.onDestruction: Qt.callLater(root.pruneUsage)  // deleted, or only the rows rebuilt
       property FileView watch: FileView {
         path: wanted ? filePath : ""
         preload: false                      // never read here
@@ -628,6 +629,21 @@ Item {
         onFileChanged: usageReader.read([filePath])
       }
     }
+  }
+  // Qt rebuilds every row when anything in the folder changes: drop only the
+  // records the new listing doesn't show (deleted, or no longer a regular
+  // file); the rest keep what was last read, even if their re-read fails.
+  function pruneUsage() {
+    var listed = {}
+    for (var i = 0; i < usageFiles.count && i < usageMax; i++) {
+      var id = Model.usageFileId(usageFiles.get(i, "fileName"))
+      if (id !== "") listed[id] = true
+    }
+    var r = {}, gone = false
+    for (var k in usageRecords) { if (Model.own(listed, k)) r[k] = usageRecords[k]; else gone = true }
+    if (!gone) return
+    usageRecords = r
+    usageSoon.restart()
   }
   function setUsage(id, rec) {
     var r = {}
