@@ -25,9 +25,10 @@ yet. Next: the open items, then go-public stage 4.
 
 ## Open
 
-- [ ] X8 Re-measure the cost (the rig and live) on the round-2 build:
-  Claude's session files are now read by a short process per change (a few
-  per agent turn). Update README Resources and Measured cost below.
+- [ ] X8 Re-measure the cost on the round-2 build. Rig done (2026-12-08,
+  Measured cost; README Resources updated, uncommitted with the README).
+  Live left: deploy, then `tests/live-sample.py <shell pid> 600` during
+  normal work, then README Resources' live line.
 - [ ] X9 Re-shoot `media/toast.png` and the GIF's toast frame
   (`media/make/shoot.sh stills`, `shoot.sh gif`, `compose.sh`): the default
   toast no longer shows the request. The README's alt text for the toast
@@ -166,14 +167,22 @@ Rare or by design; a review that finds one again needs a new reason.
 ## Measured cost (the README quotes these)
 
 - **Rig** (`tests/measure.sh`, sealed, 16 Herdr agents + 2 Claude sessions
-  outside Herdr, exact counts by wrappers; 2026-12-04, after round 3):
-  idle, panel closed 5 min: 1 process (Omarchy's usage updater, its first
-  run 20 s after start), 0.00 s CPU; panel open: 0 processes; 24 real status
-  changes in 2 min: 1 window lookup (the one finish in Herdr's shown tab;
-  background tabs need none), 0 snapshots, 7 toasts, 0.06-0.08 s CPU.
+  outside Herdr, exact counts by wrappers; 2026-12-08, after release review
+  round 2): idle, panel closed 5 min: Omarchy's usage updater once (2
+  spawns with its `timeout`), 0.00 s CPU; panel open 60 s: 0 processes; 24
+  real Herdr status changes in 2 min: 1 window lookup (the one finish in
+  Herdr's shown tab; background tabs need none), 0 snapshots, 7 toasts, the
+  shell 0.05 s CPU + 0.11 s in its processes; a Claude session's state
+  changed 12 times in 1 min (its file rewritten): 16 bounded reads (a
+  truncate-and-write fires the watch twice), 6 window lookups (one per
+  finish), the shell 0.03 s + 0.29 s in its processes; the panel opening:
+  10 spawns in 5 s (one snapshot, a details tail per outside Claude).
+  (Before 2026-12-08 the lookup and snapshot counts read command lines that
+  only mention the program; they count the wrappers' own lines now.)
 - **Live** (the maintainer's shell, a read-only 50 Hz /proc sample of its
   children, so processes under ~20 ms can be missed), 2026-12-05 on the
-  1.0.0 build (8f72bd3 + version), 10 min, 9 agents, normal work: 3
+  1.0.0 build before the release review (8f72bd3 + version; to re-measure
+  on round 2: X8), 10 min, 9 agents, normal work: 3
   Overherd processes (1 window lookup, 1 Herdr snapshot, 1 usage update
   `--limits-only`) against 455 from the other plugins on that bar; the
   whole shell 1.58 % CPU (every plugin). Sampler:

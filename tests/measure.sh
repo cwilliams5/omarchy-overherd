@@ -96,8 +96,9 @@ done
 H_ pane report-metadata "${PANES[0]}" --source earmark-test --token "earmark_model=Opus 5.5" --token earmark_effort=xh --token earmark_ctx_1=43% >/dev/null
 
 # ---- two Claude sessions outside Herdr (one waiting, one idle)
+CPIDS=()
 for st in waiting idle; do
-  sleep 3600 > /dev/null 2>&1 < /dev/null & cp=$!; PIDS+=("$cp")
+  sleep 3600 > /dev/null 2>&1 < /dev/null & cp=$!; PIDS+=("$cp"); CPIDS+=("$cp")
   sid=$(cat /proc/sys/kernel/random/uuid); ps=$(awk '{sub(/.*\) /, ""); print $20}' /proc/$cp/stat)
   printf '%s\n' '{"type":"ai-title","aiTitle":"A session","sessionId":"x"}' '{"type":"assistant","effort":"xhigh","message":{"model":"claude-opus-5-5","usage":{"input_tokens":5,"cache_read_input_tokens":12000},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}' > "$H/.claude/projects/-home-u-proj/$sid.jsonl"
   echo "{\"pid\":$cp,\"sessionId\":\"$sid\",\"cwd\":\"/home/u/proj\",\"name\":\"proj-1\",\"nameSource\":\"derived\",\"status\":\"$st\",\"waitingFor\":\"permission prompt\",\"kind\":\"interactive\",\"procStart\":\"$ps\",\"statusUpdatedAt\":1}" > "$H/.claude/sessions/$cp.json"
@@ -139,7 +140,7 @@ SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS"); [ -z "$SEALS" ] || { echo "
 ( declare -A seen; while kill -0 "$QPID" 2>/dev/null; do
     for c in $(cat /proc/$QPID/task/*/children 2>/dev/null); do
       [ -n "${seen[$c]:-}" ] && continue; seen[$c]=1
-      echo "$(date +%s.%N) child $(tr '\0' ' ' < /proc/$c/cmdline 2>/dev/null | cut -c1-80)" >> "$D/children.txt"
+      echo "$(date +%s.%N) child $({ tr '\0' ' ' < /proc/$c/cmdline; } 2>/dev/null | cut -c1-80)" >> "$D/children.txt"
     done; sleep 0.05; done ) &
 SAMPLER=$!
 sleep 3   # start-up settles (snapshots, usage updater's first run)
@@ -178,11 +179,29 @@ done
 t1=$(date +%s.%N)
 phase "a status change every 5 s ($n)" "$CHURN" "$t0" "$c0" "$k0"
 inwin() { awk -v a="$t0" -v b="$t1" '$1 >= a && $1 < b' "$SPAWNS"; }
-echo "  per change ($n real changes): $(inwin | grep -c ' timeout .*overherd-jump where') window lookups, $(inwin | grep -c ' herdr api snapshot') snapshots, $(inwin | grep -c ' overherd-jump notify') toasts"
+# Counted from the wrappers' own lines (field 2 is the program), never from a
+# command line that only mentions it (the timeout around a pipeline).
+runs() { inwin | awk -v w="$*" '{ $1 = ""; sub(/^ /, "") } index($0, w) == 1' | wc -l; }
+echo "  per change ($n real changes): $(runs overherd-jump where) window lookups, $(runs herdr api snapshot) snapshots, $(runs overherd-jump notify) toasts"
+# A Claude session's own state changing (Claude rewrites its session file on
+# each change: busy, then idle at the end of a turn), as the idle one outside
+# Herdr. Each change is read through the bounded read.
+sleep 3
+CF=$H/.claude/sessions/${CPIDS[1]}.json
+t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks); n=0
+end=$(( $(date +%s) + CHURN / 2 ))
+while [ "$(date +%s)" -lt "$end" ]; do
+  st=$([ $((n % 2)) = 0 ] && echo busy || echo idle)
+  python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["status"]=sys.argv[2]; d["statusUpdatedAt"]+=1; open(p,"w").write(json.dumps(d))' "$CF" "$st"
+  n=$((n + 1)); sleep 5
+done
+t1=$(date +%s.%N)
+phase "a Claude session's state every 5 s ($n)" "$((CHURN / 2))" "$t0" "$c0" "$k0"
+echo "  per change ($n real changes): $(inwin | grep -c '^[^ ]* timeout .*overherd-read [0-9]') bounded reads, $(inwin | grep -c '^[^ ]* timeout .*overherd-read --tail') tails, $(runs overherd-jump where) window lookups, $(runs overherd-jump notify) toasts"
 sleep 3
 t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks)
 ipc open >/dev/null; sleep 5; phase "the panel opening (first 5 s)" 5 "$t0" "$c0" "$k0"
 t0=$(date +%s.%N); c0=$(ticks); k0=$(cticks); sleep "$OPEN"; phase "idle, panel open" "$OPEN" "$t0" "$c0" "$k0"
 ipc close >/dev/null
-echo "--- what was started during the churn and the panel opening:"
+echo "--- what was started in the whole run (start-up included), most often first:"
 awk '{ $1=""; sub(/^ /, ""); print }' "$SPAWNS" | sed -E 's/[0-9a-f-]{36}/<id>/g; s/w[0-9A-Za-z]+:p[0-9A-Za-z]+/<pane>/g; s|/[^ ]*/|…/|g' | sort | uniq -c | sort -rn | head -12
