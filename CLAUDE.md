@@ -113,14 +113,17 @@ src/Settings.js        the settings file's rules (tests/settings.test.js)
 src/Registry.js        which copy of the service does the work (one per shell)
 bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
                        launch its window (tests/jump.test.sh)
-tests/run              every suite; see Working on it (tests/filegate.test.sh: FileGate on a
-                       scratch folder; tests/notify-server.py: a stand-in notification server)
+tests/run              every suite; see Working on it (tests/read.test.sh: bin/overherd-read;
+                       tests/static.test.sh: shapes the reviewer blocks;
+                       tests/notify-server.py: a stand-in notification server)
 tests/live-sample.py   the live cost: the running shell's children, read-only
 media/                 the README's images; media/make/ makes them in a hidden
                        Omarchy desktop (rig.sh: sealed nested Hyprland, Omarchy's
                        real shell, a throwaway Herdr with made-up agents;
                        shoot.sh; compose.sh), never on the real desktop
-src/FileGate.qml       whether a small file may be read (a regular file under a cap) and when to read it again
+src/BoundedRead.qml    whole files through bin/overherd-read, one run at a time (rule 8)
+src/TailRead.qml       the end of one file through bin/overherd-read --tail (rule 8)
+bin/overherd-read      the bounded read: regular files only, capped, non-blocking
 spikes/                phase A's results (RESULTS.md; their scripts are in git history)
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
@@ -182,11 +185,19 @@ Omarchy facts behind each answer.
    one by some senders, so neither starts with `-`.
 6. **Agent text never in a command line.** Titles, requests, workspace
    names and socket paths reach `bin/overherd-jump` in its environment
-   (`Quickshell.execDetached({ command, environment })`); its arguments are
-   only a subcommand and ids (pane id, pid, window address). Notifications
-   go through `overherd-jump notify` (D-Bus, Omarchy's own hints), never
+   (a `Process`'s `environment`); its arguments are only a subcommand and
+   ids (pane id, pid, window address). Notifications go through
+   `overherd-jump notify` (D-Bus, Omarchy's own hints), never
    `omarchy-notification-send`, which passes the text on to `busctl` as
-   arguments. Why: `/proc/<pid>/cmdline` is readable by every account on the
+   arguments. A "needs you" toast says the kind of wait and where the agent
+   runs; the request itself only with "Show what agents ask in
+   notifications" (`notifyRequests`, off), since toasts stay in Omarchy's
+   history (#15528, #17307). Jumps and toasts run as Processes under
+   `timeout -k`, one at a time (jumps: the latest wins; toasts: a queue of
+   20), never detached (#17219); a jump counts as seen only once the helper
+   says it landed (#17056). A toast's click carries the agent key (ids
+   only), so one in Omarchy's history still jumps after a reload (Cody,
+   2026-12-08: no in-memory short ids). Why: `/proc/<pid>/cmdline` is readable by every account on the
    machine, `/proc/<pid>/environ` only by the user's own; a request is the
    command an agent wants to run and can hold a secret. The marketplace's
    reviewer blocks this (a Medium on #16792, Dec 2026). The tests check it:
@@ -197,25 +208,32 @@ Omarchy facts behind each answer.
    the usage bars, never the agent list. Why: one usage plugin refreshes
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
-8. **A file is read into the shell only once its size and type are known.**
-   Small files (the settings, `shell.json`, Claude's session files, Grok's
-   registry, Omarchy's usage records) go through `src/FileGate.qml`: read
-   only while Qt's listing of the folder shows a regular file of 1 byte to a
-   cap, and again on its `settledFiles` (readers never watch their files
-   themselves; the gate watches them and lists again on an in-place write;
-   a new file's size counts only from a listing made after its watch was set
-   up, since a file is listed while it's still being written).
-   Files that grow with use (transcripts, event logs, Codex's thread index
-   and models cache, Grok's session files in folders Qt can't list) are read
-   as fixed-size ends by `tail -c` / `head -c` under `timeout -k`. Herdr's
-   snapshot and session list are capped at 16 MB / 4 MB, failing closed (a
-   generous cap: a full snapshot is ~40 KB with 15 agents, and one plugin's
-   64 KiB line cap silently dropped Herdr past that). Herdr's socket lines
-   are not capped (Herdr's own local API). Why: a big file or a FIFO read in
-   the shell stalls every bar; the marketplace's reviewer blocks a read
-   that checks after loading (Mediums on #16930, #16929, #16116).
-   Every helper runs under `timeout -k` (one that ignores SIGTERM would keep
-   its Process "running" and block the next run for good).
+8. **Every file reaches the shell through a bounded read, never a
+   `FileView` load.** `bin/overherd-read` (a regular file only, opened
+   non-blocking, at most a cap per file and a total per batch, at most 256
+   files) under `timeout -k`, through `src/BoundedRead.qml` (whole files:
+   the settings, `shell.json`, the manifest, Claude's session files,
+   Grok's registry and session files, Omarchy's usage records, Codex's
+   models cache) or `src/TailRead.qml` (the end of a transcript, an event
+   log, Codex's thread index). What the shell parses is exactly what was
+   read under those limits (no check-then-reopen); output is used only when
+   the helper finished, and a failed read keeps the last good state, never
+   "no file". Files are noticed by `FileView`s that only watch
+   (`preload: false`: a watch sees a create, an in-place write, a replace
+   and a delete); folders (Claude's sessions, the usage records) are listed
+   by Qt's folder model and read at most 200 / 64 files, 4 MB in all. The
+   settings save reads fresh, applies every queued click to what was read,
+   writes once and reads it back. Herdr's snapshot and session list are
+   capped at 16 MB / 4 MB with the deadline around the whole pipeline
+   (#16241), failing closed; Herdr's socket is read raw and split into
+   lines under 1 MB (`Model.splitLines`; over it, the connection drops and
+   backs off). Why: a big file or a FIFO read in the shell stalls every bar,
+   and the marketplace's reviewer blocks a size check before an unbounded
+   read (#16912, #16472, #15104), uncapped lines (#16425) and unbounded
+   totals (#17159). `tests/static.test.sh` fails on a `FileView` that
+   loads, a deadline inside a pipeline, a command without `timeout -k`, a
+   detached run. (FileGate, a folder listing that gated a `FileView`, was
+   built and removed in the release review.)
 9. **No network listeners.** Why: Tailscale traffic bypasses ufw; a phone
    pairing plugin in the review exposed agent control on the tailnet.
 10. **No command comes from the settings file.** The file is meant to be
@@ -251,7 +269,8 @@ Omarchy facts behind each answer.
   between the snapshot that found the panes and the subscription going live
   sends no event (the test widens that gap with `subscribeDelay`).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
-  `FileView` per file read through `FileGate` (rule 8), `/proc/<pid>/stat`
+  watch-only `FileView` per file, read in batches through `BoundedRead`
+  (rule 8), `/proc/<pid>/stat`
   read on each change; for a
   waiting session, `tail -c 256K` of its transcript, once per wait. Every
   tail it reads also gives the session's own title (Claude's `ai-title`
@@ -386,13 +405,14 @@ Omarchy facts behind each answer.
   `build.py` writes the tile's colours out.
 - **Jump**: `bin/overherd-jump` (`herdr <pane>`, `pid <pid>`, `window
   <address>`, `notify`, read-only `where`) through Omarchy's
-  `bash -lc 'exec "$@"'` pattern (`Service.runHelper`, detached), the
+  `bash -lc 'exec "$@"'` pattern (`Service.helperCommand`, a Process under
+  `timeout -k`), the
   socket, workspace label and title in `OVERHERD_SOCKET` / `OVERHERD_LABEL`
   / `OVERHERD_TITLE`. With no Herdr window open it opens one with Omarchy's
   own launcher (`omarchy-launch-terminal-herdr`; a named session with
   `omarchy-launch-tui herdr --session <name>`), without the helper's
   `OVERHERD_*` / `HERDR_*` variables.
-- **Usage**: one `FileView` per Omarchy usage record, read through `FileGate`; Omarchy's
+- **Usage**: one watch-only `FileView` per Omarchy usage record, read in batches through `BoundedRead`; Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
   `refreshUsage: auto`), on that widget's cadence (15 min; 3 min only near
@@ -482,9 +502,18 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   on a create, rename or delete in it, rebuilding every row (another
   program's file saved there makes a listed file vanish and come back), but
   never on a write in place: its `fileSize` stays stale until something else
-  changes (`FileGate` watches each file and lists again). It can't address
-  a folder with "%2F" in its name (decoded to "/", whatever the URL's
-  encoding). `Quickshell.execDetached` takes `{ command, environment }`.
+  changes. It can't address a folder with "%2F" in its name (decoded to
+  "/", whatever the URL's encoding). Used only to list names, never to vouch
+  for a file before a read (rule 8).
+- **A watch-only `FileView`** (`preload: false`, `watchChanges: true`)
+  fires `fileChanged` within a millisecond on a create (of a missing
+  file), an in-place write, an atomic replace and a delete (measured
+  2026-12-08). **`SplitParser { splitMarker: "" }`** hands a Socket's data
+  over raw, chunk by chunk as read (up to ~220 KB). **`Qt.resolvedUrl`** with
+  a path out of the config folder gives `qrc:/qs-blackhole`: inside the
+  plugin (`Service.qml` → `../bin/...`) it resolves, so the service hands
+  `bin/overherd-read`'s path to the components (`readHelper`); a test
+  harness in its own config folder passes it in the environment.
 - **Herdr's socket, verified (spike A1, `spikes/a1-socket/RESULTS.md`):**
   a QML `Socket` + `SplitParser` talks to it directly, no helper process.
   One request per connection (Herdr closes after the reply); one
@@ -556,7 +585,7 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Tests:** `tests/run` (about 3-6 minutes, longer on a loaded machine). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; a mutant's suites run fastest first and stop at its first kill; `--all` every suite per mutant; each suite under `timeout`, which kills its whole process group). The widget suite sets what's in view through `Service.screenOverride` (offscreen there's no Hyprland). Node: `tests/model.test.js`,
   `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
   scratch HOMEs and stand-in commands (never the desktop or the user's
-  Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/filegate.test.sh`, `tests/herdr-session.test.sh`,
+  Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/read.test.sh`, `tests/static.test.sh`, `tests/herdr-session.test.sh`,
   `tests/claude-sessions.test.sh`, `tests/widget.test.sh` (the real service
   and widget together). A failing suite keeps its scratch folder and prints
   `kept: <path>`; delete that exact path when done.

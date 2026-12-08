@@ -100,7 +100,7 @@ fresh "predict the reviewer" agent over their comments to 2026-12-07
 confirmed it and found more (precedents checked by hand). Cody's calls
 (2026-12-08): all of the below.
 
-- [ ] X1 (Medium, #16912, #16472, #15104) FileGate checks a listing, then
+- [x] X1 (Medium, #16912, #16472, #15104) FileGate checks a listing, then
   reads the file unbounded. Replace with bounded helper reads
   (`bin/overherd-read`: a regular-file check, a non-blocking capped read,
   per-file and total caps, the bytes read are what's parsed), one run at a
@@ -108,24 +108,36 @@ confirmed it and found more (precedents checked by hand). Cody's calls
   failed read keeping the last good result. The settings save becomes
   asynchronous: read, apply the queued changes, write once, read back.
   FileGate goes. Also the manifest and `where`'s output (#17159 totals).
-- [ ] X2 (Medium, #15528, #17307) A "needs you" toast shows the request
+  Built: `bin/overherd-read` (codes 0/3/4/5/6/7, `--tail`), `BoundedRead.qml`,
+  `TailRead.qml`; tests/read.test.sh, tests/static.test.sh (no FileView
+  loads a file), widget checks (a 70 KB settings file, a FIFO as it).
+- [x] X2 (Medium, #15528, #17307) A "needs you" toast shows the request
   (the command an agent wants to run) by default, kept in Omarchy's
   history. Toasts say the kind of wait; a setting, "Show what agents ask in
   notifications" (off), brings the text back. The panel keeps showing it.
-- [ ] X3 (Medium, #16241) The deadline inside the Herdr pipelines: move
+  Built (`notifyRequests`); node and widget checks.
+- [x] X3 (Medium, #16241) The deadline inside the Herdr pipelines: move
   `timeout` outside (`timeout ... bash -c 'cmd | head -c'`), Grok's read
   loop under one deadline, helper output used only on success.
-- [ ] X4 (Medium, #16425) Herdr's socket lines reach SplitParser uncapped:
+- [x] X4 (Medium, #16425) Herdr's socket lines reach SplitParser uncapped:
   cap the line length (over it: drop the connection, back off).
-- [ ] X5 (Medium, #17219, #16241) The detached jump and notify runs have no
+- [x] X5 (Medium, #17219, #16241) The detached jump and notify runs have no
   deadline or limit: a Process each under `timeout -k`, one at a time
   (jumps coalesce to the latest, toasts queue with a cap).
-- [ ] X6 (lows) Settings read back after a save (#15104); an agent marked
+- [x] X6 (lows) Settings read back after a save (#15104); an agent marked
   seen only after its jump succeeds (#17056); a failed read keeps the last
-  good state, not "gone" (#16243); the toast click carries a short id, not
-  the agent key with a Herdr session name.
-- [ ] X7 `marketplace.md` (omarchy-plugin skill) gets the new patterns;
-  GitHub private vulnerability reporting at publish (#17312).
+  good state, not "gone" (#16243). Not done (Cody, 2026-12-08): a short id
+  in the toast click instead of the agent key. It lived only in memory, so a
+  toast in Omarchy's history stopped jumping after any reload; the key is
+  ids only (a Herdr session name at most).
+- [x] X7 `marketplace.md` (omarchy-plugin skill) gets the new patterns
+  (dotfiles 31af7a5); go-public's publish step turns on GitHub private
+  vulnerability reporting (#17312): do it when Overherd goes public.
+- [ ] X8 Re-measure the cost (the rig and live): Claude's session files are
+  now read by a short process per change (a few per agent turn). Update
+  README Resources.
+- [ ] X9 Re-shoot the toast (and the GIF's toast frame): the default toast
+  no longer shows the request.
 
 ## Decisions (don't reopen)
 
