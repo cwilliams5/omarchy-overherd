@@ -7,137 +7,58 @@ review round's commit lists what it found and fixed: `git log --grep
 'Strict review'`; finding ids like `U2` in code comments are from those
 commits). The review reports themselves are kept outside the repo.
 
-## Status (2026-12-05)
+## Status (2026-12-08)
 
 Built and in daily use on the maintainer's bar since 2026-12-02, in place of
 Omarchy's Agents widget. Live tests with Cody passed: the jump (Herdr open,
 closed, across workspaces and sessions), toasts and their clicks, Grok,
 Codex and Claude outside Herdr. Strict review done in five rounds; the
-fifth found no critical or high. Then the release review (below): its 26
-new and retargeted mutants all killed; the set is 129 (the other 103 were
-last run in full before it; `node tests/mutate.js`). Cody, after using the current build
-(2026-12-05): "excellent". Next: the `go-public` skill.
+fifth found no critical or high. Then two release-review rounds against the
+marketplace reviewer (below); mutation set 136 (`node tests/mutate.js`).
+Cody, after using the build before the release review (2026-12-05):
+"excellent". Round 2 of the release review isn't deployed on his machine
+yet. Next: the open items, then go-public stage 4.
 
 ## Open
 
-- [ ] **Release** with the `go-public` skill:
-  - version (manifest.json and `Model.VERSION` move together)
-  - README from the skeleton: the sections still in HTML comments (What you
-    get, Install, Settings, Resources, Privacy, Built on), "Why another?"
-    kept factual; screenshots and GIFs
-  - CLAUDE.md current (status, rules, platform facts, Credits)
-  - independent reviews, the privacy scan last, public repo, marketplace
+- [ ] X8 Re-measure the cost (the rig and live) on the round-2 build:
+  Claude's session files are now read by a short process per change (a few
+  per agent turn). Update README Resources and Measured cost below.
+- [ ] X9 Re-shoot `media/toast.png` and the GIF's toast frame
+  (`media/make/shoot.sh stills`, `shoot.sh gif`, `compose.sh`): the default
+  toast no longer shows the request. The README's alt text for the toast
+  too.
+- [ ] Publish (go-public stage 4, each step on Cody's go): privacy scan
+  last, public repo, private vulnerability reporting on (#17312), release
+  v1.0.0, install test from the public URL, marketplace scan, submit; then
+  the dotfiles' plugins.yaml comment ("Private until released").
 
-## Release review (go-public stage 3, 2026-12-05)
+## Release review (go-public stage 3, 2026-12-05 to 12-08)
 
-A fresh correctness reviewer on 3f7c12a..HEAD (round 5's fixes, the
-Windows.qml refactor): no critical, high or medium; the refactor changed no
-behaviour. A "predict the marketplace reviewer" agent read HANCORE-linux's
-comments on ~300 submissions; precedents checked by hand. Cody's calls: all
-of the below.
+Two rounds against the marketplace's reviewer (HANCORE-linux): a fresh
+correctness reviewer, and "predict the reviewer" agents over their comments,
+precedents checked by hand. Cody's calls: fix all. Each commit lists every
+finding with its precedent.
 
-- [x] W1 (low) A jump during a pending decision still toasts: `seen()`
-  leaves `pending` (reproduced in node). Fixed: `Model.jumpSeen` drops it
-  too. Node test (fails on the old code).
-- [x] W2 (low) A failed snapshot leaves `statusDuringSnap` for the next one
-  (a state flips back). Fixed: cleared when a snapshot starts. Herdr suite:
-  a held snapshot that fails, a change during it, one after it; no flip back
-  (fails 2/2 without the fix).
-- [x] M1 (Medium, Locus #16774) `launchCommand`: a command from the synced
-  settings file, run on a click. Removed (an old key is kept, unused);
-  the helper's custom-launch code too. Settings and widget tests.
-- [x] M2 (#15342) Prototype keys: a Herdr session named `constructor` throws
-  in `onScreenOf`; `__proto__` in the settings file's unknown keys; a usage
-  file `__proto__.json`. Fixed: `Model.own`, `Model.usageFileId`,
-  `Settings.put`. Node tests.
-- [x] M3 (#16728) `usageAgents` values starting with `-` reach the updater's
-  argv. Must start with a letter or digit. Settings test.
-- [x] M4 (#16850) `timeout -k` on every helper (one ignoring SIGTERM kept
-  `snapProc.running` for good). Not testable offscreen without a
-  SIGTERM-ignoring stand-in; no mutant.
-- [x] M5 (#16770) `spikes/a3b-live/live.sh` falls back to `/tmp`. The spike
-  scripts went; their RESULTS.md stay (the scripts are in git history).
-- [x] M6 (Medium, #16792) Agent text in argv: toasts (title, request) and the
-  jump (title, workspace). Toasts go through `overherd-jump notify` (D-Bus
-  via PyGObject, Omarchy's own hints), text in the environment (readable
-  only by the user); the jump takes title and label from its environment.
-  Jump suite: `notify` against a stand-in notification server on a private
-  bus (hints as Omarchy's); widget suite: every helper run's arguments are
-  only subcommands and ids.
-- [x] M7 (Medium, #16930, #16929) Whole files read into the shell before a
-  size or type check. A file is read only when a folder model lists it (a
-  regular file: no FIFO, no folder) with 1 byte to a cap (measured: Qt's
-  model skips FIFOs, sees an in-place append and an atomic replace; a link
-  to a device shows size 0). Codex's growing index and models cache: capped
-  helper reads. Herdr's snapshot and session list: a 16 MB cap, failing
-  closed (#16116). Built as `src/FileGate.qml`: Qt lists no FIFO, but never
-  re-lists on a write in place, so the gate watches each listed file and
-  lists again on a write; readers read on its `settledFiles`; answers settle
-  for 250 ms (Qt rebuilds the rows when any file in the folder changes); a
-  new name's size counts only from a second listing (a file listed while
-  being written; a race the tests can't force); `expect()` after our own
-  save. Qt can't list a folder named with "%2F": Grok's session files go
-  through a capped `head`. `tests/filegate.test.sh` (FIFO, link to a
-  device, over the cap, created empty then written, grown in place, other
-  files saved in the folder) and widget checks (a 70 KB settings file, a
-  FIFO named like it).
-- [x] M8 (#16870) A Codex row is known by its window title alone: before a
-  Codex toast or a jump to it, the helper checks a `codex` process runs in
-  that window's terminal (decision time only, Cody), in the same helper
-  run. Jump suite (a copy of sleep named codex under a stand-in terminal).
-- Kept, explained in the submission: the usage updater on `auto` (the cited
-  precedents were about sending data to AI providers); Herdr's socket lines
-  uncapped (Herdr's own local API, rule 8).
-- Accepted: a window closed during a lookup can come back into the kept
-  answer until the next one; Herdr's shown tab isn't frozen with a decision's
-  view; `jump pid` doesn't recheck the process start time (a reused pid in
-  the seconds after an exit).
+- Round 1, a5e45c3 (W1-W2, M1-M8): no agent text in argv (toasts over
+  D-Bus by `overherd-jump notify`), `launchCommand` removed, prototype keys
+  (`Model.own`), `usageAgents` never like an option, `timeout -k` on every
+  helper, a Codex toast or jump only if a `codex` process runs in that
+  window, Herdr's output capped. Its file gate (`src/FileGate.qml`, a
+  folder listing before each read) went in round 2.
+- Round 2, 36e038c (X1-X7): every file through `bin/overherd-read`
+  (`BoundedRead.qml`, `TailRead.qml`; the settings save reads, applies,
+  writes once, reads back), "needs you" toasts generic by default
+  (`notifyRequests`, off), deadlines around whole pipelines, Herdr's socket
+  lines capped at 1 MB, jumps and toasts as bounded Processes, seen only
+  after a jump lands. `marketplace.md` in the omarchy-plugin skill has the
+  patterns (dotfiles 31af7a5).
 
-## Release review, round 2 (2026-12-06/08): the reviewer's newest rules
-
-Transom's session found the reviewer arguing against FileGate's shape; a
-fresh "predict the reviewer" agent over their comments to 2026-12-07
-confirmed it and found more (precedents checked by hand). Cody's calls
-(2026-12-08): all of the below.
-
-- [x] X1 (Medium, #16912, #16472, #15104) FileGate checks a listing, then
-  reads the file unbounded. Replace with bounded helper reads
-  (`bin/overherd-read`: a regular-file check, a non-blocking capped read,
-  per-file and total caps, the bytes read are what's parsed), one run at a
-  time per source, batched (Claude's session files, usage records), a
-  failed read keeping the last good result. The settings save becomes
-  asynchronous: read, apply the queued changes, write once, read back.
-  FileGate goes. Also the manifest and `where`'s output (#17159 totals).
-  Built: `bin/overherd-read` (codes 0/3/4/5/6/7, `--tail`), `BoundedRead.qml`,
-  `TailRead.qml`; tests/read.test.sh, tests/static.test.sh (no FileView
-  loads a file), widget checks (a 70 KB settings file, a FIFO as it).
-- [x] X2 (Medium, #15528, #17307) A "needs you" toast shows the request
-  (the command an agent wants to run) by default, kept in Omarchy's
-  history. Toasts say the kind of wait; a setting, "Show what agents ask in
-  notifications" (off), brings the text back. The panel keeps showing it.
-  Built (`notifyRequests`); node and widget checks.
-- [x] X3 (Medium, #16241) The deadline inside the Herdr pipelines: move
-  `timeout` outside (`timeout ... bash -c 'cmd | head -c'`), Grok's read
-  loop under one deadline, helper output used only on success.
-- [x] X4 (Medium, #16425) Herdr's socket lines reach SplitParser uncapped:
-  cap the line length (over it: drop the connection, back off).
-- [x] X5 (Medium, #17219, #16241) The detached jump and notify runs have no
-  deadline or limit: a Process each under `timeout -k`, one at a time
-  (jumps coalesce to the latest, toasts queue with a cap).
-- [x] X6 (lows) Settings read back after a save (#15104); an agent marked
-  seen only after its jump succeeds (#17056); a failed read keeps the last
-  good state, not "gone" (#16243). Not done (Cody, 2026-12-08): a short id
-  in the toast click instead of the agent key. It lived only in memory, so a
-  toast in Omarchy's history stopped jumping after any reload; the key is
-  ids only (a Herdr session name at most).
-- [x] X7 `marketplace.md` (omarchy-plugin skill) gets the new patterns
-  (dotfiles 31af7a5); go-public's publish step turns on GitHub private
-  vulnerability reporting (#17312): do it when Overherd goes public.
-- [ ] X8 Re-measure the cost (the rig and live): Claude's session files are
-  now read by a short process per change (a few per agent turn). Update
-  README Resources.
-- [ ] X9 Re-shoot the toast (and the GIF's toast frame): the default toast
-  no longer shows the request.
+To explain in the submission's notes: the usage updater on `auto` (the
+cited precedents were about sending data to AI providers); Claude's
+sessions folder and the usage folder listed by Qt's folder model (names
+only; at most 200 / 64 files, read through the bounded read); a toast's
+click carries the agent key (ids only, a Herdr session name at most).
 
 ## Decisions (don't reopen)
 
@@ -159,7 +80,9 @@ confirmed it and found more (precedents checked by hand). Cody's calls
   `bindings.lua` line). It never writes keybindings.
 - **Lean (Cody, 2026-12-04):** no quiet-in-Herdr toggle (README: turn off
   Herdr's pop-ups); no "inside Herdr by process" (README: install Herdr's
-  Claude integration); no Codex ownership check. The window lookup
+  Claude integration). (A Codex ownership check, dropped here, came back
+  in the release review for the marketplace, at decision time only: M8.)
+  The window lookup
   (`overherd-jump where`) runs only when a decision needs it, never on
   window events, focus changes or a timer, with one exception Cody
   approved: a window opening while a Herdr agent is marked finished and its
@@ -173,7 +96,10 @@ confirmed it and found more (precedents checked by hand). Cody's calls
   by background jobs finishes again and again); needs-you toasts always go
   out, except one per Codex row until seen (any window can pose as Codex).
   Not transient: they wait in Omarchy's history for a user away from the
-  machine; a stale click only focuses something.
+  machine; a stale click only focuses something. A "needs you" toast says
+  the kind of wait, not the request, unless `notifyRequests` is on. A
+  click carries the agent key, not an in-memory short id (Cody,
+  2026-12-08): a toast in the history must still jump after a reload.
 - **Background cost:** transcripts are read for row details only while a
   panel is open (on opening, then per state change), never on a timer;
   never add file-reading timers. "Read agent transcripts" is the one off
@@ -206,7 +132,10 @@ Rare or by design; a review that finds one again needs a new reason.
 - The window-open lookup looks only at marked agents, not told-only ones (a
   told-only Herdr agent with Herdr closed would make every window opened
   meanwhile run a lookup).
-- A jump that lands nowhere still counts as seen.
+- A window closed during a lookup can come back into the kept answer until
+  the next one; Herdr's shown tab isn't frozen with a decision's view.
+- `jump pid` doesn't recheck the process start time (a reused pid in the
+  seconds after an exit).
 - A toast from before a Herdr restart can name a new agent with the same
   pane id.
 - Without Herdr's Claude integration every Herdr Claude shows twice.

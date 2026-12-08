@@ -9,18 +9,20 @@ palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-05)
+## Status (2026-12-08)
 
 Built and in daily use on the maintainer's bar since 2026-12-02; idle cost
 measured (docs/PLAN.md, Measured cost). Strict review done in five rounds,
 the last with no critical or high (each round's commit lists its findings),
-then a release review against the marketplace reviewer's December rules
-(docs/PLAN.md: no agent text in argv, files read only once size and type
-are known, no command from the settings file); mutation set 129. "Seen" is
-one rule (`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the
-window facts. Cody, on the build before the release review (2026-12-05):
-"excellent". Next: his live check of the release build, then go-public
-stage 4 (publish).
+then two release-review rounds against the marketplace reviewer's December
+rules (a5e45c3, 36e038c: no agent text in argv, every file through a
+bounded read, generic toasts by default, deadlines around whole pipelines,
+no command from the settings file); mutation set 136. "Seen" is one rule
+(`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the window
+facts. Cody, on the build before the release review (2026-12-05):
+"excellent". Next: deploy round 2 for his live check, re-shoot the toast
+and re-measure the cost (docs/PLAN.md, Open), then go-public stage 4
+(publish).
 
 ## What Overherd is
 
@@ -323,14 +325,15 @@ Omarchy facts behind each answer.
   goes quiet (at most every 2 s while it keeps changing): `Model.grokState`.
   Title from `summary.json`, the request from `updates.jsonl`, details from
   `summary.json` / `prompt_context.json` / `signals.json` (exact %), all
-  behind `readTranscripts`, read by one capped `head` (`readCommand`: Qt
-  can't list Grok's session folders, named with "%2F"). A Grok Herdr also
+  behind `readTranscripts`, read through `BoundedRead` (256 KB each) and
+  `TailRead`, watched by name (Qt can't list Grok's session folders, named
+  with "%2F"). A Grok Herdr also
   reports (same session id) is Herdr's row.
 - **`CodexWindows`**: Codex keeps no registry of open sessions, so a window
   whose title is Codex's (`Model.codexTitle`: spinner = working, "Action
   Required" = blocked, a known thread name = idle) is a Codex row; thread
-  names from the last 1 MB of `session_index.jsonl` (a capped `tail`, at
-  start and on its change); jump = focus that window (`overherd-jump
+  names from the last 1 MB of `session_index.jsonl` (`TailRead`, at start
+  and on its change); jump = focus that window (`overherd-jump
   window`), and a toast for it is sent, only if a `codex` process runs in
   that window's terminal (`codex_owns`: the title alone can be set by any
   program; checked in the same helper run, at decision time only). Details
