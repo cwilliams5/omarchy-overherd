@@ -389,7 +389,7 @@ Panel {
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
             SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
             SettingToggle {
-              key: "notifyRequests"; label: "Show what agents ask in notifications"
+              key: "notifyRequests"; label: "With what the agent asks"
               description: "The command or question itself. Notifications stay in Omarchy's history; off, they say only what kind of wait it is"
             }
             Text {

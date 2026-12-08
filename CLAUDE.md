@@ -192,8 +192,8 @@ Omarchy facts behind each answer.
    `overherd-jump notify` (D-Bus, Omarchy's own hints), never
    `omarchy-notification-send`, which passes the text on to `busctl` as
    arguments. A "needs you" toast says the kind of wait and where the agent
-   runs; the request itself only with "Show what agents ask in
-   notifications" (`notifyRequests`, off), since toasts stay in Omarchy's
+   runs; the request itself only with the notifications' "With what the
+   agent asks" (`notifyRequests`, off), since toasts stay in Omarchy's
    history (#15528, #17307). Jumps and toasts run as Processes under
    `timeout -k`, one at a time (jumps: the latest wins; toasts: a queue of
    20), never detached (#17219); a jump counts as seen only once the helper

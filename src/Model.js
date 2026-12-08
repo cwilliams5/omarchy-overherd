@@ -662,7 +662,7 @@ function rowText(a, opts) {
 // A notification's text. Notifications stay in Omarchy's history, so a
 // "needs you" one says the kind of wait and where the agent runs, not what
 // it asks (a command can hold a secret): the request itself only with
-// opts.notifyRequests (the "Show what agents ask in notifications" setting,
+// opts.notifyRequests (the notifications' "With what the agent asks" setting,
 // off by default; the marketplace's reviewer, #15528, #17307).
 function notifyText(a, kind, opts) {
   var o = opts || {}

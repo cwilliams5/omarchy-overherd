@@ -29,10 +29,6 @@ yet. Next: the open items, then go-public stage 4.
   Measured cost; README Resources updated, uncommitted with the README).
   Live left: deploy, then `tests/live-sample.py <shell pid> 600` during
   normal work, then README Resources' live line.
-- [ ] X9 Re-shoot `media/toast.png` and the GIF's toast frame
-  (`media/make/shoot.sh stills`, `shoot.sh gif`, `compose.sh`): the default
-  toast no longer shows the request. The README's alt text for the toast
-  too.
 - [ ] Publish (go-public stage 4, each step on Cody's go): privacy scan
   last, public repo, private vulnerability reporting on (#17312), release
   v1.0.0, install test from the public URL, marketplace scan, submit; then
