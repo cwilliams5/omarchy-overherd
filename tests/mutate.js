@@ -39,7 +39,8 @@ const SUITES = {
   herdr: ["bash", ["tests/herdr-session.test.sh"]],
   claude: ["bash", ["tests/claude-sessions.test.sh"]],
   grok: ["bash", ["tests/grok-sessions.test.sh"]],
-  filegate: ["bash", ["tests/filegate.test.sh"]],
+  read: ["bash", ["tests/read.test.sh"]],
+  static: ["bash", ["tests/static.test.sh"]],
   widget: ["bash", ["tests/widget.test.sh"]],
 }
 const mutants = JSON.parse(fs.readFileSync(path.join(__dirname, "mutations.json"), "utf8"))
@@ -75,7 +76,7 @@ function parses(file) {
 }
 
 // Runs the named suites in dir: { passed, failures: [names of failed checks] }.
-const ORDER = ["model", "settings", "jump", "filegate", "grok", "claude", "herdr", "widget"]
+const ORDER = ["static", "model", "settings", "read", "jump", "grok", "claude", "herdr", "widget"]
 function runSuites(dir, names, every) {
   const failures = []
   const sorted = names.slice().sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))

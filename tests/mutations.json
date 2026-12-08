@@ -135,8 +135,8 @@
   {
     "name": "save-over-broken-file",
     "file": "src/Service.qml",
-    "find": "    if (settingsError !== \"\") return false\n    if (settingsState !== \"ok\"",
-    "replace": "    if (settingsState !== \"ok\"",
+    "find": "    if (settingsError !== \"\") return false\n    var next = Settings.withChange(settings, key, value)",
+    "replace": "    var next = Settings.withChange(settings, key, value)",
     "why": "a click saves over a settings file that couldn't be read",
     "suites": [
       "widget"
@@ -674,8 +674,8 @@
   {
     "name": "t24-save-race",
     "file": "src/Service.qml",
-    "find": "    blockWrites: true                       // written before the next save re-reads the file\n",
-    "replace": "",
+    "find": "    saveQueue = saveQueue.concat([[key, value]])",
+    "replace": "    saveQueue = [[key, value]]",
     "why": "two settings saved in one go lose the first (T24)",
     "suites": [
       "widget"
@@ -864,8 +864,8 @@
   {
     "name": "u5-saver-not-reset",
     "file": "src/Service.qml",
-    "find": "    saver.path = \"\"\n    saver.path = root.settingsPath\n    saveError = \"\"",
-    "replace": "    saveError = \"\"",
+    "find": "    saver.path = \"\"\n    saver.path = root.settingsPath\n    saver.setText(writing)",
+    "replace": "    saver.setText(writing)",
     "why": "a click writes nothing when its text equals the saver's last write: after a failed write (S9) or an outside edit (U5)",
     "suites": [
       "widget"
@@ -1242,44 +1242,14 @@
     "why": "the launched Herdr terminal inherits the helper's agent text (M6)"
   },
   {
-    "name": "m7-gate-no-cap",
-    "file": "src/FileGate.qml",
-    "suites": [
-      "filegate"
-    ],
-    "find": "    return s > cap ? \"large\" : \"ok\"",
-    "replace": "    return \"ok\"",
-    "why": "a file over the cap is read into the shell (M7)"
-  },
-  {
-    "name": "m7-gate-unsettled",
-    "file": "src/FileGate.qml",
-    "suites": [
-      "filegate"
-    ],
-    "find": "    var s = Model.own(settled, name)",
-    "replace": "    var s = Model.own(sizes, name)",
-    "why": "other programs' files saved in the folder make a read file look gone for a moment (M7)"
-  },
-  {
-    "name": "m7-gate-no-relist",
-    "file": "src/FileGate.qml",
-    "suites": [
-      "filegate"
-    ],
-    "find": "        onFileChanged: gate.written(fileName)",
-    "replace": "        onFileChanged: {}",
-    "why": "a file written in place keeps its stale listed size: grown past the cap, still read (M7)"
-  },
-  {
     "name": "m7-settings-cap-ignored",
     "file": "src/Service.qml",
     "suites": [
       "widget"
     ],
-    "find": "    else if (settingsState === \"large\") applySettingsProblem(",
-    "replace": "    else if (false) applySettingsProblem(",
-    "why": "a settings file over the cap is silently ignored, not reported (M7)"
+    "find": "    var text = r.code === 0 ? r.text : (r.code === 3 ? null : undefined)",
+    "replace": "    var text = r.code === 0 ? r.text : null",
+    "why": "a settings file that can't be read (too big, a FIFO) is taken as no file, not reported (X1, #16243)"
   },
   {
     "name": "m8-window-unchecked",
@@ -1300,5 +1270,106 @@
     "find": "        if cls is None or not codex_owns(codex, cls):",
     "replace": "        if cls is None:",
     "why": "a toast goes out for any window titled like Codex (M8)"
+  },
+  {
+    "name": "x1-read-no-regular-check",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read"
+    ],
+    "find": "  elif [[ ! -f $f ]]; then code=4\n",
+    "replace": "",
+    "why": "a FIFO or device is read (X1)"
+  },
+  {
+    "name": "x1-read-no-cap",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read"
+    ],
+    "find": "    elif (( ${#x} > cap )); then code=5 x=\"\"\n",
+    "replace": "",
+    "why": "a file over the cap is handed to the shell (X1)"
+  },
+  {
+    "name": "x1-read-no-total",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read"
+    ],
+    "find": "    elif (( used + ${#x} > total )); then code=7 x=\"\" over=1\n",
+    "replace": "",
+    "why": "a batch past its total is read whole (X1, #17159)"
+  },
+  {
+    "name": "x1-settings-no-readback",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    onSaved: if (root.saveStage === \"verify\") root.readSettings()          // read it back",
+    "replace": "    onSaved: {}",
+    "why": "a save is never read back: the next stays queued for good (X1, #15104)"
+  },
+  {
+    "name": "x1-settings-queue-lost",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    saveQueue.forEach(function(c) { var n = Settings.withChange(next, c[0], c[1]); if (n) next = n })",
+    "replace": "",
+    "why": "the clicked changes aren't applied to what was read: the file keeps the old values (X1)"
+  },
+  {
+    "name": "x2-request-in-default-toast",
+    "file": "src/Model.js",
+    "suites": [
+      "model",
+      "widget"
+    ],
+    "find": "    if (o.notifyRequests === true && a && a.request) return",
+    "replace": "    if (a && a.request) return",
+    "why": "a default toast shows what an agent asks (X2, #15528)"
+  },
+  {
+    "name": "x3-deadline-inside",
+    "file": "src/HerdrSession.qml",
+    "suites": [
+      "static"
+    ],
+    "find": "command: [\"timeout\", \"-k\", \"2\", \"5\", \"bash\", \"-c\", \"set -o pipefail; herdr api snapshot | head -c \"",
+    "replace": "command: [\"bash\", \"-c\", \"set -o pipefail; timeout -k 2 5 herdr api snapshot | head -c \"",
+    "why": "the snapshot's deadline inside its pipeline (X3, #16241)"
+  },
+  {
+    "name": "x4-no-line-cap",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "    if (line.length > limit) return { lines: lines, rest: \"\", overflow: true }\n",
+    "replace": "",
+    "why": "a socket line past the cap is kept (X4, #16425)"
+  },
+  {
+    "name": "x5-detached",
+    "file": "src/Service.qml",
+    "suites": [
+      "static"
+    ],
+    "find": "  Process { id: toastProc; onExited: Qt.callLater(root.nextToast) }",
+    "replace": "  Process { id: toastProc; onExited: Qt.callLater(root.nextToast); Component.onCompleted: Quickshell.execDetached([\"true\"]) }",
+    "why": "a helper run detached again (X5, #17219)"
+  },
+  {
+    "name": "x6-seen-before-success",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      Qt.callLater(function() { if (code === 0) root.seen(k); root.nextJump() })",
+    "replace": "      Qt.callLater(function() { root.seen(k); root.nextJump() })",
+    "why": "a jump that didn't land still counts as seen (X6, #17056)"
   }
 ]

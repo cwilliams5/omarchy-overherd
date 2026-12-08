@@ -20,6 +20,7 @@ import "Model.js" as Model
 // runs (their details only: Herdr reports their state).
 Item {
   id: root
+  property string readHelper: ""            // bin/overherd-read (the service sets it)
   visible: false
 
   required property string grokDir           // e.g. /home/u/.grok; "" = off
@@ -45,19 +46,18 @@ Item {
     for (var i = 0; i < live.count; i++) { var d = live.objectAt(i); if (d) d.stat.reload() }
   }
 
-  // Grok's small JSON files in a session's folder (its title; with details,
-  // model, effort and context too), read through a capped `head`: each at
-  // most 256 KB, used only if it fits (a FIFO only holds up the helper until
-  // its timeout, never the shell). Qt can't list a folder named with "%2F",
-  // which Grok's are, so FileGate can't vouch for them before a read.
+  // Grok's small JSON files (its registry; a session's title, and with
+  // details its model, effort and context) are read only through a bounded
+  // read (BoundedRead, 256 KB each), the files watched without being read.
   readonly property int jsonCap: 262144
-  function readCommand(dir, details) {
-    var names = details ? ["summary.json", "prompt_context.json", "signals.json"] : ["summary.json"]
-    return ["sh", "-c", 'for f in "$@"; do timeout -k 2 5 head -c ' + (jsonCap + 1) + ' -- "$f" 2>/dev/null; printf "\\0"; done', "sh"]
-      .concat(names.map(function(n) { return dir + "/" + n }))
+  function sessionFiles(dir, details) {
+    return (details ? ["summary.json", "prompt_context.json", "signals.json"] : ["summary.json"]).map(function(n) { return dir + "/" + n })
   }
-  function splitFiles(text) {
-    return String(text || "").split("\0").map(function(t) { return t.length <= jsonCap ? t : "" })
+  // A bounded read's results as texts ("" for a file not read), or null if
+  // the summary wasn't read (nothing to replace what's known).
+  function texts(results) {
+    if (!results.length || results[0].code !== 0) return null
+    return results.map(function(r) { return r.code === 0 ? r.text : "" })
   }
 
   function sessionDir(cwd, sid) {
@@ -66,21 +66,25 @@ Item {
   }
 
   property var active: []
-  // Every JSON file of Grok's is read only once its folder's listing shows a
-  // regular file of 1 byte to 256 KB (FileGate).
-  FileGate {
-    id: registryGate
-    dir: root.grokDir; names: ["active_sessions.json"]
-    onSettledFiles: function(changed) { if (changed.indexOf("active_sessions.json") >= 0 && registryFile.path !== "") registryFile.reload() }
-  }
-  readonly property bool registryOk: registryGate.ok("active_sessions.json")
-  onRegistryOkChanged: if (!registryOk) active = []
+  readonly property string registryPath: grokDir !== "" ? grokDir + "/active_sessions.json" : ""
   FileView {
-    id: registryFile
-    path: root.grokDir !== "" && root.registryOk ? root.grokDir + "/active_sessions.json" : ""    // read again on the gate's settledFiles
+    path: root.registryPath
+    preload: false
+    watchChanges: true
     printErrors: false
-    onLoaded: { var t = text(); root.active = t.length <= 262144 ? Model.grokActive(t) : [] }
-    onLoadFailed: function(err) { root.active = [] }
+    onFileChanged: registryReader.read([root.registryPath])
+    onPathChanged: if (path !== "") registryReader.read([root.registryPath]); else root.active = []
+    Component.onCompleted: if (root.registryPath !== "") registryReader.read([root.registryPath])
+  }
+  BoundedRead {
+    helper: root.readHelper
+    id: registryReader
+    cap: root.jsonCap
+    total: root.jsonCap
+    onDone: function(paths, results) {
+      if (results[0].code === 0) root.active = Model.grokActive(results[0].text)
+      else if (results[0].code === 3) root.active = []          // Grok not running (or never)
+    }
   }
 
   function collect() {
@@ -156,19 +160,19 @@ Item {
         if (tail.running) { quiet.restart(); return }
         quiet.stop(); busy.stop()
         if (!alive || dir === "") return
-        tail.command = ["timeout", "-k", "2", "5", "tail", "-c", String(root.eventsTail), "--", dir + "/events.jsonl"]
-        tail.running = true
+        tail.read(dir + "/events.jsonl", root.eventsTail)
       }
-      property Process tail: Process {
-        stdout: StdioCollector { onStreamFinished: { var st = Model.grokState(text); if (st !== "") s.status = st } }
+      property TailRead tail: TailRead {
+        helper: root.readHelper
+        onDone: function(text) { var st = Model.grokState(text); if (st !== "") s.status = st }
       }
       function readRequest() {
         if (!root.readTranscripts || !root.readRequests || dir === "" || upd.running) return
-        upd.command = ["timeout", "-k", "2", "5", "tail", "-c", String(root.updatesTail), "--", dir + "/updates.jsonl"]
-        upd.running = true
+        upd.read(dir + "/updates.jsonl", root.updatesTail)
       }
-      property Process upd: Process {
-        stdout: StdioCollector { onStreamFinished: if (s.status === "blocked" && root.readTranscripts) s.request = Model.grokRequest(text) }
+      property TailRead upd: TailRead {
+        helper: root.readHelper
+        onDone: function(text) { if (s.status === "blocked" && root.readTranscripts) s.request = Model.grokRequest(text) }
       }
       // summary.json is rewritten at each turn's end: watched (never loaded
       // here) while titles may be read, and read through readFiles.
@@ -182,24 +186,24 @@ Item {
       }
       readonly property bool wantDetails: root.detailsWanted && root.readTranscripts
       onWantDetailsChanged: if (wantDetails) readFiles()
-      property Process files: Process {
-        property bool again: false
-        stdout: StdioCollector { onStreamFinished: s.takeFiles(text) }
-        onExited: if (again) { again = false; Qt.callLater(s.readFiles) }
+      property BoundedRead files: BoundedRead {
+        helper: root.readHelper
+        cap: root.jsonCap
+        total: 3 * root.jsonCap
+        onDone: function(paths, results) { s.takeFiles(results) }
       }
       function readFiles() {
         if (!root.readTranscripts || dir === "") return
-        if (files.running) { files.again = true; return }
-        files.command = root.readCommand(dir, wantDetails)
-        files.running = true
+        files.read(root.sessionFiles(dir, wantDetails))
       }
-      function takeFiles(text) {
+      function takeFiles(results) {
         if (!root.readTranscripts) return
-        var f = root.splitFiles(text)
+        var f = root.texts(results)
+        if (!f) return                      // not read: what's known stands
         title = Model.grokTitle(f[0])
         if (wantDetails && f.length >= 3) root.setDetails(sid, Model.grokDetails(f[0], f[1], f[2]))
       }
-      Component.onCompleted: collectSoon.restart()
+      Component.onCompleted: { collectSoon.restart(); readFiles() }
     }
   }
 
@@ -214,16 +218,16 @@ Item {
       id: h
       required property var modelData
       readonly property string dir: root.sessionDir(modelData.cwd, modelData.sessionId)
-      property Process files: Process {
-        command: root.readCommand(h.dir, true)
-        running: true
-        stdout: StdioCollector {
-          onStreamFinished: {
-            var f = root.splitFiles(text)
-            if (f.length >= 3 && root.readTranscripts) root.setDetails(h.modelData.sessionId, Model.grokDetails(f[0], f[1], f[2]))
-          }
+      property BoundedRead files: BoundedRead {
+        helper: root.readHelper
+        cap: root.jsonCap
+        total: 3 * root.jsonCap
+        onDone: function(paths, results) {
+          var f = root.texts(results)
+          if (f && f.length >= 3 && root.readTranscripts) root.setDetails(h.modelData.sessionId, Model.grokDetails(f[0], f[1], f[2]))
         }
       }
+      Component.onCompleted: files.read(root.sessionFiles(h.dir, true))
     }
   }
 }

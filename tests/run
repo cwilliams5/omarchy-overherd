@@ -5,7 +5,8 @@
 cd "$(dirname "$0")/.."
 fails=0
 for t in tests/model.test.js tests/settings.test.js; do node "$t" || fails=$((fails + 1)); done
-for t in tests/jump.test.sh tests/filegate.test.sh tests/herdr-session.test.sh tests/claude-sessions.test.sh tests/grok-sessions.test.sh tests/widget.test.sh; do
+bash tests/static.test.sh | grep -E "^(FAIL|static:)" ; [ "${PIPESTATUS[0]}" = 0 ] || fails=$((fails + 1))
+for t in tests/jump.test.sh tests/read.test.sh tests/herdr-session.test.sh tests/claude-sessions.test.sh tests/grok-sessions.test.sh tests/widget.test.sh; do
   timeout 480 "$t" | grep -E '^(FAIL|kept:|[a-z-]+: [0-9]+ failed)' ; [ "${PIPESTATUS[0]}" = 0 ] || fails=$((fails + 1))
 done
 echo "all suites: $fails failed"

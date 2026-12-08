@@ -93,6 +93,40 @@ of the below.
   view; `jump pid` doesn't recheck the process start time (a reused pid in
   the seconds after an exit).
 
+## Release review, round 2 (2026-12-06/08): the reviewer's newest rules
+
+Transom's session found the reviewer arguing against FileGate's shape; a
+fresh "predict the reviewer" agent over their comments to 2026-12-07
+confirmed it and found more (precedents checked by hand). Cody's calls
+(2026-12-08): all of the below.
+
+- [ ] X1 (Medium, #16912, #16472, #15104) FileGate checks a listing, then
+  reads the file unbounded. Replace with bounded helper reads
+  (`bin/overherd-read`: a regular-file check, a non-blocking capped read,
+  per-file and total caps, the bytes read are what's parsed), one run at a
+  time per source, batched (Claude's session files, usage records), a
+  failed read keeping the last good result. The settings save becomes
+  asynchronous: read, apply the queued changes, write once, read back.
+  FileGate goes. Also the manifest and `where`'s output (#17159 totals).
+- [ ] X2 (Medium, #15528, #17307) A "needs you" toast shows the request
+  (the command an agent wants to run) by default, kept in Omarchy's
+  history. Toasts say the kind of wait; a setting, "Show what agents ask in
+  notifications" (off), brings the text back. The panel keeps showing it.
+- [ ] X3 (Medium, #16241) The deadline inside the Herdr pipelines: move
+  `timeout` outside (`timeout ... bash -c 'cmd | head -c'`), Grok's read
+  loop under one deadline, helper output used only on success.
+- [ ] X4 (Medium, #16425) Herdr's socket lines reach SplitParser uncapped:
+  cap the line length (over it: drop the connection, back off).
+- [ ] X5 (Medium, #17219, #16241) The detached jump and notify runs have no
+  deadline or limit: a Process each under `timeout -k`, one at a time
+  (jumps coalesce to the latest, toasts queue with a cap).
+- [ ] X6 (lows) Settings read back after a save (#15104); an agent marked
+  seen only after its jump succeeds (#17056); a failed read keeps the last
+  good state, not "gone" (#16243); the toast click carries a short id, not
+  the agent key with a Herdr session name.
+- [ ] X7 `marketplace.md` (omarchy-plugin skill) gets the new patterns;
+  GitHub private vulnerability reporting at publish (#17312).
+
 ## Decisions (don't reopen)
 
 - **Build our own** rather than adopt or fork (the agent-status review of

@@ -6,6 +6,7 @@ import Quickshell.Io
 
 ShellRoot {
   ClaudeSessions {
+    readHelper: Quickshell.env("OVERHERD_TEST_READ") || ""   // (a relative URL out of the config folder resolves to nothing)
     id: c
     claudeDir: Quickshell.env("OVERHERD_TEST_CLAUDE") || ""
     onSessionsUpdated: console.log("STATE " + JSON.stringify({

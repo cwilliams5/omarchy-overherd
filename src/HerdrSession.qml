@@ -68,8 +68,19 @@ Item {
     id: life
     path: root.socketPath
     connected: false
+    // Read raw, split into capped lines here (Model.splitLines): a line past
+    // the cap drops the connection (reconnected with backoff).
+    property string rest: ""
     parser: SplitParser {
-      onRead: function(data) {
+      splitMarker: ""
+      onRead: function(chunk) {
+        var r = Model.splitLines(life.rest, chunk)
+        life.rest = r.rest
+        r.lines.forEach(life.handle)
+        if (r.overflow) Qt.callLater(function() { life.connected = false })
+      }
+    }
+    function handle(data) {
         var m = null
         try { m = JSON.parse(data) } catch (e) { return }
         if (!m) return
@@ -78,9 +89,9 @@ Item {
         var tab = Model.focusEvent(m)
         if (tab !== null) { root.setShownTab(tab); return }
         if (Model.needsSnapshot(m.event)) snapDebounce.restart()
-      }
     }
     onConnectedChanged: {
+      rest = ""                             // a new connection starts on a new line
       if (connected) {
         lifeBackoff.up()
         write(JSON.stringify({ id: "life", method: "events.subscribe", params: { subscriptions: Model.lifeSubscriptions() } }) + "\n")
@@ -144,7 +155,8 @@ Item {
     id: snapProc
     // Capped at 16 MB (a full snapshot is ~40 KB with 15 agents): past it the
     // pipe breaks and the run fails, rather than half a snapshot being read.
-    command: ["bash", "-c", "set -o pipefail; timeout -k 2 5 herdr api snapshot | head -c " + (root.maxSnapshot + 1)]
+    // The deadline covers the whole pipeline, its reader too (#16241).
+    command: ["timeout", "-k", "2", "5", "bash", "-c", "set -o pipefail; herdr api snapshot | head -c " + (root.maxSnapshot + 1)]
     environment: ({ HERDR_SOCKET_PATH: root.socketPath, HERDR_SESSION: null, HERDR_PANE_ID: null })
     property bool ok: false
     stdout: StdioCollector {
@@ -233,8 +245,17 @@ Item {
     id: status
     path: root.socketPath
     connected: false
+    property string rest: ""
     parser: SplitParser {
-      onRead: function(data) {
+      splitMarker: ""
+      onRead: function(chunk) {
+        var r = Model.splitLines(status.rest, chunk)
+        status.rest = r.rest
+        r.lines.forEach(status.handle)
+        if (r.overflow) Qt.callLater(function() { status.connected = false })
+      }
+    }
+    function handle(data) {
         var m = null
         try { m = JSON.parse(data) } catch (e) { return }
         if (!m) return
@@ -245,9 +266,9 @@ Item {
         if (m.id === "agents" && m.result && m.result.type === "subscription_started") { snapDebounce.restart(); return }
         var ev = Model.statusEvent(m)
         if (ev) root.applyStatus(ev)
-      }
     }
     onConnectedChanged: {
+      rest = ""                             // a new connection starts on a new line
       if (connected) {
         agentsBackoff.up()
         root.rejected = false

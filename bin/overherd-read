@@ -1,0 +1,49 @@
+#!/bin/bash
+# Overherd's bounded file read: the only way a file reaches the shell.
+#
+#   overherd-read <cap> <total> <file>...      (at most 256 files)
+#   overherd-read --tail <bytes> <file>        the last <bytes> of one file
+#
+# For each file, in order, prints "<code>\0<bytes>\0":
+#   0  read: <bytes> is the whole file (at most <cap> bytes)
+#   3  missing        4  not a regular file (a FIFO, socket, device, folder,
+#   5  over <cap>        or a link to one)
+#   6  unreadable     7  not read: the batch passed <total> bytes
+# <bytes> is empty unless the code is 0. What the shell parses is exactly
+# what was read here, under these limits (the marketplace's rule: a size
+# check before an unbounded read is not a bound, #15104, #16472). Opened
+# non-blocking: a FIFO swapped in after the check can't hold the batch up.
+# --tail prints the end of a regular file (a transcript, an event log) and
+# exits 0, or prints nothing and exits 3 (missing) or 4 (not a regular file).
+# The caller runs it under `timeout -k` and uses the output only on exit 0.
+set -u
+export LC_ALL=C
+if [[ ${1:-} == --tail ]]; then
+  n=${2:-}; f=${3:-}
+  [[ $n =~ ^[0-9]{1,9}$ && $# == 3 ]] || { echo "usage: overherd-read --tail <bytes> <file>" >&2; exit 2; }
+  [[ -e $f ]] || exit 3
+  [[ -f $f ]] || exit 4
+  exec tail -c "$n" -- "$f"
+fi
+cap=${1:-}; total=${2:-}
+[[ $cap =~ ^[0-9]{1,9}$ && $total =~ ^[0-9]{1,10}$ ]] || { echo "usage: overherd-read <cap> <total> <file>..." >&2; exit 2; }
+shift 2
+(( $# <= 256 )) || { echo "overherd-read: at most 256 files" >&2; exit 2; }
+used=0 over=0
+for f in "$@"; do
+  code=0 x=""
+  if (( over )); then code=7
+  elif [[ ! -e $f ]]; then code=3
+  elif [[ ! -f $f ]]; then code=4
+  elif ! x=$(dd if="$f" bs=$((cap + 1)) count=1 iflag=nonblock,fullblock status=none 2>/dev/null && printf x); then code=6 x=""
+  else
+    x=${x%x}
+    if [[ ! -f $f ]]; then code=4 x=""                 # replaced while being read
+    elif (( ${#x} > cap )); then code=5 x=""
+    elif (( used + ${#x} > total )); then code=7 x="" over=1
+    else used=$((used + ${#x}))
+    fi
+  fi
+  printf '%s\0%s\0' "$code" "$x"
+done
+exit 0

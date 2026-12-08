@@ -9,10 +9,10 @@ source "$ROOT/tests/sealed.sh"            # read the real bus before anything ch
 D=$(mktemp -d -t ovh-gs.XXXXXX)
 GD=$D/grok; mkdir -p "$GD" "$D/cfg"
 SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.cache"
-cp "$ROOT/src/GrokSessions.qml" "$ROOT/src/FileGate.qml" "$ROOT/src/Model.js" "$ROOT/tests/grok/shell.qml" "$D/cfg/"
+cp "$ROOT/src/GrokSessions.qml" "$ROOT/src/BoundedRead.qml" "$ROOT/src/TailRead.qml" "$ROOT/src/Model.js" "$ROOT/tests/grok/shell.qml" "$D/cfg/"
 LOG=$D/qs.log
 TAILS=$D/tails.txt; : > "$TAILS"
-mkdir -p "$D/bin"
+mkdir -p "$D/bin"; cp "$ROOT/bin/overherd-read" "$D/bin/"   # BoundedRead and TailRead find it at ../bin
 printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"; chmod +x "$D/bin/tail"
 FAILS=0 PIDS=() QPID=""
 cleanup() {
@@ -61,7 +61,7 @@ echo '{"system_prompt_label":"Grok 4.7"}' > "$SDIR/prompt_context.json"
 echo '{"contextTokensUsed":20203,"contextWindowTokens":256000}' > "$SDIR/signals.json"
 registry "$A" "$(pstart $A)" "$SID" "$B" 999999999 01a23eca-0000-7000-8000-000000000000   # B: wrong start time (stale)
 
-"${QENV[@]}" OVERHERD_TEST_GROK="$GD" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+"${QENV[@]}" OVERHERD_TEST_GROK="$GD" OVERHERD_TEST_READ="$D/bin/overherd-read" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 expect 10 "a live Grok session appears, idle, with its title; a stale entry doesn't" "ss == ['$A=idle'] and ti == ['Create hello.txt via touch command']"
 

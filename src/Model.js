@@ -44,6 +44,26 @@ function clean(s, max) {
 
 // ------------------------------------------------------------ Herdr events
 
+// Lines from Herdr's socket, read raw and split here so no line grows past
+// `cap` (the marketplace's rule: a line splitter buffers a whole line before
+// anything can limit it, #16425). `rest` is what's left of the last chunk.
+// Returns { lines, rest, overflow }: past the cap, overflow (drop the
+// connection; it's reconnected with backoff).
+var MAX_LINE = 1048576
+function splitLines(rest, chunk, cap) {
+  var limit = cap || MAX_LINE
+  var buf = String(rest || "") + String(chunk || "")
+  var lines = [], i
+  while ((i = buf.indexOf("\n")) >= 0) {
+    var line = buf.slice(0, i)
+    buf = buf.slice(i + 1)
+    if (line.length > limit) return { lines: lines, rest: "", overflow: true }
+    if (line !== "") lines.push(line)
+  }
+  if (buf.length > limit) return { lines: lines, rest: "", overflow: true }
+  return { lines: lines, rest: buf, overflow: false }
+}
+
 // Herdr pushes lifecycle events with underscores ("tab_created",
 // "pane_agent_detected") but status changes dotted
 // ("pane.agent_status_changed"). One form for matching.
@@ -639,12 +659,20 @@ function rowText(a, opts) {
 }
 
 // A notification's headline and text for an agent newly blocked or done.
+// A notification's text. Notifications stay in Omarchy's history, so a
+// "needs you" one says the kind of wait and where the agent runs, not what
+// it asks (a command can hold a secret): the request itself only with
+// opts.notifyRequests (the "Show what agents ask in notifications" setting,
+// off by default; the marketplace's reviewer, #15528, #17307).
 function notifyText(a, kind, opts) {
   var o = opts || {}
   var r = rowText(a, o)
   var other = usesTitle(a, o) ? placeName(a, o.home) : (o.details || cap(a && a.agent))
-  if (kind === "blocked")
-    return { head: r.name + " needs you", body: (a && a.request) || (a && a.waitingFor ? cap(a.waitingFor) : "") || other }
+  if (kind === "blocked") {
+    if (o.notifyRequests === true && a && a.request) return { head: r.name + " needs you", body: a.request }
+    var wait = a && a.waitingFor ? cap(a.waitingFor) : "Waiting for you"
+    return { head: r.name + " needs you", body: other ? wait + " · " + other : wait }
+  }
   return { head: r.name + " finished", body: other }
 }
 

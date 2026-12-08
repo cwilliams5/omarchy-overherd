@@ -1,0 +1,74 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// Reads files the only way Overherd reads a file into the shell: through
+// bin/overherd-read (each a regular file of at most `cap` bytes, `total` in
+// all, opened non-blocking), under a deadline. One run at a time: files
+// asked for while a run is out are read in one more run after it. The
+// output is used only when the helper finished (exit 0); a failed or late
+// run reports `failed` and changes nothing, so callers keep what they last
+// read (a failed read is never "no file").
+//
+//   read(paths)                  ask for these files
+//   done(paths, results)         results[i] = { code, text } for paths[i]
+//                                (code 0 read, 3 missing, 4 not a regular
+//                                file, 5 over the cap, 6 unreadable, 7 past
+//                                the total; text only with 0)
+//   failed(paths)                the run timed out or broke
+Item {
+  id: br
+  visible: false
+
+  property int cap: 262144
+  property int total: 4194304
+  property int deadline: 3           // seconds
+  // bin/overherd-read's path, set by the owner (Qt.resolvedUrl gives a
+  // placeholder inside a component another file creates).
+  property string helper: ""
+  readonly property bool busy: proc.running
+
+  signal done(var paths, var results)
+  signal failed(var paths)
+
+  property var queued: []            // asked for while a run was out
+  property var out: []               // the run that's out
+
+  function read(paths) {
+    var list = (paths || []).filter(function(p) { return typeof p === "string" && p.charAt(0) === "/" })
+    if (!list.length) return
+    var q = queued.slice()
+    list.forEach(function(p) { if (q.indexOf(p) < 0) q.push(p) })
+    queued = q
+    if (!proc.running && helper !== "") next()
+  }
+  function next() {
+    if (proc.running || !queued.length || helper === "") return
+    out = queued.slice(0, 256)
+    queued = queued.slice(256)
+    proc.text = ""
+    proc.command = ["timeout", "-k", "1", String(deadline), helper, String(cap), String(total)].concat(out)
+    proc.running = true
+  }
+
+  Process {
+    id: proc
+    property string text: ""
+    stdout: StdioCollector { onStreamFinished: proc.text = text }
+    // The exit can be reported before the output has been read: judge it a
+    // tick later.
+    onExited: function(code, status) {
+      Qt.callLater(function() {
+        var paths = br.out
+        var parts = proc.text.split("\0")
+        if (code !== 0 || parts.length < paths.length * 2) br.failed(paths)
+        else {
+          var results = []
+          for (var i = 0; i < paths.length; i++) results.push({ code: Number(parts[2 * i]), text: Number(parts[2 * i]) === 0 ? parts[2 * i + 1] : "" })
+          br.done(paths, results)
+        }
+        br.next()
+      })
+    }
+  }
+}

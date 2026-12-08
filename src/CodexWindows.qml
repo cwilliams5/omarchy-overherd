@@ -19,6 +19,7 @@ import "Model.js" as Model
 // readTranscripts on.
 Item {
   id: root
+  property string readHelper: ""            // bin/overherd-read (the service sets it)
   visible: false
 
   required property string codexDir          // e.g. /home/u/.codex; "" = off
@@ -47,17 +48,19 @@ Item {
   onCodexDirChanged: readIndex()
   Component.onCompleted: readIndex()
   property bool indexAgain: false
+  property bool indexRead: false            // this run's tail came back
   function readIndex() {
     if (codexDir === "") { names = ({}); installed = false; return }
     if (indexProc.running) { indexAgain = true; return }
-    indexProc.command = ["timeout", "-k", "2", "5", "tail", "-c", "1048576", "--", codexDir + "/session_index.jsonl"]
-    indexProc.running = true
+    indexRead = false
+    indexProc.read(codexDir + "/session_index.jsonl", 1048576)
   }
-  Process {
+  TailRead {
+    helper: root.readHelper
     id: indexProc
-    stdout: StdioCollector { onStreamFinished: { root.names = Model.codexIndex(text); root.collectSoon() } }
-    onExited: function(code) {
-      root.installed = code === 0
+    onDone: function(text) { root.indexRead = true; root.installed = true; root.names = Model.codexIndex(text); root.collectSoon() }
+    onEnded: {
+      if (!root.indexRead) root.installed = false     // no index (Codex not installed): no windows watched
       root.collectSoon()
       if (root.indexAgain) { root.indexAgain = false; Qt.callLater(root.readIndex) }
     }
@@ -99,18 +102,17 @@ Item {
   }
   onReadTranscriptsChanged: if (!readTranscripts) { details = ({}); detailsUpdated() }
 
-  // Model names and default efforts, read only while some details are wanted.
-  // Read by a capped `head` (over 4 MB: not read), each time details start
-  // being wanted.
+  // Model names and default efforts, read only while some details are wanted,
+  // through a bounded read (4 MB), each time details start being wanted.
   property var catalog: ({})
   readonly property bool catalogWanted: wanted.length > 0 && codexDir !== ""
-  onCatalogWantedChanged: if (catalogWanted && !catalogProc.running) {
-    catalogProc.command = ["timeout", "-k", "2", "5", "head", "-c", "4194305", "--", codexDir + "/models_cache.json"]
-    catalogProc.running = true
-  }
-  Process {
-    id: catalogProc
-    stdout: StdioCollector { onStreamFinished: { root.catalog = Model.codexCatalog(text); root.rereadDetails() } }
+  onCatalogWantedChanged: if (catalogWanted) catalogReader.read([codexDir + "/models_cache.json"])
+  BoundedRead {
+    helper: root.readHelper
+    id: catalogReader
+    cap: 4194304
+    total: 4194304
+    onDone: function(paths, results) { if (results[0].code === 0) { root.catalog = Model.codexCatalog(results[0].text); root.rereadDetails() } }
   }
   function rereadDetails() { for (var i = 0; i < threads.count; i++) { var o = threads.objectAt(i); if (o) o.read() } }
 
@@ -141,11 +143,11 @@ Item {
       }
       function read() {
         if (day.status !== FolderListModel.Ready || day.count === 0 || proc.running) return
-        proc.command = ["timeout", "-k", "2", "5", "tail", "-c", "131072", "--", String(day.get(0, "filePath"))]
-        proc.running = true
+        proc.read(String(day.get(0, "filePath")), 131072)
       }
-      property Process proc: Process {
-        stdout: StdioCollector { onStreamFinished: root.setDetails(th.modelData.id, Model.codexDetails(text, root.catalog)) }
+      property TailRead proc: TailRead {
+        helper: root.readHelper
+        onDone: function(text) { root.setDetails(th.modelData.id, Model.codexDetails(text, root.catalog)) }
       }
     }
   }

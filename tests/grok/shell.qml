@@ -6,6 +6,7 @@ import Quickshell.Io
 
 ShellRoot {
   GrokSessions {
+    readHelper: Quickshell.env("OVERHERD_TEST_READ") || ""   // (a relative URL out of the config folder resolves to nothing)
     id: g
     grokDir: Quickshell.env("OVERHERD_TEST_GROK") || ""
     detailsWanted: false

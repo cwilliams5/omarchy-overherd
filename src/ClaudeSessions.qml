@@ -14,6 +14,7 @@ import "Model.js" as Model
 // also gives the session's own title (Claude's "ai-title" record).
 Item {
   id: root
+  property string readHelper: ""            // bin/overherd-read (the service sets it)
   visible: false
 
   required property string claudeDir      // e.g. /home/u/.claude
@@ -133,32 +134,47 @@ Item {
     var q = detailQueue[0]
     detailQueue = detailQueue.slice(1)
     detailProc.sid = q.sid
-    detailProc.command = ["timeout", "-k", "2", "5", "tail", "-c", "131072", "--", q.path]
-    detailProc.running = true
+    if (!detailProc.read(q.path, 131072)) Qt.callLater(root.nextDetail)
   }
-  Process {
+  TailRead {
+    helper: root.readHelper
     id: detailProc
     property string sid: ""
-    stdout: StdioCollector {
-      onStreamFinished: {
-        if (!root.readTranscripts) return
-        root.setTitle(detailProc.sid, Model.transcriptTitle(text))
-        var d = Model.transcriptDetails(text)
-        var m = {}
-        for (var k in root.details) m[k] = root.details[k]
-        if (d) m[detailProc.sid] = d
-        else delete m[detailProc.sid]
-        root.details = m
-        root.detailsUpdated()
-      }
+    onDone: function(text) {
+      if (!root.readTranscripts) return
+      root.setTitle(detailProc.sid, Model.transcriptTitle(text))
+      var d = Model.transcriptDetails(text)
+      var m = {}
+      for (var k in root.details) m[k] = root.details[k]
+      if (d) m[detailProc.sid] = d
+      else delete m[detailProc.sid]
+      root.details = m
+      root.detailsUpdated()
     }
-    onExited: Qt.callLater(root.nextDetail)
+    onEnded: Qt.callLater(root.nextDetail)
   }
 
-  // Session files are read only once this says so (a regular file, 1 byte to
-  // the cap), and again on its settledFiles: it watches them and knows each
-  // one's size first (FileGate).
-  FileGate { id: gate; dir: root.claudeDir !== "" ? root.claudeDir + "/sessions" : ""; names: ["*.json"]; cap: root.maxFileBytes }
+  // Session files are listed (Qt's folder model, one small fixed folder),
+  // watched without being read, and read only through a bounded read: the
+  // first 200, at most 64 KB each and 4 MB in all, one run at a time. A
+  // failed read keeps the record last read; only "missing" clears it.
+  readonly property int maxSessions: 200
+  BoundedRead {
+    helper: root.readHelper
+    id: reader
+    cap: root.maxFileBytes
+    total: 4194304
+    onDone: function(paths, results) {
+      var byPath = {}
+      for (var i = 0; i < files.count; i++) { var e = files.objectAt(i); if (e) byPath[e.filePath] = e }
+      for (var j = 0; j < paths.length; j++) {
+        var entry = Model.own(byPath, paths[j])
+        if (!entry) continue
+        if (results[j].code === 0) entry.took(results[j].text)
+        else if (results[j].code === 3) entry.gone()
+      }
+    }
+  }
   FolderListModel {
     id: folder
     folder: root.claudeDir !== "" ? "file://" + root.claudeDir + "/sessions" : ""
@@ -176,11 +192,16 @@ Item {
       id: entry
       required property string fileName
       required property string filePath
-      readonly property bool readable: gate.ok(fileName)
+      required property int index
       readonly property int pid: /^[0-9]+\.json$/.test(fileName) ? Number(fileName.slice(0, -5)) : 0
+      readonly property bool wanted: Model.isPid(pid) && index < root.maxSessions
       property var record: null
-      property bool fileReady: false        // FileView's text() is current
+      property string text: ""              // the file as last read (bounded)
+      property bool fileReady: false
       property bool statReady: false
+      Component.onCompleted: if (wanted) reader.read([filePath])
+      function took(t) { text = t; fileReady = true; checkProc() }
+      function gone() { text = ""; fileReady = false; record = null; collectSoon.restart() }
 
       function checkProc() {
         if (!Model.isPid(pid)) { record = null; return }
@@ -189,7 +210,7 @@ Item {
         stat.path = "/proc/" + pid + "/stat"
       }
       function evaluate() {
-        var text = fileReady ? file.text() : ""
+        var text = fileReady ? entry.text : ""
         var r = text !== "" && text.length <= root.maxFileBytes && statReady ? Model.claudeSession(text, stat.text()) : null
         if (r && r.pid !== pid) r = null
         record = r
@@ -203,38 +224,33 @@ Item {
           if (root.requestRead[r.sessionId] !== key) {
             root.requestRead[r.sessionId] = key
             var p = Model.transcriptPath(root.claudeDir, r.cwd, r.sessionId)
-            if (p !== "") { tail.sid = r.sessionId; tail.command = ["timeout", "-k", "2", "5", "tail", "-c", String(root.tailBytes), "--", p]; tail.running = true }
+            if (p !== "" && !tail.running) { tail.sid = r.sessionId; tail.read(p, root.tailBytes) }
           }
         } else if (r) {
           delete root.requestRead[r.sessionId]   // not waiting (or reading off): its next wait is read
         }
       }
 
-      property FileView file: FileView {
-        path: Model.isPid(entry.pid) && entry.readable ? entry.filePath : ""    // read again on the gate's settledFiles
+      property FileView watch: FileView {
+        path: entry.wanted ? entry.filePath : ""
+        preload: false                      // never read here: through the bounded read
+        watchChanges: true
         printErrors: false
-        onPathChanged: if (path === "") { entry.fileReady = false; entry.record = null; collectSoon.restart() }
-        onLoaded: { entry.fileReady = true; entry.checkProc() }
-        onLoadFailed: function(err) { entry.fileReady = false; entry.record = null; collectSoon.restart() }
-      }
-      property Connections reread: Connections {
-        target: gate
-        function onSettledFiles(changed) { if (changed.indexOf(entry.fileName) >= 0 && entry.file.path !== "") { entry.fileReady = false; entry.file.reload() } }
+        onFileChanged: reader.read([entry.filePath])
       }
       property FileView stat: FileView {
-        path: ""
+        path: ""                            // only ever /proc/<pid>/stat (checkProc)
         printErrors: false
         onLoaded: { entry.statReady = true; entry.evaluate() }
         onLoadFailed: function(err) { entry.statReady = false; entry.record = null; collectSoon.restart() }   // the process is gone
       }
-      property Process tail: Process {
+      property TailRead tail: TailRead {
+        helper: root.readHelper
         property string sid: ""
-        stdout: StdioCollector {
-          onStreamFinished: {
-            var req = Model.pendingRequest(text)
-            if (tail.sid !== "") root.setTitle(tail.sid, Model.transcriptTitle(text))
-            if (tail.sid !== "") root.setRequest(tail.sid, req)
-          }
+        onDone: function(text) {
+          var req = Model.pendingRequest(text)
+          if (tail.sid !== "") root.setTitle(tail.sid, Model.transcriptTitle(text))
+          if (tail.sid !== "") root.setRequest(tail.sid, req)
         }
       }
     }

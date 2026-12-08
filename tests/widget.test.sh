@@ -26,6 +26,7 @@ cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
 # environment instead of reaching a notification server (tests/jump.test.sh
 # tests the real send); everything else runs the real helper.
 ARGVS=$D/argvs.txt; : > "$ARGVS"
+NOTES=$D/notes.txt; : > "$NOTES"          # every toast, kept (CALLS is emptied along the way)
 mv "$D/repo/bin/overherd-jump" "$D/repo/bin/overherd-jump.real"
 # The files on disk one version ahead of the running code (an update the
 # shell hasn't restarted for).
@@ -102,7 +103,7 @@ cat > "$D/repo/bin/overherd-jump" <<WRAP
 #!/bin/sh
 printf '%s\n' "\$*" >> "$ARGVS"
 if [ "\$1" = notify ]; then
-  echo "notify image=\$OVERHERD_IMAGE click=\$OVERHERD_CLICK codex=\$OVERHERD_CODEX_WINDOW head=\$OVERHERD_HEAD body=\$OVERHERD_BODY" >> "$CALLS"
+  echo "notify image=\$OVERHERD_IMAGE click=\$OVERHERD_CLICK codex=\$OVERHERD_CODEX_WINDOW head=\$OVERHERD_HEAD body=\$OVERHERD_BODY" | tee -a "$NOTES" >> "$CALLS"
   exit 0
 fi
 exec python3 -I "$D/repo/bin/overherd-jump.real" "\$@"
@@ -112,7 +113,7 @@ chmod +x "$D/repo/bin/overherd-jump"
 # (its children) run in, as `overherd-jump where` and the jump find it.
 # While $D/twowin exists, that terminal has a second window showing the
 # outside Claude's title (a single-instance terminal).
-printf '#!/bin/sh\nif [ "$1" = clients ]; then if [ -f "%s/twowin" ]; then echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1},{\\"address\\":\\"0xbee2\\",\\"pid\\":%s,\\"title\\":\\"✳ Fix the hello file\\",\\"focusHistoryID\\":5}]"; else echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1}]"; fi; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$D" "$$" "$$" "$$" "$CALLS" > "$D/bin/hyprctl"
+printf '#!/bin/sh\nif [ "$1" = clients ] && [ -f "%s/nowins" ]; then echo "[]"; exit 0; fi\nif [ "$1" = clients ]; then if [ -f "%s/twowin" ]; then echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1},{\\"address\\":\\"0xbee2\\",\\"pid\\":%s,\\"title\\":\\"✳ Fix the hello file\\",\\"focusHistoryID\\":5}]"; else echo "[{\\"address\\":\\"0xbeef\\",\\"pid\\":%s,\\"title\\":\\"an editor\\",\\"focusHistoryID\\":1}]"; fi; exit 0; fi\necho "hyprctl $*" >> "%s"\necho ok\n' "$D" "$D" "$$" "$$" "$$" "$CALLS" > "$D/bin/hyprctl"
 # timeout: logged (it runs `overherd-jump where` and Herdr snapshots), then the real one.
 WHERES=$D/timeouts.txt; : > "$WHERES"
 # While $D/slowwhere exists, `where` answers 2.5 s late (a loaded machine).
@@ -330,7 +331,7 @@ eventually 5 "panel open: a state change re-reads that one session's details" '[
 # Busy -> idle outside Herdr, while not on screen: finished, not seen.
 status_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[0] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 3 "outside Herdr: busy -> idle while not on screen counts as finished, not seen" '[ "$(status_of "proj · outside")" = done ]'
-eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^notify .*click=claude/$SID .*head=.*finished" "$CALLS"'
+eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^notify .*click=claude/$SID .*head=Fix the hello file finished" "$CALLS"'
 ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
@@ -360,6 +361,14 @@ set_status busy; sleep 1; set_status idle
 eventually 5 "(and again, unseen)" '[ "$(claude_status)" = done ]'
 sleep 1
 [ "$(grep -c "finished" "$CALLS")" = $((F0 + 1)) ] && pass "one finished toast until it's seen (woken and finishing again: no repeat)" || fail "finished toasts: $(( $(grep -c finished "$CALLS") - F0 ))"
+ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
+# A jump that can't land (no window at all) doesn't mark it seen (release
+# review X6, #17056: the record changes after the command succeeds).
+touch "$D/nowins"
+[ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
+sleep 2.5
+[ "$(claude_status)" = done ] && pass "a jump that can't land doesn't count as seen" || fail "seen after a failed jump: $(claude_status)"
+rm -f "$D/nowins"
 ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 eventually 3 "(seen: jumped to)" '[ "$(claude_status)" = idle ]'
@@ -417,7 +426,7 @@ for ((i = 0; i < 30; i++)); do grep -q seenWhen "$H/.config/omarchy/overherd.jso
 rmsettings
 eventually 3 "(back to seen when visible, still finished: its window isn't in view)" '[ "$(claude_status)" = done ]'
 sleep 4
-CLICK="omarchy-shell -q io.github.cwilliams5.overherd.control jump $(grep "^notify .*click=claude/$SID .*finished" "$CALLS" | tail -1 | sed 's/.* click=\([^ ]*\) .*/\1/')"
+CLICK="omarchy-shell -q io.github.cwilliams5.overherd.control jump $(grep "^notify .*head=Fix the hello file finished" "$CALLS" | tail -1 | sed 's/.* click=\([^ ]*\) .*/\1/')"
 H0=$(grep -c "^hyprctl dispatch" "$CALLS")
 CLICKOUT=$(E $CLICK 2>&1)
 eventually 3 "a finished toast clicked 4 s later clears the mark (its click is the service's jump)" '[ "$(claude_status)" = idle ]'
@@ -453,7 +462,7 @@ FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load
 : > "$CALLS"
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
 eventually 5 "a newly blocked agent sends one clickable notification" \
-  'grep -q "^notify .*click=default/$P2 .*head=.*needs you" "$CALLS"'
+  'grep -q "^notify .*click=default/$P2 .*head=.* needs you" "$CALLS"'
 grep -q "^notify image=$D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep '^notify' "$CALLS")"
 [ "$(grep -c '^notify' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^notify' "$CALLS")"
 grep -q '^omarchy-notification-send' "$CALLS" && fail "a notification went through omarchy-notification-send (its text in argv)" || pass "...sent by the helper, not omarchy-notification-send (whose arguments carry the text)"
@@ -517,8 +526,8 @@ ipc test enter >/dev/null
 eventually 3 "settings: Enter toggles it (saved)" '[ "$(ipc test setting herdrNames)" = true ]'
 ipc test enter >/dev/null
 eventually 3 "...Enter again turns it back" '[ "$(ipc test setting herdrNames)" = false ]'
-for ((i = 0; i < 6; i++)); do ipc test move 1 >/dev/null; done
-[ "$(ipc test settingsCursor)" = "6/seenWhen" ] && pass "settings: down to Count as seen" || fail "settings cursor: $(ipc test settingsCursor)"
+for ((i = 0; i < 7; i++)); do ipc test move 1 >/dev/null; done
+[ "$(ipc test settingsCursor)" = "7/seenWhen" ] && pass "settings: down to Count as seen" || fail "settings cursor: $(ipc test settingsCursor)"
 ipc test moveX 1 >/dev/null
 eventually 3 "settings: Right steps a choice (Visible -> Focused)" '[ "$(ipc test setting seenWhen)" = "\"focused\"" ]'
 ipc test moveX 1 >/dev/null; sleep 0.5
@@ -681,7 +690,7 @@ eventually 5 "a settings file over 64 KB isn't read: saving paused, and it says 
 rmsettings
 mkfifo "$H/.config/omarchy/overherd.json"
 sleep 1.5
-[ "$(ipc test diskEmpty)" = true ] && pass "a FIFO named like the settings file is never opened (the shell would hang reading it): read as no file" || fail "a FIFO as the settings file: diskEmpty $(ipc test diskEmpty), error $(ipc test settingsError)"
+[ "$(ipc test settingsError)" = "it isn't a regular file" ] && pass "a FIFO named like the settings file is never opened (the shell would hang reading it): reported, not read" || fail "a FIFO as the settings file: error [$(ipc test settingsError)]"
 rm -f "$H/.config/omarchy/overherd.json"
 rmsettings
 # Herdr reopened by its own key after an agent finished with it closed: the
@@ -715,6 +724,11 @@ ipc test open >/dev/null; sleep 1.5; ipc test close >/dev/null
 L0=$(grep -c . "$LOG"); C0=$(awk '{print $14+$15}' /proc/$QPID/stat); sleep 10
 L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
 [ $((C1 - C0)) -le 3 ] && pass "idle: $((C1 - C0)) cpu ticks in 10 s" || fail "idle: $((C1 - C0)) cpu ticks in 10 s"
+
+# Toasts by default (release review X2): never what an agent asks (the
+# outside Claude asked to run `touch hello.txt`).
+grep -q . "$NOTES" && pass "(toasts were sent: $(grep -c . "$NOTES"))" || fail "no toasts logged"
+grep -E '^notify .*touch hello' "$NOTES" 2>/dev/null | head -1 | grep -q . && fail "a default toast showed the request" || pass "no default toast shows what an agent asks"
 
 # Agent text (titles, requests, workspace names) never in a helper's
 # arguments, which every account can read: only subcommands and ids.

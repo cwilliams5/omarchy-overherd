@@ -61,7 +61,7 @@ Panel {
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor, top to bottom: toggles and choices.
-  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "seenWhen", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "notifyRequests", "seenWhen", "showUsage"]
   readonly property var seenModes: ["visible", "focused"]
   readonly property string seenWhen: service ? String(service.setting("seenWhen")) : "visible"
   readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
@@ -388,6 +388,10 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "NOTIFICATIONS"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle { key: "notifyBlocked"; label: "When an agent needs you" }
             SettingToggle { key: "notifyDone"; label: "When an agent finishes" }
+            SettingToggle {
+              key: "notifyRequests"; label: "Show what agents ask in notifications"
+              description: "The command or question itself. Notifications stay in Omarchy's history; off, they say only what kind of wait it is"
+            }
             Text {
               width: parent.width
               topPadding: Style.space(4)

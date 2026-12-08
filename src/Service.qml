@@ -31,6 +31,7 @@ Item {
   readonly property string settingsPath: configHome + "/omarchy/overherd.json"
   readonly property string usageDir: stateHome + "/omarchy/agents/usage"
   readonly property string jumpPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-jump").toString().replace(/^file:\/\//, ""))
+  readonly property string readPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-read").toString().replace(/^file:\/\//, ""))
   // Overherd's tile (the repo icon): the picture on its notifications.
   readonly property string imagePath: decodeURIComponent(Qt.resolvedUrl("../icon.svg").toString().replace(/^file:\/\//, ""))
 
@@ -66,20 +67,28 @@ Item {
     settingsRead = r.read
   }
 
-  // Read only after the folder's listing shows a regular file of 1 byte to
-  // 64 KB (FileGate): never a FIFO, a link to a device or a huge file.
+  // The settings file reaches the shell only through a bounded read
+  // (BoundedRead: a regular file of at most 64 KB, under a deadline): on
+  // start, whenever it changes (a FileView that only watches) and before a
+  // save. A failed read changes nothing; one that finds it too big, or not a
+  // regular file, is a problem like a broken file (saving paused, said why).
   readonly property int settingsCap: 65536
-  FileGate {
-    id: settingsGate
-    dir: root.configHome + "/omarchy"; names: ["overherd.json"]; cap: root.settingsCap
-    onSettledFiles: function(changed) { if (changed.indexOf("overherd.json") >= 0 && settingsFile.path !== "") settingsFile.reload() }
+  FileView {
+    path: root.owner ? root.settingsPath : ""
+    preload: false
+    watchChanges: true
+    printErrors: false
+    onFileChanged: root.readSettings()
   }
-  readonly property string settingsState: settingsGate.state("overherd.json")
-  onSettingsStateChanged: {
-    if (settingsState === "missing") { applySettingsText(null, false); settingsRead = true }
-    else if (settingsState === "empty") applySettingsText("", false)
-    else if (settingsState === "large") applySettingsProblem("the file is over " + (settingsCap / 1024) + " KB")
+  BoundedRead {
+    helper: root.readPath
+    id: settingsReader
+    cap: root.settingsCap
+    total: root.settingsCap
+    onDone: function(paths, results) { root.settingsReadDone(results[0]) }
+    onFailed: function(paths) { root.settingsReadFailed() }
   }
+  function readSettings() { settingsReader.read([settingsPath]) }
   function applySettingsProblem(msg) {
     var r = Settings.problem(msg, settings, settingsExtra, settingsRead)
     settings = r.settings
@@ -88,17 +97,31 @@ Item {
     settingsRead = r.read
     settingsProblem.restart()
   }
-  FileView {
-    id: settingsFile
-    path: root.settingsState === "ok" ? root.settingsPath : ""    // read again on the gate's settledFiles
-    printErrors: false
-    onLoaded: root.applySettingsText(text(), false)
-    onLoadFailed: function(err) {
-      if (err === FileViewError.FileNotFound) { root.applySettingsText(null, false); root.settingsRead = true }
-      else root.applySettingsText("", false)
+  function settingsReadDone(r) {
+    var text = r.code === 0 ? r.text : (r.code === 3 ? null : undefined)
+    if (text === undefined) {
+      applySettingsProblem(r.code === 5 ? "the file is over " + (settingsCap / 1024) + " KB"
+                         : r.code === 4 ? "it isn't a regular file" : "it can't be read")
+      dropSave("")
+      return
     }
+    if (saveStage === "read") return writeQueued(text)
+    if (saveStage === "verify") {
+      if (text === writing) {                       // on disk as written: saved
+        diskText = writing
+        saveStage = ""
+        if (saveQueue.length) { saveStage = "read"; readSettings() }
+        return
+      }
+      saveStage = ""
+      saveError = "the save couldn't be confirmed"  // what's on disk wins
+    }
+    applySettingsText(text, false)
+    if (text === null) settingsRead = true
   }
-  FileView { id: settingsCheck; path: root.settingsState === "ok" ? root.settingsPath : ""; blockAllReads: true; printErrors: false }
+  function settingsReadFailed() {                   // too slow or broken: keep what was read
+    if (saveStage !== "") dropSave("the settings file couldn't be read")
+  }
 
   // A problem that lasts half a second gets one notification (an editor
   // saving in place empties the file for a moment).
@@ -110,49 +133,65 @@ Item {
                  + (root.settingsRead ? "" : ". Until then notifications are off and no transcripts are read."), "", "")
   }
 
-  // Save one setting (a user's click only). Returns false when refused.
+  // Save one setting (a user's click only): shown at once, then the file is
+  // read fresh, every change clicked meanwhile is applied to what was read
+  // (so an outside edit isn't lost), it's written once, and read back. A
+  // click while that's under way waits for the next round. Returns false
+  // when refused (a broken file, a value Overherd doesn't take).
+  property var saveQueue: []                // [key, value] clicked, not yet written
+  property string saveStage: ""             // "" | "read" | "verify"
+  property string writing: ""               // the text last written, to compare with the read-back
+  property string saveError: ""             // the last save failed; the next click tries again
+  readonly property bool savePending: saveStage !== "" || saveQueue.length > 0
   function saveSetting(key, value) {
     if (settingsError !== "") return false
-    if (settingsState !== "ok" && settingsState !== "missing") return false
-    var now = ""
-    if (settingsState === "ok") { settingsCheck.reload(); now = settingsCheck.text() }
-    // Read back empty while we know it has text: an editor saving in place,
-    // or the file just removed. Save nothing now (the watcher catches up).
-    if (now === "" && diskText !== "") return false
-    if (now !== diskText) {                    // changed behind our back (or a replaced symlink)
-      applySettingsText(now === "" ? null : now, false)
-      settingsFile.path = ""
-      settingsFile.path = Qt.binding(function() { return root.settingsState === "ok" ? root.settingsPath : "" })
-      if (settingsError !== "") return false
-    }
     var next = Settings.withChange(settings, key, value)
     if (!next) return false
-    var text = Settings.serialize(next, settingsExtra)
     settings = next
-    diskText = text
+    saveQueue = saveQueue.concat([[key, value]])
+    saveError = ""
+    if (saveStage === "") { saveStage = "read"; readSettings() }
+    return true
+  }
+  function writeQueued(text) {
+    var r = Settings.apply(text, settings, settingsExtra, settingsRead)
+    // Broken, or read empty while it had text (an editor saving in place, or
+    // the file just removed): write nothing; the watcher reads it again.
+    if (r.error !== "" || (text === "" && diskText !== "")) {
+      applySettingsText(text, false)
+      return dropSave(r.error !== "" ? "" : "the file changed while saving: not saved")
+    }
+    var next = r.settings
+    saveQueue.forEach(function(c) { var n = Settings.withChange(next, c[0], c[1]); if (n) next = n })
+    saveQueue = []
+    settings = next
+    settingsExtra = r.extra
+    settingsError = ""
+    settingsRead = true
+    writing = Settings.serialize(next, r.extra)
+    saveStage = "verify"
     // Quickshell skips a save of the text it last wrote, even if the file
     // changed since (an outside edit, a failed write): point it afresh.
     saver.path = ""
     saver.path = root.settingsPath
-    saveError = ""
-    saver.setText(text)
-    settingsGate.expect("overherd.json", text.length)
-    return true
+    saver.setText(writing)
   }
-  property string saveError: ""             // the last write failed; the next click tries again
+  function dropSave(msg) {
+    var had = saveStage !== "" || saveQueue.length > 0
+    saveQueue = []
+    saveStage = ""
+    if (had && msg !== "") saveError = msg
+    if (had) readSettings()                        // show what's on disk
+  }
   FileView {
     id: saver
     path: root.settingsPath
     atomicWrites: true
-    blockWrites: true                       // written before the next save re-reads the file
-    preload: false                          // it only writes: the reads go through the gate
+    blockWrites: true
+    preload: false                          // it only writes: every read is bounded (BoundedRead)
     printErrors: false
-    onSaveFailed: function(err) {
-      var back = null
-      if (root.settingsState === "ok") { settingsCheck.reload(); back = settingsCheck.text() || null }
-      root.applySettingsText(back, false)   // roll back to what's on disk
-      root.saveError = "could not write " + root.settingsPath
-    }
+    onSaved: if (root.saveStage === "verify") root.readSettings()          // read it back
+    onSaveFailed: function(err) { root.dropSave("could not write " + root.settingsPath) }
   }
 
   // ======================================================= Herdr sessions
@@ -164,10 +203,15 @@ Item {
     id: listSessions
     // Capped (a list of sessions is a few hundred bytes a session): past it
     // the run fails rather than half a list being read.
-    command: ["bash", "-c", "set -o pipefail; timeout -k 2 5 herdr session list --json | head -c 4194305"]
-    stdout: StdioCollector { onStreamFinished: root.readSessions(text) }
+    // The deadline covers the whole pipeline, its reader too (#16241); the
+    // list counts only when the run finished.
+    command: ["timeout", "-k", "2", "5", "bash", "-c", "set -o pipefail; herdr session list --json | head -c 4194305"]
+    property string text: ""
+    stdout: StdioCollector { onStreamFinished: listSessions.text = text }
+    onRunningChanged: if (running) text = ""
+    onExited: function(code, status) { Qt.callLater(function() { if (code === 0) root.readSessions(listSessions.text) }) }
   }
-  Component.onCompleted: listSessions.running = true
+  Component.onCompleted: { listSessions.running = true; if (owner) readSettings() }
 
   function readSessions(text) {
     if (text.length > 4194304) return               // over the cap: not a list to trust
@@ -239,6 +283,7 @@ Item {
   // ======================================================= Claude sessions
   ClaudeSessions {
     id: claude
+    readHelper: root.readPath
     claudeDir: root.owner ? root.claudeDir : ""
     readTranscripts: root.settings.readTranscripts === true
     readRequests: root.settings.showRequests === true
@@ -255,6 +300,7 @@ Item {
   // ========================================== Grok and Codex outside Herdr
   GrokSessions {
     id: grok
+    readHelper: root.readPath
     grokDir: root.owner ? root.grokDir : ""
     readTranscripts: root.settings.readTranscripts === true
     readRequests: root.settings.showRequests === true
@@ -265,6 +311,7 @@ Item {
   }
   CodexWindows {
     id: codex
+    readHelper: root.readPath
     codexDir: root.owner ? root.codexDir : ""
     readTranscripts: root.settings.readTranscripts === true
     detailsWanted: root.detailsWanted
@@ -408,7 +455,7 @@ Item {
   // How rows and notifications name an agent (the herdrNames and details
   // settings; the details every source's readers found).
   function nameOptions(a) {
-    return { herdrNames: settings.herdrNames === true, home: home,
+    return { herdrNames: settings.herdrNames === true, home: home, notifyRequests: settings.notifyRequests === true,
              details: Model.detailsLine(a, settings.details, a && a.sessionId ? details[a.sessionId] : null) }
   }
 
@@ -416,16 +463,32 @@ Item {
   // Util.execArgv pattern). Agent text (titles, requests, workspace names)
   // goes in its environment, never its arguments: arguments are readable by
   // every account on the machine, the environment only by the user's own.
-  function runHelper(args, env) {
-    Quickshell.execDetached({ command: ["bash", "-lc", 'exec "$@"', "bash", jumpPath].concat(args), environment: env || {} })
+  // Each run is a Process under `timeout -k` (never detached): one toast at
+  // a time from a queue of at most 20, one jump at a time where the latest
+  // asked for wins (#17219: stalled helpers must not pile up).
+  function helperCommand(args, seconds) {
+    return ["timeout", "-k", "2", String(seconds), "bash", "-lc", 'exec "$@"', "bash", jumpPath].concat(args)
   }
   // A notification: the helper sends it over D-Bus as omarchy-notification-send
-  // would (Overherd's picture; a click asks this service to jump to `key`).
+  // would (Overherd's picture; a click asks this service to jump to `click`,
+  // the agent's key: ids only, no agent text, so a toast in Omarchy's history
+  // still jumps after a reload; Cody, 2026-12-08).
   // `codexWindow`: a Codex row's window, sent only if a codex runs in it.
-  function toast(head, body, key, codexWindow) {
-    runHelper(["notify"], { OVERHERD_HEAD: head, OVERHERD_BODY: body, OVERHERD_IMAGE: imagePath,
-                            OVERHERD_CLICK: key || "", OVERHERD_CODEX_WINDOW: codexWindow || "" })
+  property var toastQueue: []
+  function toast(head, body, click, codexWindow) {
+    if (toastQueue.length >= 20) return
+    toastQueue = toastQueue.concat([{ OVERHERD_HEAD: head, OVERHERD_BODY: body, OVERHERD_IMAGE: imagePath,
+                                      OVERHERD_CLICK: click || "", OVERHERD_CODEX_WINDOW: codexWindow || "" }])
+    nextToast()
   }
+  function nextToast() {
+    if (toastProc.running || !toastQueue.length) return
+    toastProc.environment = toastQueue[0]
+    toastQueue = toastQueue.slice(1)
+    toastProc.command = helperCommand(["notify"], 8)
+    toastProc.running = true
+  }
+  Process { id: toastProc; onExited: Qt.callLater(root.nextToast) }
 
   // Send one (Model.step said so). Its click asks this service to jump, so
   // a click counts as seeing the agent, like a click in the panel.
@@ -449,13 +512,34 @@ Item {
     return null
   }
 
+  // A jump (a click, a toast's click, the key): seen once the helper says it
+  // landed (#17056: the record changes after the command succeeds).
+  property var jumpWaiting: null            // { key, args, env }: the latest asked for
   function jump(key) {
-    var a = find(key)
+    var k = key
+    var a = find(k)
     var j = a ? jumpArgs(a) : null
     if (!j) return false
-    runHelper(j.args, j.env)
-    seen(key)
+    jumpWaiting = { key: k, args: j.args, env: j.env }
+    nextJump()
     return true
+  }
+  function nextJump() {
+    if (jumpProc.running || !jumpWaiting) return
+    var w = jumpWaiting
+    jumpWaiting = null
+    jumpProc.key = w.key
+    jumpProc.environment = w.env
+    jumpProc.command = helperCommand(w.args, 10)
+    jumpProc.running = true
+  }
+  Process {
+    id: jumpProc
+    property string key: ""
+    onExited: function(code, status) {
+      var k = key
+      Qt.callLater(function() { if (code === 0) root.seen(k); root.nextJump() })
+    }
   }
   // Jumped to: seen. Its mark, `told` and a decision still waiting for the
   // windows go now (Model.jumpSeen; Model.step clears the first two the same
@@ -501,9 +585,24 @@ Item {
   // Overherd runs it on the same cadence (refreshUsage "auto").
   property var usageRecords: ({})           // agent id -> record
   property bool usageFolderOn: true         // off for a moment: look at the folder again
-  FileGate {
-    id: usageGate
-    dir: root.owner && root.settings.showUsage === true ? root.usageDir : ""; names: ["*.json"]; cap: 262144
+  // Listed (Qt's folder model, one small fixed folder), each record watched
+  // without being read, and read only through a bounded read: the first 64
+  // records, at most 256 KB each and 4 MB in all, one run at a time. A
+  // failed read keeps the record last read.
+  readonly property int usageMax: 64
+  BoundedRead {
+    helper: root.readPath
+    id: usageReader
+    cap: 262144
+    total: 4194304
+    onDone: function(paths, results) {
+      for (var i = 0; i < paths.length; i++) {
+        var id = Model.usageFileId(paths[i].replace(/^.*\//, ""))
+        if (id === "") continue
+        if (results[i].code === 0) root.setUsage(id, Model.readJson(results[i].text) || null)
+        else if (results[i].code === 3) root.setUsage(id, null)              // gone
+      }
+    }
   }
   FolderListModel {
     id: usageFiles
@@ -516,22 +615,17 @@ Item {
     delegate: QtObject {
       required property string fileName
       required property string filePath
+      required property int index
       readonly property string agentId: Model.usageFileId(fileName)
+      readonly property bool wanted: agentId !== "" && index < root.usageMax
+      Component.onCompleted: if (wanted) usageReader.read([filePath])
       Component.onDestruction: root.setUsage(agentId, null)    // the record was deleted
-      property Connections reread: Connections {
-        target: usageGate
-        function onSettledFiles(changed) { if (changed.indexOf(fileName) >= 0 && file.path !== "") file.reload() }
-      }
-      property FileView file: FileView {
-        path: agentId !== "" && usageGate.ok(fileName) ? filePath : ""    // read again on the gate's settledFiles
+      property FileView watch: FileView {
+        path: wanted ? filePath : ""
+        preload: false                      // never read here
+        watchChanges: true
         printErrors: false
-        onPathChanged: if (path === "") root.setUsage(agentId, null)       // gone, or no longer readable
-        onLoaded: {
-          var rec = null
-          var t = text()
-          if (t.length <= 262144) { try { rec = JSON.parse(t) } catch (e) { rec = null } }
-          root.setUsage(agentId, rec)
-        }
+        onFileChanged: usageReader.read([filePath])
       }
     }
   }
@@ -565,20 +659,26 @@ Item {
 
   // Is Omarchy's Agents widget on the bar (so its updater runs)?
   property bool builtinAgentsOnBar: false
-  FileGate {
-    id: shellGate
-    dir: root.owner ? root.home + "/.config/omarchy" : ""; names: ["shell.json"]; cap: 2097152
-    onSettledFiles: function(changed) { if (changed.indexOf("shell.json") >= 0 && shellFile.path !== "") shellFile.reload() }
-  }
-  readonly property bool shellJsonOk: shellGate.ok("shell.json")
-  onShellJsonOkChanged: if (!shellJsonOk) builtinAgentsOnBar = false
+  // Omarchy reads shell.json from HOME, whatever XDG says. Watched, read
+  // only through a bounded read (2 MB); a failed read keeps the last answer.
+  readonly property string shellJsonPath: home + "/.config/omarchy/shell.json"
   FileView {
-    id: shellFile
-    path: root.shellJsonOk ? root.home + "/.config/omarchy/shell.json" : ""    // Omarchy reads it from HOME, whatever XDG says
+    path: root.owner ? root.shellJsonPath : ""
+    preload: false
+    watchChanges: true
     printErrors: false
-    onLoaded: {
-      var t = text()
-      root.builtinAgentsOnBar = t.length < 2097152 && Model.builtinAgentsOnBar(t)
+    onFileChanged: shellReader.read([root.shellJsonPath])
+    Component.onCompleted: if (root.owner) shellReader.read([root.shellJsonPath])
+  }
+  BoundedRead {
+    helper: root.readPath
+    id: shellReader
+    cap: 2097152
+    total: 2097152
+    onDone: function(paths, results) {
+      var r = results[0]
+      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text)
+      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = false
     }
   }
   readonly property bool runUpdater: owner && settings.showUsage === true
@@ -614,13 +714,23 @@ Item {
   // until it restarts: say so once per shell run (Registry.js outlives plugin
   // reloads), 10 s after a copy of this service starts.
   property string diskVersion: ""
+  readonly property string manifestPath: decodeURIComponent(Qt.resolvedUrl("../manifest.json").toString().replace(/^file:\/\//, ""))
   FileView {
-    path: root.owner ? decodeURIComponent(Qt.resolvedUrl("../manifest.json").toString().replace(/^file:\/\//, "")) : ""
+    path: root.owner ? root.manifestPath : ""
+    preload: false
     watchChanges: true
     printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      var m = Model.readJson(text())
+    onFileChanged: manifestReader.read([root.manifestPath])
+    Component.onCompleted: if (root.owner) manifestReader.read([root.manifestPath])
+  }
+  BoundedRead {
+    helper: root.readPath
+    id: manifestReader
+    cap: 65536
+    total: 65536
+    onDone: function(paths, results) {
+      if (results[0].code !== 0) return
+      var m = Model.readJson(results[0].text)
       root.diskVersion = m && typeof m.version === "string" ? m.version : ""
     }
   }

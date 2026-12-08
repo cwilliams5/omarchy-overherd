@@ -278,10 +278,16 @@ t('names: own title, or Herdr names for Herdr agents', () => {
 t('notification text follows the names', () => {
   const h = { source: 'herdr', agent: 'claude', workspace: 'Tracery', tab: 'Dev 4', title: 'Brand registry', status: 'blocked', request: 'Run: ls' };
   const c = { source: 'claude', agent: 'claude', cwd: '/home/u/Work', title: 'Crash hunt', status: 'blocked', request: 'Run: ls' };
-  assert.deepEqual(plain(M.notifyText(h, 'blocked', {})), { head: 'Brand registry needs you', body: 'Run: ls' });
-  assert.deepEqual(plain(M.notifyText(h, 'blocked', { herdrNames: true })), { head: 'Tracery · Dev 4 needs you', body: 'Run: ls' });
-  assert.deepEqual(plain(M.notifyText(c, 'blocked', { herdrNames: true })), { head: 'Crash hunt needs you', body: 'Run: ls' }, 'outside Herdr keeps its title');
-  assert.deepEqual(plain(M.notifyText({ ...h, request: '' }, 'blocked', {})), { head: 'Brand registry needs you', body: 'Tracery · Dev 4' });
+  const ask = { notifyRequests: true };
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', ask)), { head: 'Brand registry needs you', body: 'Run: ls' }, 'with the setting on: what it asks');
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', { herdrNames: true, notifyRequests: true })), { head: 'Tracery · Dev 4 needs you', body: 'Run: ls' });
+  assert.deepEqual(plain(M.notifyText(c, 'blocked', { herdrNames: true, notifyRequests: true })), { head: 'Crash hunt needs you', body: 'Run: ls' }, 'outside Herdr keeps its title');
+  assert.deepEqual(plain(M.notifyText({ ...h, request: '' }, 'blocked', ask)), { head: 'Brand registry needs you', body: 'Waiting for you · Tracery · Dev 4' });
+  // By default (release review X2, #15528): never what it asks, the kind of wait and where.
+  assert.deepEqual(plain(M.notifyText(h, 'blocked', {})), { head: 'Brand registry needs you', body: 'Waiting for you · Tracery · Dev 4' }, 'default: no request text');
+  assert.deepEqual(plain(M.notifyText({ ...h, waitingFor: 'permission prompt' }, 'blocked', {})), { head: 'Brand registry needs you', body: 'Permission prompt · Tracery · Dev 4' });
+  assert.deepEqual(plain(M.notifyText({ ...c, waitingFor: 'input needed' }, 'blocked', {})), { head: 'Crash hunt needs you', body: 'Input needed · Work · outside Herdr' });
+  assert.ok(!M.notifyText({ ...h, request: 'Run: export TOKEN=s3cret' }, 'blocked', {}).body.includes('s3cret'), 'a secret in the request never reaches a default toast');
   assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', {})), { head: 'Brand registry finished', body: 'Tracery · Dev 4' });
   assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { herdrNames: true, details: 'Opus 5.5' })), { head: 'Tracery · Dev 4 finished', body: 'Opus 5.5' });
   assert.deepEqual(plain(M.notifyText({ ...h, status: 'done' }, 'done', { herdrNames: true })), { head: 'Tracery · Dev 4 finished', body: 'Claude' });
@@ -669,6 +675,20 @@ t('a usage bar\'s tooltip: the exact use, its reset, the limits drawn as ticks o
   assert.equal(M.usageTip('', { label: 'Weekly', percent: 0.5 }, ''), 'Weekly: 50% used');
   assert.equal(M.usageTip('Claude', null, ''), '');
   assert.equal(M.usageTip('<b>x</b>\nevil', { label: 'a\u202eb', percent: 0.5 }, '').split('\n').length, 1, 'outside text stays one line (clean)');
+});
+
+t("Herdr's socket lines: split here, never past the cap (release review X4, #16425)", () => {
+  let r = M.splitLines('', '{"a":1}\n{"b"', 100);
+  assert.deepEqual(plain(r), { lines: ['{"a":1}'], rest: '{"b"', overflow: false }, 'a line split across chunks waits for its end');
+  r = M.splitLines(r.rest, ':2}\n\n', 100);
+  assert.deepEqual(plain(r), { lines: ['{"b":2}'], rest: '', overflow: false }, '...and comes whole; empty lines dropped');
+  assert.equal(M.splitLines('', 'x'.repeat(100) + '\n', 100).overflow, false, 'a line at the cap passes');
+  assert.equal(M.splitLines('', 'x'.repeat(101) + '\n', 100).overflow, true, 'a line past the cap: overflow');
+  r = M.splitLines('x'.repeat(60), 'x'.repeat(41), 100);
+  assert.deepEqual(plain(r), { lines: [], rest: '', overflow: true }, 'an unfinished line growing past the cap: overflow, nothing kept');
+  r = M.splitLines('', '{"ok":1}\n' + 'y'.repeat(200), 100);
+  assert.deepEqual(plain(r.lines), ['{"ok":1}'], 'the lines before an overflow are still handed over');
+  assert.equal(M.MAX_LINE, 1048576);
 });
 
 console.log(`model: ${n} groups passed`);

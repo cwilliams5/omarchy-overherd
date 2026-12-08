@@ -7,6 +7,7 @@
 var DEFAULTS = {
   notifyBlocked: true,       // a toast when an agent starts waiting on you
   notifyDone: true,          // a toast when an agent finishes while you're elsewhere
+  notifyRequests: false,     // a "needs you" toast shows the command or question itself (they stay in Omarchy's history)
   seenWhen: "visible",       // an agent counts as seen when its window is: visible (on a shown workspace) / focused
   readTranscripts: true,     // read the end of agents' transcripts / session files at all (the waiting request, outside-Herdr titles, details); off: never
   showRequests: true,        // read the waiting request from the session's transcript
@@ -23,6 +24,7 @@ var DEFAULTS = {
 var SAFE = {
   notifyBlocked: false,
   notifyDone: false,
+  notifyRequests: false,
   seenWhen: "visible",
   readTranscripts: false,
   showRequests: false,

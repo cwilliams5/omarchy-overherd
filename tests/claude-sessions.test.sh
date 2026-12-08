@@ -10,7 +10,8 @@ source "$ROOT/tests/sealed.sh"            # read the real bus before anything ch
 D=$(mktemp -d -t ovh-cs.XXXXXX)
 CD=$D/claude; mkdir -p "$CD/sessions" "$CD/projects" "$D/cfg"
 SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.cache"
-cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/FileGate.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
+cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/BoundedRead.qml" "$ROOT/src/TailRead.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
+mkdir -p "$D/bin"; cp "$ROOT/bin/overherd-read" "$D/bin/"   # BoundedRead and TailRead find it at ../bin
 LOG=$D/qs.log
 FAILS=0
 PIDS=()
@@ -58,7 +59,7 @@ echo '{not json' > "$CD/sessions/123.json"
 QENV=(env -u WAYLAND_DISPLAY -u DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u QT_QPA_PLATFORMTHEME -u CLAUDE_CONFIG_DIR
   DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$SH" XDG_CONFIG_HOME="$SH/.config" XDG_STATE_HOME="$SH/.local/state"
   XDG_DATA_HOME="$SH/.local/share" XDG_CACHE_HOME="$SH/.cache")
-"${QENV[@]}" OVERHERD_TEST_CLAUDE="$CD" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
+"${QENV[@]}" OVERHERD_TEST_CLAUDE="$CD" OVERHERD_TEST_READ="$D/bin/overherd-read" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 expect 10 "a live session appears; stale and broken files don't" "ss == ['$A=busy']"
 

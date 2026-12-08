@@ -48,7 +48,10 @@ Item {
     if (proc.running) { again = true; return }
     var seen = {}
     ;(pids || []).forEach(function(p) { if (Model.isPid(p)) seen[p] = true })
-    proc.command = ["timeout", "-k", "2", "5", jumpPath, "where"].concat(Object.keys(seen).slice(0, 200))
+    // Under one deadline with its reader, its answer capped at 1 MB (a few
+    // hundred bytes a window in practice): past it, the run fails.
+    proc.command = ["timeout", "-k", "2", "5", "bash", "-c", 'set -o pipefail; "$0" where "$@" | head -c 1048577', jumpPath]
+      .concat(Object.keys(seen).slice(0, 200))
     started = Date.now()
     answered = false
     proc.running = true
@@ -58,7 +61,7 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         var d = null
-        try { d = JSON.parse(text) } catch (e) { d = null }
+        if (text.length <= 1048576) { try { d = JSON.parse(text) } catch (e) { d = null } }
         if (!d || d.ok !== true) return             // failed: the kept answer stands
         root.info = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
                       pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
