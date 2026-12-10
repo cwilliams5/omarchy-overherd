@@ -53,16 +53,20 @@ it keeps watch over the herd.)
   agent.** One per change, never one per monitor. A click lands you on the
   agent and counts as seeing it. An agent that keeps finishing in the
   background tells you once, until you've looked. Like any Omarchy
-  notification, they wait in its history while you're away.
+  notification, they wait in its history while you're away, so a "needs
+  you" one says what kind of wait it is and where the agent runs, not the
+  command it asks to run (that can hold a secret); the panel shows it, and a
+  setting puts it in notifications too.
 
-  <img src="media/toast.png" alt="An Overherd notification with its logo: an agent needs you, with the command it asks to run" width="480">
+  <img src="media/toast.png" alt="An Overherd notification with its logo: an agent needs you, a permission prompt, and where it runs" width="480">
 
 - **Claude Code, Codex and Grok, in Herdr or not.** Inside Herdr, every
   agent Herdr tracks. Outside it: Claude Code from its own session files,
   Grok from its own list of open sessions, Codex from its terminal
   window's title.
 - **Your limits at a glance.** Compact usage bars under the list, from the
-  same records Omarchy's Agents widget shows.
+  same records Omarchy's Agents widget shows. Hover one for the exact
+  percentage and when it resets.
 - **Keyboard all the way.** Arrows and Enter in the panel, `g` for the
   settings, `i` to fold the idle agents, and a command to bind for "take me
   to whoever needs me most" ([Keys](#keys)).
@@ -178,20 +182,26 @@ o.bind("SUPER + ALT + A", "Overherd: go to the agent that needs me", "omarchy-sh
 Nothing polls. Herdr and Claude Code push their changes, so with nothing
 happening Overherd starts no process and uses no CPU. Measured:
 
-- **Live,** on a bar with 9 agents during normal work (10 minutes, the
-  shell's child processes sampled 50 times a second, so anything under
-  about 20 ms can be missed): **3 Overherd processes** (one window lookup
-  when an agent finished, one Herdr snapshot, one usage update), against
-  455 from the other plugins on that bar.
+- **Live,** on a bar with 7 agents, a quiet 10 minutes (the shell's child
+  processes sampled 50 times a second, so anything under about 20 ms can
+  be missed): **2 Overherd processes** (one notification, one usage
+  update), against 361 from the other plugins on that bar. What each agent
+  change costs is counted exactly in the rig, below.
 - **In a test rig** with 16 Herdr agents and 2 Claude sessions outside
   Herdr, every process counted: idle for 5 minutes, panel closed or open,
   no process of its own (Omarchy's usage updater once, when its widget
-  isn't on the bar) and 0.00 s of CPU. 24 status changes in 2 minutes: one
-  window lookup (a finish in the tab Herdr shows; background tabs need
-  none), no Herdr snapshots, 0.06 to 0.08 s of CPU.
+  isn't on the bar) and 0.00 s of CPU. 24 Herdr status changes in 2
+  minutes: one window lookup (a finish in the tab Herdr shows; background
+  tabs need none), no Herdr snapshots, 0.05 s of the shell's CPU plus
+  0.11 s in the short processes it started (seven notifications, the
+  lookup). A Claude session changing state 12 times in a minute (its
+  session file rewritten each time, as Claude does when a turn starts and
+  ends): each change read once or twice through the bounded read, each
+  finish one window lookup; 0.03 s of the shell's CPU plus 0.29 s in those
+  processes.
 - **Opening the panel:** one Herdr snapshot per session, and one short
   transcript read per Claude session whose numbers don't come from Earmark
-  (two short processes each: `timeout` and `tail`).
+  (two short processes each: `timeout` and the bounded read's `tail`).
 - Overherd runs inside the shell's own process: it has no memory of its own
   to report.
 
@@ -212,12 +222,14 @@ nothing anywhere.
   walks `/proc` (process names, command lines, and the environment of
   `herdr` processes, to tell your Herdr clients apart from another
   user's), only when a decision needs it.
-- **How files are read:** a file is read into the shell only after Qt's
-  listing of its folder shows a regular file within a size cap (64 KB for
-  the settings, 256 KB for most agent files); a FIFO, a device or an
-  oversized file is never opened. Files that grow with use (Codex's thread
-  index, transcripts, event logs) are read only as fixed-size ends, by
-  `tail` or `head` under a timeout. Herdr's answers are capped at 16 MB.
+- **How files are read:** never loaded whole into the shell. Every file
+  goes through `bin/overherd-read` under a timeout: a regular file only
+  (a FIFO, a device or a folder is refused, and a file is opened
+  non-blocking), at most a cap per file (64 KB for the settings, 256 KB for
+  most agent files) and a total per batch; what Overherd parses is exactly
+  what that read returned. Files that grow with use (transcripts, event
+  logs, Codex's thread index) are read only as fixed-size ends. Herdr's
+  answers are capped at 16 MB and its socket lines at 1 MB.
 - **Read with "Read agent transcripts" on** (the default): the end of an
   agent's own files (Claude's transcript, Codex's rollout, Grok's session
   files) for the request it's waiting on, its title, and its model and
@@ -233,7 +245,8 @@ nothing anywhere.
   asks the provider for your limits, and can switch accounts.
   `"refreshUsage": "never"` turns it off.
 - **Notifications** are plain text: anything Omarchy would show as markup
-  or a link is defanged with lookalike characters. `bin/overherd-jump
+  or a link is defanged with lookalike characters. By default a "needs you"
+  one never contains what the agent asks (see the setting). `bin/overherd-jump
   notify` sends them to the notification server over D-Bus, as
   `omarchy-notification-send` would, but with the agent's title and request
   passed in its environment: a process's arguments are readable by every
@@ -352,7 +365,7 @@ is never saved over: Overherd says so in the panel and, at start-up, runs on
 safe defaults with notifications and transcript reads off until it's fixed.
 
 <p align="center">
-  <img src="media/settings.png" alt="Overherd's settings view: rows, agent transcripts, notifications and panel options" width="420">
+  <img src="media/settings.png" alt="Overherd's settings view: rows, agent transcripts and notifications" width="420">
 </p>
 
 | In the panel | Key | Default | What |
@@ -363,6 +376,7 @@ safe defaults with notifications and transcript reads off until it's fixed.
 | Show what a waiting agent asks | `showRequests` | `true` | Show the command or question a waiting agent asks. |
 | When an agent needs you | `notifyBlocked` | `true` | A notification when an agent starts waiting on you. |
 | When an agent finishes | `notifyDone` | `true` | A notification when an agent finishes while you can't see it. |
+| With what the agent asks | `notifyRequests` | `false` | Put the command or question itself in a "needs you" notification. Off, it says only the kind of wait (permission, a question) and where. Notifications stay in Omarchy's history. |
 | Visible / Focused | `seenWhen` | `"visible"` | When an agent counts as seen: `"visible"` (its window is on a workspace shown on any monitor) or `"focused"` (only the window you're using). Seen agents get no notification and aren't marked finished. |
 | Usage bars | `showUsage` | `true` | The compact usage bars under the list. |
 | | `usageAgents` | `[]` | Which agents' usage to show and refresh, e.g. `["claude"]`; empty: every one with limits. |
