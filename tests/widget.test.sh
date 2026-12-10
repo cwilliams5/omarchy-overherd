@@ -221,9 +221,10 @@ ShellRoot {
     function settingsCursor(): string { return String(wl.item.settingsCursor) + "/" + (wl.item.settingKeys[wl.item.settingsCursor] || "") }
     function move(dy: int): string { wl.item.panelKeys.moveRequested(0, dy); return "ok" }
     function moveX(dx: int): string { wl.item.panelKeys.moveRequested(dx, 0); return "ok" }
-    function enter(): string { wl.item.panelKeys.activateRequested(); return "ok" }
+    function enter(): string { wl.item.panelKeys.activateRequested(0); return "ok" }
     function clickToggle(key: string): string { var t = findIn(wl.item.panelKeys, "toggle-" + key); if (!t) return "none"; t.clicked(); return "ok" }
     function setting(key: string): string { return JSON.stringify(svc.setting(key)) }
+    function clickId(key: string): string { return svc.clickHandle(key) }
     function watchSettings(on: string): string { svc.watchSettings = on === "true"; return "ok" }
     function saveTwo(): string { return (svc.saveSetting("notifyBlocked", false) && svc.saveSetting("showWorking", false)) ? "saved" : "refused" }
   }
@@ -274,7 +275,8 @@ E herdr pane report-agent --source test --agent claude --state working "$P1" >/d
 eventually 5 "(the focused pane's agent works)" '[ "$(agent_status "default/$P1")" = working ]'
 E herdr pane report-agent --source test --agent claude --state idle "$P1" >/dev/null
 eventually 5 "Herdr's active-tab agent finishing with no client attached: finished, not seen" '[ "$(agent_status "default/$P1")" = done ]'
-eventually 3 "...with a finished toast, its click a jump through the service" 'grep -q "^notify .*click=default/$P1 .*head=.*finished" "$CALLS"'
+eventually 3 "...with a finished toast, its click a jump through the service (an opaque handle, not the key)" 'grep -q "^notify .*click=$(ipc test clickId "default/$P1") .*head=.*finished" "$CALLS"' \
+  && [[ $(ipc test clickId "default/$P1") =~ ^[0-9a-f]{24}$ ]] || fail "(the click handle: $(ipc test clickId "default/$P1"))"
 E herdr pane report-agent --source test --agent claude --state blocked "$P1" >/dev/null
 eventually 5 "(back to waiting)" '[ "$(agent_status "default/$P1")" = blocked ]'
 
@@ -332,7 +334,7 @@ eventually 5 "panel open: a state change re-reads that one session's details" '[
 # Busy -> idle outside Herdr, while not on screen: finished, not seen.
 status_of() { ipc test rows | python3 -I -c "import json,sys; r=json.load(sys.stdin); m=[x.split('|')[0] for x in r if sys.argv[1] in x]; print(m[0] if m else '(no row)')" "$1"; }
 eventually 3 "outside Herdr: busy -> idle while not on screen counts as finished, not seen" '[ "$(status_of "proj · outside")" = done ]'
-eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^notify .*click=claude/$SID .*head=Fix the hello file finished" "$CALLS"'
+eventually 3 "...with a clickable notification that jumps to it" 'grep -q "^notify .*click=$(ipc test clickId "claude/$SID") .*head=Fix the hello file finished" "$CALLS"'
 ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'proj · outside' in x and x.startswith('done')][0])" "$ROWS" 2>/dev/null)
 [ -n "$DIDX" ] && ipc test tapRow "$DIDX" >/dev/null
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
@@ -432,6 +434,9 @@ H0=$(grep -c "^hyprctl dispatch" "$CALLS")
 CLICKOUT=$(E $CLICK 2>&1)
 eventually 3 "a finished toast clicked 4 s later clears the mark (its click is the service's jump)" '[ "$(claude_status)" = idle ]'
 eventually 3 "...and lands on its window" '[ "$(grep -c "^hyprctl dispatch" "$CALLS")" -gt "$H0" ]' || echo "  (the click: $CLICK: $CLICKOUT)"
+[ "$(ipc test clickId "claude/$SID")" != "$(printf %s "claude/$SID" | md5sum | cut -c1-24)" ] && pass "a handle is salted (not the bare hash of its key, which anyone could compute)" || fail "an unsalted click handle"
+[ "$(ipc io.github.cwilliams5.overherd.control jump 0123456789abcdef01234567)" = "no such agent" ] && pass "a click whose handle no agent has: nothing" || fail "an unknown handle jumped"
+[ "$(ipc io.github.cwilliams5.overherd.control jump "claude/$SID")" = ok ] && pass "an older notification's click (the key itself) still jumps" || fail "a key click refused"
 touch "$D/slowwhere"
 set_status busy; sleep 1; set_status idle
 eventually 7 "the window lookup answering 2.5 s late: the finish still counts (marked, toasted)" '[ "$(claude_status)" = done ] && [ "$(grep -c finished "$CALLS")" = $((F0 + 4)) ]'
@@ -464,14 +469,14 @@ ROWS=$(ipc test rows)
 IDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'touch hello' in x][0])" "$ROWS")
 HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.startswith('blocked') and 'touch hello' not in x][0])" "$ROWS")
 ipc test tapRow "$HIDX" >/dev/null
-eventually 5 "jumping to a Herdr agent with no client open launches Omarchy's Herdr" 'grep -q "^omarchy-launch-terminal-herdr" "$CALLS"'
+eventually 5 "jumping to a Herdr agent with no client open launches Omarchy's Herdr" 'grep -qx "omarchy-launch-tui herdr" "$CALLS"'
 FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["snapshot"]["focused_pane_id"])')
 [ "$FOCUSED" = "$P1" ] && pass "...after focusing that agent in its Herdr session" || fail "Herdr focus is $FOCUSED, wanted $P1"
 
 : > "$CALLS"
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
 eventually 5 "a newly blocked agent sends one clickable notification" \
-  'grep -q "^notify .*click=default/$P2 .*head=.* needs you" "$CALLS"'
+  'grep -q "^notify .*click=$(ipc test clickId "default/$P2") .*head=.* needs you" "$CALLS"'
 grep -q "^notify image=$D/repo/icon.svg " "$CALLS" && pass "...with Overherd's tile as its picture" || fail "notification image: $(grep '^notify' "$CALLS")"
 [ "$(grep -c '^notify' "$CALLS")" = 1 ] && pass "...exactly one" || fail "notifications: $(grep -c '^notify' "$CALLS")"
 grep -q '^omarchy-notification-send' "$CALLS" && fail "a notification went through omarchy-notification-send (its text in argv)" || pass "...sent by the helper, not omarchy-notification-send (whose arguments carry the text)"
@@ -705,7 +710,7 @@ echo '{"launchCommand": ["myterm", "herdr"]}' > "$H/.config/omarchy/overherd.jso
 sleep 1; [ "$(ipc test setting launchCommand)" != '["myterm","herdr"]' ] && pass "(an old launchCommand in the file: not a setting)" || fail "launchCommand still read as a setting"
 ROWS=$(ipc test rows); HIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if x.endswith('|alpha')][0])" "$ROWS" 2>/dev/null)
 [ -n "$HIDX" ] && ipc test tapRow "$HIDX" >/dev/null
-eventually 5 "an old launchCommand is ignored: a jump with no Herdr window open uses Omarchy's own launcher" 'grep -q "^omarchy-launch-terminal-herdr" "$CALLS"'
+eventually 5 "an old launchCommand is ignored: a jump with no Herdr window open uses Omarchy's own launcher" 'grep -qx "omarchy-launch-tui herdr" "$CALLS"'
 grep -q '^myterm' "$CALLS" && fail "the old launchCommand ran" || pass "...and never the command from the file"
 rmsettings
 # The settings file is read only when the folder's listing shows a regular
@@ -753,6 +758,8 @@ L1=$(grep -c . "$LOG"); C1=$(awk '{print $14+$15}' /proc/$QPID/stat)
 # Toasts by default (release review X2): never what an agent asks (the
 # outside Claude asked to run `touch hello.txt`).
 grep -q . "$NOTES" && pass "(toasts were sent: $(grep -c . "$NOTES"))" || fail "no toasts logged"
+BADCLICK=$(grep -o ' click=[^ ]*' "$NOTES" | grep -vE '^ click=([0-9a-f]{24})?$' | head -3)
+[ -z "$BADCLICK" ] && pass "every toast's click is an opaque handle (or none): no agent key in its arguments" || fail "toast clicks that aren't handles: $BADCLICK"
 grep -E '^notify .*touch hello' "$NOTES" 2>/dev/null | head -1 | grep -q . && fail "a default toast showed the request" || pass "no default toast shows what an agent asks"
 
 # Agent text (titles, requests, workspace names) never in a helper's
@@ -760,7 +767,7 @@ grep -E '^notify .*touch hello' "$NOTES" 2>/dev/null | head -1 | grep -q . && fa
 grep -q '^notify$' "$ARGVS" && grep -q '^herdr ' "$ARGVS" && grep -q '^pid ' "$ARGVS" && pass "(the helper ran: toasts and jumps)" || fail "helper runs: $(sort -u "$ARGVS" | head -5 | tr '\n' '|')"
 BAD=$(grep -E 'Fix the hello|touch hello|alpha|bravo|needs you|finished|herdr\.sock' "$ARGVS" | head -3)
 [ -z "$BAD" ] && pass "no agent text, workspace name or socket path in any helper's arguments" || fail "agent text in argv: $BAD"
-grep -v -E '^(notify|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | grep -q . && fail "unexpected helper arguments: $(grep -v -E '^(notify|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | tr '\n' '|')" || pass "...only subcommands, pane ids, pids and window addresses"
+grep -v -E '^(notify|salt|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | grep -q . && fail "unexpected helper arguments: $(grep -v -E '^(notify|salt|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | tr '\n' '|')" || pass "...only subcommands, pane ids, pids and window addresses"
 
 SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS")
 [ -z "$SEALS" ] && pass "sealed: the test's Quickshell is on the private bus (which starts nothing), scratch HOME and XDG, no real display" || fail "seals: $SEALS"

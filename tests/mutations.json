@@ -1014,7 +1014,7 @@
   {
     "name": "u10-slot-narrow",
     "file": "src/BarWidget.qml",
-    "find": "    slotSize: Style.bar.iconSlot * (labelText !== \"\" ? 2 : 1)\n",
+    "find": "    slotSize: Style.bar.iconSlot * (labelText !== \"\" && button.labelExtent === undefined ? 2 : 1)\n",
     "replace": "",
     "why": "the bar's count spills out of a one-icon slot (U10)",
     "suites": [
@@ -1197,7 +1197,7 @@
     "suites": [
       "widget"
     ],
-    "find": "    toast(n.head, n.body, a.key, a.source === \"codex\" ? a.address : \"\")",
+    "find": "    toast(n.head, n.body, clickHandle(a.key), a.source === \"codex\" ? a.address : \"\")",
     "replace": "    Util.execArgv([\"omarchy-notification-send\", \"--app-name\", \"Overherd\", \"-u\", \"normal\", n.head, n.body, \"--exec\", \"omarchy-shell\", \"-q\", \"io.github.cwilliams5.overherd.control\", \"jump\", a.key])",
     "why": "a toast's title and request in argv (M6)"
   },
@@ -1207,7 +1207,7 @@
     "suites": [
       "widget"
     ],
-    "find": "    toast(n.head, n.body, a.key, a.source === \"codex\" ? a.address : \"\")",
+    "find": "    toast(n.head, n.body, clickHandle(a.key), a.source === \"codex\" ? a.address : \"\")",
     "replace": "    toast(n.head, n.body, \"\", a.source === \"codex\" ? a.address : \"\")",
     "why": "a toast without its click (M6)"
   },
@@ -1237,8 +1237,8 @@
     "suites": [
       "jump"
     ],
-    "find": "clean = {k: v for k, v in os.environ.items() if not k.startswith((\"OVERHERD_\", \"HERDR_\"))}",
-    "replace": "clean = dict(os.environ)",
+    "find": "if not k.startswith((\"OVERHERD_\", \"HERDR_\")) and k != \"MALLOC_CONF\"}",
+    "replace": "if k != \"MALLOC_CONF\"}",
     "why": "the launched Herdr terminal inherits the helper's agent text (M6)"
   },
   {
@@ -1381,5 +1381,75 @@
     "find": "      Component.onDestruction: Qt.callLater(root.pruneUsage)  // deleted, or only the rows rebuilt",
     "replace": "      Component.onDestruction: root.setUsage(agentId, null)",
     "why": "any change in the usage folder drops every record's bars until it's read again, and for good if that read fails"
+  },
+  {
+    "name": "click-raw-key",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    toast(n.head, n.body, clickHandle(a.key), a.source === \"codex\" ? a.address : \"\")",
+    "replace": "    toast(n.head, n.body, a.key, a.source === \"codex\" ? a.address : \"\")",
+    "why": "a toast's click carries the agent's key (a Herdr session name, a Claude session id) in its arguments (#17591)"
+  },
+  {
+    "name": "click-handle-unresolved",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (!/^[0-9a-f]{24}$/.test(id)) return id",
+    "replace": "    return id",
+    "why": "a toast's click (a handle) finds no agent"
+  },
+  {
+    "name": "click-unsalted",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    return Qt.md5(clickSalt + \"\\n\" + key).slice(0, 24)",
+    "replace": "    return Qt.md5(key).slice(0, 24)",
+    "why": "a click handle anyone can compute from a guessed session name"
+  },
+  {
+    "name": "salt-mode-unchecked",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "    return kind(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077",
+    "replace": "    return kind(st.st_mode) and st.st_uid == os.getuid()",
+    "why": "a salt (or its folder) other accounts can read is used"
+  },
+  {
+    "name": "notify-takes-keys",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "CLICK = re.compile(r\"^[0-9a-f]{24}$\")",
+    "replace": "CLICK = re.compile(r\"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$\")",
+    "why": "the helper sends a click that is an agent's key"
+  },
+  {
+    "name": "launch-or-focus-herdr",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "DEFAULT_LAUNCH = [\"omarchy-launch-tui\", \"herdr\"]",
+    "replace": "DEFAULT_LAUNCH = [\"omarchy-launch-terminal-herdr\"]",
+    "why": "Omarchy 4.6's Herdr launcher focuses any Herdr window, another session's too: the jump lands there and counts as seen"
+  },
+  {
+    "name": "launch-keeps-malloc",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "if not k.startswith((\"OVERHERD_\", \"HERDR_\")) and k != \"MALLOC_CONF\"}",
+    "replace": "if not k.startswith((\"OVERHERD_\", \"HERDR_\"))}",
+    "why": "the Herdr terminal Overherd opens inherits the shell's MALLOC_CONF (Omarchy 4.6 strips it)"
   }
 ]

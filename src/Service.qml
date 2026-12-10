@@ -212,7 +212,7 @@ Item {
     onRunningChanged: if (running) text = ""
     onExited: function(code, status) { Qt.callLater(function() { if (code === 0) root.readSessions(listSessions.text) }) }
   }
-  Component.onCompleted: { listSessions.running = true; if (owner) readSettings() }
+  Component.onCompleted: { listSessions.running = true; if (owner) { readSettings(); saltProc.running = true } }
 
   function readSessions(text) {
     if (text.length > 4194304) return               // over the cap: not a list to trust
@@ -471,9 +471,40 @@ Item {
     return ["timeout", "-k", "2", String(seconds), "bash", "-lc", 'exec "$@"', "bash", jumpPath].concat(args)
   }
   // A notification: the helper sends it over D-Bus as omarchy-notification-send
-  // would (Overherd's picture; a click asks this service to jump to `click`,
-  // the agent's key: ids only, no agent text, so a toast in Omarchy's history
-  // still jumps after a reload; Cody, 2026-12-08).
+  // would (Overherd's picture; a click asks this service to jump to `click`).
+  // The click carries an opaque handle, a salted hash of the agent's key, not
+  // the key (#17591: a click's arguments are visible to every account, and a
+  // key holds a Herdr session's name or a Claude session's id). The salt (the
+  // helper's, private, cleared at reboot) outlives reloads and shell
+  // restarts, so a toast in Omarchy's history still jumps (Cody, 2026-12-08
+  // and 12-10). No salt yet: the toast goes without a click.
+  property string clickSalt: ""
+  Process {
+    id: saltProc
+    command: root.helperCommand(["salt"], 3)
+    property string text: ""
+    stdout: StdioCollector { onStreamFinished: saltProc.text = text }
+    onRunningChanged: if (running) text = ""
+    onExited: function(code, status) {
+      var t = text
+      Qt.callLater(function() {
+        var r = code === 0 ? Model.readJson(t) : null
+        if (r && r.ok === true && /^[0-9a-f]{32}$/.test(String(r.salt))) root.clickSalt = r.salt
+      })
+    }
+  }
+  function clickHandle(key) {
+    if (clickSalt === "") { if (!saltProc.running) saltProc.running = true; return "" }
+    return Qt.md5(clickSalt + "\n" + key).slice(0, 24)
+  }
+  // A click's handle back to the agent's key; anything else is a key as an
+  // older notification carried it (its agent may still be there).
+  function keyOfClick(id) {
+    if (!/^[0-9a-f]{24}$/.test(id)) return id
+    if (clickSalt === "") return ""
+    for (var i = 0; i < agents.length; i++) if (clickHandle(agents[i].key) === id) return agents[i].key
+    return ""
+  }
   // `codexWindow`: a Codex row's window, sent only if a codex runs in it.
   property var toastQueue: []
   function toast(head, body, click, codexWindow) {
@@ -496,7 +527,7 @@ Item {
   function notify(a, status) {
     if (!owner || !a || !jumpArgs(a)) return
     var n = Model.toastText(Model.notifyText(a, status, nameOptions(a)))
-    toast(n.head, n.body, a.key, a.source === "codex" ? a.address : "")
+    toast(n.head, n.body, clickHandle(a.key), a.source === "codex" ? a.address : "")
   }
 
   // ================================================================= jump
@@ -765,7 +796,7 @@ Item {
       ShellIpc {
         target: "io.github.cwilliams5.overherd.control"
         function focusUrgent(): string { return root.jumpUrgent() ? "ok" : "nobody needs you" }
-        function jump(key: string): string { return root.jump(key) ? "ok" : "no such agent" }
+        function jump(click: string): string { return root.jump(root.keyOfClick(click)) ? "ok" : "no such agent" }
         function refresh(): string { root.recheck(); return "ok" }
         function state(): string {
           return JSON.stringify({ counts: root.counts, herdrLive: root.herdrLive, settingsError: root.settingsError,

@@ -174,9 +174,10 @@ Panel {
       }
     }
     // A count needs room beside the mark: a wider slot while one shows, none
-    // on a vertical bar (as Omarchy's power widget does with its percentage).
+    // on a vertical bar. From Omarchy 4.6 the button widens itself for its
+    // label (labelExtent); on 4.5 the slot doubles, as its power widget did.
     labelText: root.bar && root.bar.vertical ? "" : root.barLabel
-    slotSize: Style.bar.iconSlot * (labelText !== "" ? 2 : 1)
+    slotSize: Style.bar.iconSlot * (labelText !== "" && button.labelExtent === undefined ? 2 : 1)
     active: root.counts.needs > 0
     tooltipText: root.summary
     onPressed: function(buttonCode) {

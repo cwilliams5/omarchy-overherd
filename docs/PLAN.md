@@ -52,11 +52,26 @@ finding with its precedent.
   after a jump lands. `marketplace.md` in the omarchy-plugin skill has the
   patterns (dotfiles 31af7a5).
 
+- Round 3, 2026-12-10, before tagging 1.0.0: the reviewer's comments
+  from 12-07 to 12-10 (one new rule that applies, #17591) and Omarchy
+  4.6.1's source (4.6 shipped 12-05; the reviewer tests on it). A toast's
+  click carries an opaque handle, a salted hash of the agent key (Cody's
+  call; the salt from `overherd-jump salt`, private, in the runtime
+  folder). 4.6: the jump opens Herdr with `omarchy-launch-tui` (4.6's
+  `omarchy-launch-terminal-herdr` focuses any Herdr window, another
+  session's too), the bar slot doubles only where the button doesn't widen
+  itself, the launch drops `MALLOC_CONF`; README notes (fullscreen holds
+  notifications back, account switching only offered, Herdr's integration
+  added by Omarchy's agent installer). Not run on 4.6 yet.
+
 To explain in the submission's notes: the usage updater on `auto` (the
 cited precedents were about sending data to AI providers); Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
 only; at most 200 / 64 files, read through the bounded read); a toast's
-click carries the agent key (ids only, a Herdr session name at most).
+click carries an opaque handle (#17591), its salt a private file in the
+runtime folder; the live sources need no setup (Herdr is a base package from
+4.6, Claude's session files need no hook): Herdr's integration only joins a
+Herdr agent with its session (Omarchy's agent installer adds it from 4.6).
 
 ## Decisions (don't reopen)
 
@@ -96,8 +111,9 @@ click carries the agent key (ids only, a Herdr session name at most).
   Not transient: they wait in Omarchy's history for a user away from the
   machine; a stale click only focuses something. A "needs you" toast says
   the kind of wait, not the request, unless `notifyRequests` is on. A
-  click carries the agent key, not an in-memory short id (Cody,
-  2026-12-08): a toast in the history must still jump after a reload.
+  click carries a salted hash of the agent key, not the key (#17591) and not
+  an in-memory short id: a toast in the history must still jump after a
+  reload (Cody, 2026-12-08, 2026-12-10).
 - **Background cost:** transcripts are read for row details only while a
   panel is open (on opening, then per state change), never on a timer;
   never add file-reading timers. "Read agent transcripts" is the one off

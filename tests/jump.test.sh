@@ -36,7 +36,7 @@ echo "herdr $* SOCK=${HERDR_SOCKET_PATH:-}" >> "$OVH_CALLS"
 echo '{"result":{}}'
 EOF
 for l in omarchy-launch-terminal-herdr omarchy-launch-tui; do
-  printf '#!/bin/bash\necho "%s $*" >> "$OVH_CALLS"\nenv | grep -E "^(OVERHERD|HERDR)_" | sed "s/^/launch-env /" >> "$OVH_CALLS"\n' "$l" > "$D/bin/$l"
+  printf '#!/bin/bash\necho "%s $*" >> "$OVH_CALLS"\nenv | grep -E "^((OVERHERD|HERDR)_|MALLOC_CONF=)" | sed "s/^/launch-env /" >> "$OVH_CALLS"\n' "$l" > "$D/bin/$l"
 done
 chmod +x "$D/bin/"*
 cp /usr/bin/cat "$D/fake/herdr"
@@ -95,9 +95,9 @@ ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta
 check "named session with a client: that session's window, not the default's" "r.get('window')=='0xc1'"
 
 pkill -P "$T1"; kill "$T1"; wait "$T1" 2>/dev/null
-ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK"
-check "no client open: Omarchy's own Herdr launcher" "r.get('action')=='launched' and any(x=='omarchy-launch-terminal-herdr ' or x=='omarchy-launch-terminal-herdr' for x in c)"
-check "...and the terminal it opens gets none of the helper's OVERHERD_* or HERDR_* variables" "not any(x.startswith('launch-env') for x in c)"
+ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" MALLOC_CONF=background_thread:true
+check "no client open: a new window by Omarchy's TUI launcher (not 4.6's launch-or-focus, which can raise another session's window)" "r.get('action')=='launched' and any(x=='omarchy-launch-tui herdr' for x in c)"
+check "...and the terminal it opens gets none of the helper's OVERHERD_* or HERDR_* variables, nor the shell's MALLOC_CONF" "not any(x.startswith('launch-env') for x in c)"
 
 ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" HERDR_SESSION=leak HERDR_PANE_ID=w9:p9 HERDR_TAB_ID=w9:t9
 check "the caller's HERDR_* (a jump run from inside Herdr) never reach herdr: only the socket it was given" \
@@ -194,18 +194,20 @@ if sealed_bus_start "$ROOT/tests/nested-bus.conf"; then
       DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$D/home" PATH="$D/bin:$PATH" OVH_CALLS="$CALLS" OVH_FIX="$FIX" "$@" "$ROOT/bin/overherd-jump" notify 2>/dev/null | tail -1); }
   sent() { python3 -I -c "import json,os,sys; L=[json.loads(x) for x in open(sys.argv[1])] if os.path.exists(sys.argv[1]) else []; n=L[-1] if L else {}; sys.exit(0 if ($1) else 1)" "$NLOG"; }
   ncheck() { if sent "$2"; then echo "PASS $1"; else echo "FAIL $1 (result: $RESULT; sent: $(cat "$NLOG" 2>/dev/null))"; FAILS=$((FAILS + 1)); fi; }
-  N OVERHERD_HEAD="Fix it needs you" OVERHERD_BODY="Run: export TOKEN=s3cret && make" OVERHERD_IMAGE="$ROOT/icon.svg" OVERHERD_CLICK="default/w1:p1"
+  N OVERHERD_HEAD="Fix it needs you" OVERHERD_BODY="Run: export TOKEN=s3cret && make" OVERHERD_IMAGE="$ROOT/icon.svg" OVERHERD_CLICK="0123456789abcdef01234567"
   ncheck "notify: the title and request reach the server (from the environment)" "len(L)==1 and n['app']=='Overherd' and n['summary']=='Fix it needs you' and n['body']=='Run: export TOKEN=s3cret && make'"
-  ncheck "...with Omarchy's hints: urgency normal, Overherd's picture, the click as an argument list" "n['hints']=={'urgency': 1, 'image-path': '$ROOT/icon.svg', 'omarchy-exec-argv': json.dumps(['omarchy-shell', '-q', 'io.github.cwilliams5.overherd.control', 'jump', 'default/w1:p1'])} and n['timeout']==-1 and n['icon']=='' and n['replaces']==0"
+  ncheck "...with Omarchy's hints: urgency normal, Overherd's picture, the click as an argument list" "n['hints']=={'urgency': 1, 'image-path': '$ROOT/icon.svg', 'omarchy-exec-argv': json.dumps(['omarchy-shell', '-q', 'io.github.cwilliams5.overherd.control', 'jump', '0123456789abcdef01234567'])} and n['timeout']==-1 and n['icon']=='' and n['replaces']==0"
   N OVERHERD_HEAD="Overherd updated" OVERHERD_BODY="Version 9 is installed."
   ncheck "notify without a click: no click hint" "len(L)==1 and 'omarchy-exec-argv' not in n['hints'] and 'image-path' not in n['hints']"
   N OVERHERD_HEAD="x" OVERHERD_BODY="y" OVERHERD_CLICK="default/w1:p1; rm -rf ~"
-  ncheck "notify: a malformed click key is refused, nothing sent" "L==[]"
+  ncheck "notify: a malformed click is refused, nothing sent" "L==[]"
+  N OVERHERD_HEAD="x" OVERHERD_BODY="y" OVERHERD_CLICK="default/w1:p1"
+  ncheck "notify: a click that is an agent's key, not an opaque handle, is refused (#17591)" "L==[]"
   N OVERHERD_HEAD="" OVERHERD_BODY="y"
   ncheck "notify: no headline, nothing sent" "L==[]"
-  N OVERHERD_HEAD="Fake needs you" OVERHERD_BODY="y" OVERHERD_CLICK="codex/0xb2" OVERHERD_CODEX_WINDOW=0xb2
+  N OVERHERD_HEAD="Fake needs you" OVERHERD_BODY="y" OVERHERD_CLICK="0123456789abcdef01234567" OVERHERD_CODEX_WINDOW=0xb2
   ncheck "notify for a Codex row whose window runs no codex (a title any program can set): nothing sent" "L==[]"
-  N OVERHERD_HEAD="Thread needs you" OVERHERD_BODY="y" OVERHERD_CLICK="codex/0xc8" OVERHERD_CODEX_WINDOW=0xc8
+  N OVERHERD_HEAD="Thread needs you" OVERHERD_BODY="y" OVERHERD_CLICK="0123456789abcdef01234567" OVERHERD_CODEX_WINDOW=0xc8
   ncheck "notify for a Codex row with a codex in its window: sent" "len(L)==1 and n['summary']=='Thread needs you'"
   N OVERHERD_HEAD="x" OVERHERD_BODY="y" OVERHERD_CODEX_WINDOW="0xc8;x"
   ncheck "notify: a malformed Codex window is refused" "L==[]"
@@ -213,6 +215,26 @@ if sealed_bus_start "$ROOT/tests/nested-bus.conf"; then
 else
   echo "FAIL no private bus for the notify checks"; FAILS=$((FAILS + 1))
 fi
+
+# salt: the private salt of the click handles, made once, in the runtime folder.
+ARGS=(salt); go
+check "salt: 32 hex digits, made on first use" "r.get('ok') and len(r.get('salt',''))==32"
+S1=$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get("salt",""))' "$RESULT")
+[ "$(stat -c %a "$D/run/overherd")" = 700 ] && [ "$(stat -c %a "$D/run/overherd/click-salt")" = 600 ] \
+  && echo "PASS salt: the folder 0700, the file 0600" || { echo "FAIL salt modes: $(stat -c '%a %n' "$D/run/overherd" "$D/run/overherd/click-salt")"; FAILS=$((FAILS + 1)); }
+go; check "salt: the same one next time (a toast in the history still resolves)" "r.get('salt')=='$S1'"
+chmod 640 "$D/run/overherd/click-salt"; go
+check "salt: one others can read is refused" "r.get('ok') is False and 'salt' not in r"
+rm -f "$D/run/overherd/click-salt"; ln -s "$D/home/elsewhere" "$D/run/overherd/click-salt"; go
+check "salt: a link in its place is refused" "r.get('ok') is False"
+[ -e "$D/home/elsewhere" ] && { echo "FAIL salt: written through a link"; FAILS=$((FAILS + 1)); } || echo "PASS salt: ...and nothing is written where it points"
+rm -f "$D/run/overherd/click-salt"; : > "$D/run/overherd/click-salt"; chmod 600 "$D/run/overherd/click-salt"; go
+check "salt: an empty one (a write cut short) is made again" "r.get('ok') and len(r.get('salt',''))==32 and r.get('salt')!='$S1'"
+chmod 755 "$D/run/overherd"; go
+check "salt: a folder others can read is refused" "r.get('ok') is False"
+chmod 700 "$D/run/overherd"
+ARGS=(salt); go XDG_RUNTIME_DIR=
+check "salt: no runtime folder, no salt" "r.get('ok') is False"
 
 echo "jump: $FAILS failed"
 exit $FAILS

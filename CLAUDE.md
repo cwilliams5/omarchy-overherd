@@ -196,9 +196,14 @@ Omarchy facts behind each answer.
    history (#15528, #17307). Jumps and toasts run as Processes under
    `timeout -k`, one at a time (jumps: the latest wins; toasts: a queue of
    20), never detached (#17219); a jump counts as seen only once the helper
-   says it landed (#17056). A toast's click carries the agent key (ids
-   only), so one in Omarchy's history still jumps after a reload (Cody,
-   2026-12-08: no in-memory short ids). Why: `/proc/<pid>/cmdline` is readable by every account on the
+   says it landed (#17056). A toast's click carries an opaque handle, a
+   salted hash of the agent key (#17591: a key holds a Herdr session's name
+   or a Claude session's id), never the key; the salt (`overherd-jump
+   salt`: 16 random bytes in `$XDG_RUNTIME_DIR/overherd/click-salt`, 0600,
+   cleared at reboot) outlives reloads and shell restarts, so a toast in
+   Omarchy's history still jumps (Cody, 2026-12-08: no in-memory short ids;
+   2026-12-10: the salted handle). The helper refuses a click that isn't a
+   handle; the service still takes a key from an older toast. Why: `/proc/<pid>/cmdline` is readable by every account on the
    machine, `/proc/<pid>/environ` only by the user's own; a request is the
    command an agent wants to run and can hold a secret. The marketplace's
    reviewer blocks this (a Medium on #16792, Dec 2026). The tests check it:
@@ -395,9 +400,10 @@ Omarchy facts behind each answer.
   `omarchy-notification-send` does (app name, urgency byte 1, `image-path`,
   `omarchy-exec-argv` as a JSON argument list), the text from
   `OVERHERD_HEAD` / `OVERHERD_BODY`. The click
-  is `omarchy-shell -q io.github.cwilliams5.overherd.control jump <key>`:
-  the service's own jump, so a click counts as seen (a toast for an agent
-  that's gone does nothing). After `omarchy plugin update` the shell keeps
+  is `omarchy-shell -q io.github.cwilliams5.overherd.control jump <handle>`
+  (rule 6; `Service.clickHandle` / `keyOfClick`, the salt fetched once when
+  the service starts): the service's own jump, so a click counts as seen (a
+  toast for an agent that's gone does nothing). After `omarchy plugin update` the shell keeps
   the old compiled QML until it restarts: `Model.VERSION` against
   manifest.json on disk gives one "restart the shell" notice per shell run
   (`Registry.firstUpdateNotice`: Registry.js outlives plugin reloads). Herdr's own pop-ups may show too while its
@@ -406,14 +412,15 @@ Omarchy facts behind each answer.
   from the `image-path` hint, and Qt paints an SVG's `currentColor` black, so
   `build.py` writes the tile's colours out.
 - **Jump**: `bin/overherd-jump` (`herdr <pane>`, `pid <pid>`, `window
-  <address>`, `notify`, read-only `where`) through Omarchy's
+  <address>`, `notify`, `salt`, read-only `where`) through Omarchy's
   `bash -lc 'exec "$@"'` pattern (`Service.helperCommand`, a Process under
   `timeout -k`), the
   socket, workspace label and title in `OVERHERD_SOCKET` / `OVERHERD_LABEL`
-  / `OVERHERD_TITLE`. With no Herdr window open it opens one with Omarchy's
-  own launcher (`omarchy-launch-terminal-herdr`; a named session with
-  `omarchy-launch-tui herdr --session <name>`), without the helper's
-  `OVERHERD_*` / `HERDR_*` variables.
+  / `OVERHERD_TITLE`. With no Herdr window open for that session it opens
+  one with Omarchy's TUI launcher (`omarchy-launch-tui herdr`, a named
+  session with `--session <name>`; not `omarchy-launch-terminal-herdr`,
+  which from 4.6 focuses any Herdr window instead), without the helper's
+  `OVERHERD_*` / `HERDR_*` variables or the shell's `MALLOC_CONF`.
 - **Usage**: one watch-only `FileView` per Omarchy usage record, read in batches through `BoundedRead`; a
   record's bars go only when Qt's listing no longer shows it (`pruneUsage`:
   Qt rebuilds every row on any change in the folder, and a failed re-read
@@ -581,6 +588,21 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Claude's `shell` status:** the turn is over but a background shell task
   still runs (Claude 2.1.327). Overherd maps it to idle, so such a session
   counts as finished.
+- **Omarchy 4.6.1 (read from its source 2026-12-10, not yet run on it):**
+  `omarchy-launch-terminal-herdr` is launch-or-focus on the app id
+  `org.omarchy.herdr`, which `omarchy-launch-tui herdr` also gives (so the
+  jump uses launch-tui); `BarIconButton` widens itself for its label
+  (`labelExtent`; Overherd doubles the slot only without it);
+  `PanelKeyCatcher.activateRequested(int modifiers)`; a fullscreen window
+  sends notifications to history (`Delivery.js` `quietReason`), an
+  `omarchy-sticky` hint exists; the usage updater no longer switches
+  accounts (`omarchy-agent-account-state alert`); the shell starts with
+  `MALLOC_CONF`; Herdr 0.9.5 is a base package and Omarchy's agent installer
+  runs `omarchy-agent-integrate-herdr` (Herdr's integration) for each agent
+  it installs; a new shell `cd` renames auto-named Herdr tabs (a
+  `tab_renamed` snapshot each). Unchanged: usage records, the Agents
+  widget's id and cadence, notification hints, plugin manifest and IPC.
+  Hyprland 0.57.2, Qt 6.12.1.
 - **Upstream to watch:** Omarchy draft PR #20757 (2026-11-29) adds a built-in
   "Active Agents" panel fed by hooks it merges into agents' settings on
   update. If it lands in a good form, Overherd should be able to step aside.

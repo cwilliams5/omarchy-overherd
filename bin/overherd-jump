@@ -26,8 +26,15 @@ by the user's own.
                                          OVERHERD_CODEX_WINDOW)
       Send a notification to the desktop's notification server over D-Bus,
       as omarchy-notification-send does (its image and click hints), with
-      the click asking the service to jump to OVERHERD_CLICK (an agent key).
+      the click asking the service to jump to OVERHERD_CLICK: an opaque
+      handle (24 hex digits, a salted hash of the agent's key), never the
+      key itself, since the click's arguments are visible to every account.
       With OVERHERD_CODEX_WINDOW, only if a codex process runs in it.
+  overherd-jump salt
+      The private salt of those handles: 16 random bytes in
+      $XDG_RUNTIME_DIR/overherd/click-salt (the folder 0700, the file 0600,
+      both the user's own; cleared at reboot), made on first use. Printed
+      for the service, which hashes the keys it knows to answer a click.
   overherd-jump where [<pid>...]
       Read-only, run by the service when a decision needs it (an agent
       finished or a toast is due): the windows of attached Herdr clients by
@@ -42,18 +49,21 @@ timeout. Prints one JSON line saying what it did.
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
 
 PANE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$")
 ADDRESS = re.compile(r"^0x[0-9a-fA-F]{1,16}$")
-KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,160}$")
+CLICK = re.compile(r"^[0-9a-f]{24}$")      # an opaque handle, never an agent key
+SALT = re.compile(r"^[0-9a-f]{32}$")
 IPC = "io.github.cwilliams5.overherd.control"
 SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-# Omarchy's own way to open Herdr for the default session; a named session
-# needs --session, which only the TUI launcher passes on.
-DEFAULT_LAUNCH = ["omarchy-launch-terminal-herdr"]
+# Omarchy's TUI launcher, which always opens a window (it's run only once no
+# window of that session is open). Not omarchy-launch-terminal-herdr: from
+# Omarchy 4.6 it focuses any window with Herdr's app id, another session's too.
+DEFAULT_LAUNCH = ["omarchy-launch-tui", "herdr"]
 NAMED_LAUNCH = ["omarchy-launch-tui", "herdr", "--session", "{session}"]
 
 
@@ -287,7 +297,8 @@ def jump_herdr(pane):
         time.sleep(0.1)
     argv = launch_argv(session)
     try:
-        clean = {k: v for k, v in os.environ.items() if not k.startswith(("OVERHERD_", "HERDR_"))}
+        clean = {k: v for k, v in os.environ.items()            # (MALLOC_CONF: the shell's own, as Omarchy strips it)
+                 if not k.startswith(("OVERHERD_", "HERDR_")) and k != "MALLOC_CONF"}
         subprocess.Popen(argv, env=clean, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as e:
         return out(ok=False, action="launch", error=str(e)[:200], agentFocused=focused)
@@ -320,7 +331,7 @@ def notify():
     head, body = text_env("OVERHERD_HEAD", 400), text_env("OVERHERD_BODY", 2000)
     image, key = os.environ.get("OVERHERD_IMAGE", ""), os.environ.get("OVERHERD_CLICK", "")
     codex = os.environ.get("OVERHERD_CODEX_WINDOW", "")
-    if not head or body is None or (key and not KEY.match(key)) or (codex and not ADDRESS.match(codex)) \
+    if not head or body is None or (key and not CLICK.match(key)) or (codex and not ADDRESS.match(codex)) \
             or (image and not (os.path.isabs(image) and len(image) < 4096)):
         return out(ok=False, error="bad arguments")
     if codex:
@@ -351,6 +362,54 @@ def notify():
     return out(ok=True, action="notified", id=reply.unpack()[0])
 
 
+def private(st, kind):
+    return kind(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def salt():
+    run = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not os.path.isabs(run) or len(run) > 1024:
+        return out(ok=False, error="no XDG_RUNTIME_DIR")
+    folder = os.path.join(run, "overherd")
+    path = os.path.join(folder, "click-salt")
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    except OSError as e:
+        return out(ok=False, error=str(e)[:200])
+    try:
+        if not private(os.lstat(folder), stat.S_ISDIR):
+            return out(ok=False, error="the salt's folder isn't private")
+    except OSError as e:
+        return out(ok=False, error=str(e)[:200])
+    for attempt in range(2):
+        try:                                       # made once, never followed through a link
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(os.urandom(16).hex())
+        except FileExistsError:
+            pass
+        except OSError as e:
+            return out(ok=False, error=str(e)[:200])
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as e:
+            return out(ok=False, error=str(e)[:200])
+        with os.fdopen(fd) as f:
+            if not private(os.fstat(f.fileno()), stat.S_ISREG):
+                return out(ok=False, error="the salt isn't private")
+            value = f.read(64).strip()
+        if SALT.match(value):
+            return out(ok=True, salt=value)
+        if attempt == 0:                           # ours but cut short (a crash mid-write): made again
+            try:
+                os.unlink(path)
+            except OSError as e:
+                return out(ok=False, error=str(e)[:200])
+    return out(ok=False, error="bad salt")
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "herdr":
         return jump_herdr(argv[1])
@@ -360,6 +419,8 @@ def main(argv):
         return jump_window(argv[1])
     if len(argv) == 1 and argv[0] == "notify":
         return notify()
+    if len(argv) == 1 and argv[0] == "salt":
+        return salt()
     if len(argv) >= 1 and argv[0] == "where":
         return where(argv[1:])
     print(__doc__, file=sys.stderr)
