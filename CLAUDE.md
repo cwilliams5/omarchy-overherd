@@ -20,8 +20,8 @@ every file through a bounded read, generic toasts by default, opaque click
 handles, deadlines around whole pipelines, no command from the settings
 file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
 149, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
-setting); `src/Windows.qml` holds the window facts. Next: go-public stage 4
-(publish), then the marketplace.
+setting); `src/Windows.qml` holds the window facts. Public; v1.0.0
+released 2026-12-12; marketplace submission #18161 (2026-12-13) in review.
 
 ## What Overherd is
 
@@ -79,8 +79,8 @@ a network listener. It is not a session manager and doesn't replace Herdr.
 
 ## Identity
 
-- Name: Overherd. Repo: `cwilliams5/omarchy-overherd` (private until
-  go-public). Licence: MIT (`LICENSE`).
+- Name: Overherd. Repo: `cwilliams5/omarchy-overherd` (public since
+  2026-12-12). Licence: MIT (`LICENSE`).
 - Ids:
   - plugin id `io.github.cwilliams5.overherd`
   - settings file `~/.config/omarchy/overherd.json` (hand-editable, so

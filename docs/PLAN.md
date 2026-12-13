@@ -19,14 +19,17 @@ fifth found no critical or high. Then four release-review rounds against
 the marketplace reviewer (below). Mutation set 149, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
-Next: go-public stage 4.
+Public, v1.0.0 released 2026-12-12; marketplace #18161 submitted 2026-12-13.
 
 ## Open
 
-- [ ] Publish (go-public stage 4, each step on Cody's go): privacy scan
-  last, public repo, private vulnerability reporting on (#17312), release
-  v1.0.0, install test from the public URL, marketplace scan, submit; then
-  the dotfiles' plugins.yaml comment ("Private until released").
+- [ ] **Marketplace review** of #18161 (submitted 2026-12-13 at 662b4c2;
+  validation and the security baseline passed). Watch the issue AND the
+  repo's Security tab (the reviewer sends findings through private
+  vulnerability reporting), answer within 7 days (no reply closes it);
+  fixes go in a new commit and the issue's notes (go-public `omarchy.md`,
+  "The review back-and-forth"). Cody uploads `media/social-preview.png` in
+  the repo's Settings by hand.
 
 ## Release review (go-public stage 3, 2026-12-05 to 12-08)
 
