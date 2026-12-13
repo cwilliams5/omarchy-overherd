@@ -19,6 +19,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/tests/sealed.sh"            # read the real bus before anything changes
 D=$(mktemp -d -t ovh-w.XXXXXX)
 H=$D/home
+mkdir -p -m 700 "$D/run"
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
 cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
 # The helper, wrapped: every run's arguments go to $ARGVS (agent text must
@@ -57,7 +58,7 @@ sealed_bus_start "$ROOT/tests/nested-bus.conf" || { echo "FAIL no private bus"; 
 ENVV=(env)
 for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR|GROK_HOME|CODEX_HOME)$'); do ENVV+=(-u "$v"); done
 ENVV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share"
-       XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH")
+       XDG_CACHE_HOME="$H/.cache" XDG_RUNTIME_DIR="$D/run" PATH="$D/bin:$PATH")   # its own runtime folder: the click salt lands there
 E() { "${ENVV[@]}" "$@"; }   # run with the scratch environment
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
@@ -800,6 +801,9 @@ BAD=$(grep -E 'Fix the hello|touch hello|alpha|bravo|needs you|finished|herdr\.s
 [ -z "$BAD" ] && pass "no agent text, workspace name or socket path in any helper's arguments" || fail "agent text in argv: $BAD"
 grep -v -E '^(notify|salt|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | grep -q . && fail "unexpected helper arguments: $(grep -v -E '^(notify|salt|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+|where( [0-9]+)*)$' "$ARGVS" | head -3 | tr '\n' '|')" || pass "...only subcommands, pane ids, pids and window addresses"
 
+[ "$(sealed_env "$QPID" XDG_RUNTIME_DIR)" = "$D/run" ] && [ -s "$D/run/overherd/click-salt" ] \
+  && pass "the test shell's runtime folder is its own (the click salt was made there, not in the session's)" \
+  || fail "runtime folder: $(sealed_env "$QPID" XDG_RUNTIME_DIR); salt: $(ls "$D/run/overherd" 2>&1)"
 SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS")
 [ -z "$SEALS" ] && pass "sealed: the test's Quickshell is on the private bus (which starts nothing), scratch HOME and XDG, no real display" || fail "seals: $SEALS"
 SEALS=$(sealed_problems "$SPID" "$H" "$SEALED_BUS")

@@ -17,6 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/tests/sealed.sh"
 D=$(mktemp -d -t ovh-m.XXXXXX)
 H=$D/home
+mkdir -p -m 700 "$D/run"
 mkdir -p "$D/repo" "$D/cfg/Ui" "$D/bin" "$H/.config/omarchy" "$H/.local/state/omarchy/agents/usage" "$H/.local/share" "$H/.cache" "$H/.claude/sessions" "$H/.claude/projects/-home-u-proj"
 cp -r "$ROOT/src" "$ROOT/bin" "$ROOT/icon.svg" "$D/repo/"
 SPAWNS=$D/spawns.txt; : > "$SPAWNS"
@@ -38,7 +39,7 @@ REAL_HERDR=$(command -v herdr)
 ENVV=(env)
 for v in $(compgen -e | grep -E '^(HERDR_.*|HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY|DISPLAY|QT_QPA_PLATFORMTHEME|TMUX|TMUX_PANE|CLAUDE_CONFIG_DIR|GROK_HOME|CODEX_HOME)$'); do ENVV+=(-u "$v"); done
 ENVV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" XDG_DATA_HOME="$H/.local/share"
-       XDG_CACHE_HOME="$H/.cache" PATH="$D/bin:$PATH")
+       XDG_CACHE_HOME="$H/.cache" XDG_RUNTIME_DIR="$D/run" PATH="$D/bin:$PATH")   # its own runtime folder: the click salt lands there
 E() { "${ENVV[@]}" "$@"; }
 
 # ---- Omarchy's UI kit, the layer-shell panel stubbed (as tests/widget.test.sh)

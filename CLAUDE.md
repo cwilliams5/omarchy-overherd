@@ -120,7 +120,8 @@ tests/run              every suite; see Working on it (tests/read.test.sh: bin/o
 tests/live-sample.py   the live cost: the running shell's children, read-only
 media/                 the README's images; media/make/ makes them in a hidden
                        Omarchy desktop (rig.sh: sealed nested Hyprland, Omarchy's
-                       real shell, a throwaway Herdr with made-up agents;
+                       real shell, a throwaway Herdr with made-up agents; it shares the session's
+  runtime folder, so it reads the click salt there;
                        shoot.sh; compose.sh), never on the real desktop
 src/BoundedRead.qml    whole files through bin/overherd-read, one run at a time (rule 8)
 src/TailRead.qml       the end of one file through bin/overherd-read --tail (rule 8)
@@ -630,7 +631,9 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   and `tests/nested-bus.conf`, copied from the `omarchy-plugin` skill's
   `rig/`): every Quickshell and Herdr server a test starts runs on a
   private D-Bus that can start nothing, with a scratch HOME and XDG
-  folders, no `WAYLAND_DISPLAY` / `DISPLAY` and no `QT_QPA_PLATFORMTHEME`
+  folders, its own `XDG_RUNTIME_DIR` (the widget suite and `tests/measure.sh`:
+  the click salt is made there; before 2026-12-12 a test made the real one),
+  no `WAYLAND_DISPLAY` / `DISPLAY` and no `QT_QPA_PLATFORMTHEME`
   (the GTK theme would reach the real compositor or Xwayland). Each suite
   ends by checking its own seals (`sealed_problems` on the real PIDs). Start
   background programs as a plain command (`"${ENVV[@]}" qs ... &`), never
