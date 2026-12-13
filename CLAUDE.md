@@ -9,19 +9,19 @@ palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-08)
+## Status (2026-12-12)
 
 Built and in daily use on the maintainer's bar since 2026-12-02; idle cost
 measured (docs/PLAN.md, Measured cost). Strict review done in five rounds,
 the last with no critical or high (each round's commit lists its findings),
-then two release-review rounds against the marketplace reviewer's December
-rules (a5e45c3, 36e038c: no agent text in argv, every file through a
-bounded read, generic toasts by default, deadlines around whole pipelines,
-no command from the settings file); mutation set 137, all killed. "Seen" is one rule
-(`Model.step`, the `seenWhen` setting); `src/Windows.qml` holds the window
-facts. Cody, on the build before the release review (2026-12-05):
-"excellent". Round 2 live on his machine since 2026-12-08. Next: his
-README review, then go-public stage 4 (publish).
+then four release-review rounds against the marketplace reviewer's
+December rules (a5e45c3, 36e038c, c3b0efc, 207075d: no agent text in argv,
+every file through a bounded read, generic toasts by default, opaque click
+handles, deadlines around whole pipelines, no command from the settings
+file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
+149, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
+setting); `src/Windows.qml` holds the window facts. Next: go-public stage 4
+(publish), then the marketplace.
 
 ## What Overherd is
 
@@ -641,7 +641,11 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   seal and idle-CPU checks would measure the wrong process. `qs ipc` calls
   need `--any-display`. Anything new Overherd runs needs a stand-in first
   on PATH in the widget test.
-- **Traps the tests already hit:** a test run inside Herdr inherits
+- **Traps the tests already hit:** the widget suite's `eventually N`
+  counts N*10 tries, not N seconds (each try's IPC call comes on top): on a
+  busy machine it outlasts the 10 s decision limit, so a deadline is proved
+  by counting what ran (lookups in the `timeout` log), never by `eventually`
+  (m13 survived the 2026-12-12 run that way); a test run inside Herdr inherits
   `HERDR_SOCKET_PATH` (unset every `HERDR_*` for anything a test starts);
   `$(...)` around a background process waits on its output; the Write tool
   can turn `\u2028`-style escapes in a regex into real characters (keep

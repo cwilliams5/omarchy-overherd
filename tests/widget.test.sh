@@ -63,7 +63,10 @@ E() { "${ENVV[@]}" "$@"; }   # run with the scratch environment
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 ipc() { E QT_QPA_PLATFORM=offscreen qs ipc -p "$D/cfg" --any-display call -- "$@" 2>/dev/null; }
-eventually() { # eventually <seconds> <description> <shell condition>
+# eventually <n> <description> <shell condition>: up to n*10 tries, 0.1 s
+# apart. Each try's own time comes on top (an IPC call, python), so on a busy
+# machine it runs well past n seconds: never use it to prove a deadline.
+eventually() {
   local i
   for ((i = 0; i < $1 * 10; i++)); do eval "$3" && { pass "$2"; return 0; }; sleep 0.1; done
   fail "$2"; return 1
@@ -723,8 +726,18 @@ rm -f "$D/failwhere"
 newclaude "$NP" "$NSIDB" busy 3; set_status busy
 eventually 5 "(both work)" '[ "$(agent_status "claude/$NSIDB")" = working ] && [ "$(agent_status "claude/$SID")" = working ]'
 touch "$D/slowwhere"
-set_status idle; sleep 0.5; newclaude "$NP" "$NSIDB" idle 4
-eventually 8 "a finish during another's slow lookup is looked up next, not left to the time limit" '[ "$(agent_status "claude/$NSIDB")" = done ]'
+W0=$(grep -c ' where' "$WHERES")
+set_status idle
+# The second finish only once the first finish's lookup is out (a fixed
+# sleep raced: on a busy machine both finishes landed in one lookup).
+for ((i = 0; i < 50; i++)); do [ "$(grep -c ' where' "$WHERES")" -gt "$W0" ] && break; sleep 0.1; done
+newclaude "$NP" "$NSIDB" idle 4
+sleep 0.3
+[ "$(grep -c ' where' "$WHERES")" = $((W0 + 1)) ] && pass "(the second finish arrived while the first one's lookup was out)" || fail "(lookups out when the second finish came: $(( $(grep -c ' where' "$WHERES") - W0 )), not 1: the check below proves nothing)"
+eventually 8 "a finish during another's slow lookup is decided" '[ "$(agent_status "claude/$NSIDB")" = done ]'
+# ...by a lookup of its own, right after the first: counted, not timed
+# (`eventually` counts tries, which stretch past the 10 s limit when busy).
+[ "$(grep -c ' where' "$WHERES")" -ge $((W0 + 2)) ] && pass "...looked up next, not left to the time limit (a second lookup ran)" || fail "only $(( $(grep -c ' where' "$WHERES") - W0 )) lookup: the second finish waited for the time limit"
 rm -f "$D/slowwhere"
 rm -f "$H/.claude/sessions/$NP.json"; kill "$NP" 2>/dev/null
 # A settings click after an outside edit back to an earlier text still writes.

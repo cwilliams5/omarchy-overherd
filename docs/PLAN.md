@@ -7,22 +7,19 @@ review round's commit lists what it found and fixed: `git log --grep
 'Strict review'`; finding ids like `U2` in code comments are from those
 commits). The review reports themselves are kept outside the repo.
 
-## Status (2026-12-08)
+## Status (2026-12-12)
 
 Built and in daily use on the maintainer's bar since 2026-12-02, in place of
 Omarchy's Agents widget. Live tests with Cody passed: the jump (Herdr open,
 closed, across workspaces and sessions), toasts and their clicks, Grok,
-Codex and Claude outside Herdr. Strict review done in five rounds; the
-fifth found no critical or high. Then two release-review rounds against the
-marketplace reviewer (below). Mutation set 137 (`node tests/mutate.js`):
-the full run at 36e038c killed 133 of 136; two survivors were hidden by a
-second guard (a deleted usage record, a save's read-back) and one check
-could never move (no transcript to read); fixed in the commit after
-8991d2f, those 3 and a new one killed twice each (`--confirm`).
-Cody, after using the build before the release review (2026-12-05):
-"excellent". Round 2 of the release review is live on his machine since
-2026-12-08 (d6f8d73). Next: his README review (the README's round-2 edits
-are uncommitted for it), then go-public stage 4.
+Codex and Claude outside Herdr; on Omarchy 4.6.1 (2026-12-12) the settings
+view, the bar count, a toast click (an opaque handle), the jump with Herdr
+closed and toasts under fullscreen. Strict review done in five rounds; the
+fifth found no critical or high. Then four release-review rounds against
+the marketplace reviewer (below). Mutation set 149, all killed on 4.6.1
+(the full run killed 148; m13 survived on a check that `eventually` timed,
+now counted). README and release notes approved by Cody (2026-12-12).
+Next: go-public stage 4.
 
 ## Open
 
