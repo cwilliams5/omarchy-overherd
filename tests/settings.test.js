@@ -100,4 +100,9 @@ t('an unknown "__proto__" key stays a key through a save (not the prototype)', (
   assert.equal(S.serialize(r.settings, r.extra).includes('"__proto__"'), true);
 });
 
+t('byteLength counts UTF-8 bytes, as the read cap does', () => {
+  for (const v of ['', 'abc', 'é', '€', '😀', 'a😀é€', '\ud800x', JSON.stringify({ x: '日本語 ✓' }, null, 2)])
+    assert.equal(S.byteLength(v), Buffer.byteLength(v, 'utf8'), JSON.stringify(v));
+});
+
 console.log(`settings: ${n} groups passed`);

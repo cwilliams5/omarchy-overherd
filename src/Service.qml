@@ -164,12 +164,20 @@ Item {
     }
     var next = r.settings
     saveQueue.forEach(function(c) { var n = Settings.withChange(next, c[0], c[1]); if (n) next = n })
+    // Written pretty, a compact file can grow past the read cap: then it
+    // couldn't be read back, and the file that worked would be gone. Keep it
+    // (#17761).
+    var text2 = Settings.serialize(next, r.extra)
+    if (Settings.byteLength(text2) > settingsCap) {
+      applySettingsText(text, false)
+      return dropSave("it would be over " + (settingsCap / 1024) + " KB written out: not saved")
+    }
     saveQueue = []
     settings = next
     settingsExtra = r.extra
     settingsError = ""
     settingsRead = true
-    writing = Settings.serialize(next, r.extra)
+    writing = text2
     saveStage = "verify"
     // Quickshell skips a save of the text it last wrote, even if the file
     // changed since (an outside edit, a failed write): point it afresh.
@@ -216,10 +224,10 @@ Item {
 
   function readSessions(text) {
     if (text.length > 4194304) return               // over the cap: not a list to trust
-    var d = null
-    try { d = JSON.parse(text) } catch (e) { return }
+    var sessions = Model.herdrSessionList(text)
+    if (!sessions) return                            // not a list: what's known stays
     var list = [], all = []
-    ;((d && d.sessions) || []).forEach(function(s) {
+    sessions.forEach(function(s) {
       if (!s || typeof s.socket_path !== "string" || s.socket_path.charAt(0) !== "/") return
       var name = s.default === true ? "" : String(s.name || "")
       if (name !== "" && !Model.isSessionName(name)) return
@@ -704,8 +712,10 @@ Item {
     }
   }
 
-  // Is Omarchy's Agents widget on the bar (so its updater runs)?
-  property bool builtinAgentsOnBar: false
+  // Is Omarchy's Agents widget on the bar (so its updater runs)? Unless
+  // shell.json shows a bar without it, yes: Omarchy's default bar has it, so
+  // Overherd never starts a second updater on a guess.
+  property bool builtinAgentsOnBar: true
   // Omarchy reads shell.json from HOME, whatever XDG says. Watched, read
   // only through a bounded read (2 MB); a failed read keeps the last answer.
   readonly property string shellJsonPath: home + "/.config/omarchy/shell.json"
@@ -724,8 +734,8 @@ Item {
     total: 2097152
     onDone: function(paths, results) {
       var r = results[0]
-      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text)
-      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = false
+      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false
+      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = true
     }
   }
   readonly property bool runUpdater: owner && settings.showUsage === true

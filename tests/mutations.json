@@ -297,8 +297,8 @@
   {
     "name": "r14-agents-named-anywhere",
     "file": "src/Model.js",
-    "find": "  return !!d && typeof d === \"object\" && has(d.bar, 0)",
-    "replace": "  return !!d && typeof d === \"object\" && has(d, 0)",
+    "find": "  return has(d.bar, 0)",
+    "replace": "  return has(d, 0)",
     "why": "the built-in named anywhere counts as on the bar",
     "suites": [
       "model"
@@ -1012,11 +1012,11 @@
     ]
   },
   {
-    "name": "u10-slot-narrow",
+    "name": "slot-doubled-on-4.6",
     "file": "src/BarWidget.qml",
     "find": "    slotSize: Style.bar.iconSlot * (labelText !== \"\" && button.labelExtent === undefined ? 2 : 1)\n",
-    "replace": "",
-    "why": "the bar's count spills out of a one-icon slot (U10)",
+    "replace": "    slotSize: Style.bar.iconSlot * (labelText !== \"\" ? 2 : 1)\n",
+    "why": "the slot doubles for the count where Omarchy 4.6's button already widens itself (blank space either side); 4.5's doubling (U10) is checked only when the suite runs on 4.5",
     "suites": [
       "widget"
     ]
@@ -1451,5 +1451,55 @@
     "find": "if not k.startswith((\"OVERHERD_\", \"HERDR_\")) and k != \"MALLOC_CONF\"}",
     "replace": "if not k.startswith((\"OVERHERD_\", \"HERDR_\"))}",
     "why": "the Herdr terminal Overherd opens inherits the shell's MALLOC_CONF (Omarchy 4.6 strips it)"
+  },
+  {
+    "name": "save-past-cap",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (Settings.byteLength(text2) > settingsCap) {",
+    "replace": "    if (false) {",
+    "why": "a settings save writes past the read cap: the read-back fails and the working file is gone (#17761)"
+  },
+  {
+    "name": "helper-output-uncapped",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "                if size > cap:",
+    "replace": "                if False:",
+    "why": "a command's whole output is buffered whatever its size (the window list holds titles any program sets)"
+  },
+  {
+    "name": "session-list-error-is-empty",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "  return d && typeof d === \"object\" && Array.isArray(d.sessions) ? d.sessions : null",
+    "replace": "  return (d && d.sessions) || []",
+    "why": "an error reply from Herdr reads as no sessions: every Herdr agent dropped"
+  },
+  {
+    "name": "updater-on-unknown-shell",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false",
+    "replace": "      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) === true",
+    "why": "a shell.json that can't tell starts a second usage updater beside Omarchy's"
+  },
+  {
+    "name": "updater-on-missing-shell",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = true",
+    "replace": "      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = false",
+    "why": "no shell.json (Omarchy's default bar, which has the Agents widget) starts a second usage updater"
   }
 ]

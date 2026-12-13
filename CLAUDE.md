@@ -226,12 +226,20 @@ Omarchy facts behind each answer.
    the helper finished, and a failed read keeps the last good state, never
    "no file". Files are noticed by `FileView`s that only watch
    (`preload: false`: a watch sees a create, an in-place write, a replace
-   and a delete); folders (Claude's sessions, the usage records) are listed
-   by Qt's folder model and read at most 200 / 64 files, 4 MB in all. The
-   settings save reads fresh, applies every queued click to what was read,
-   writes once and reads it back. Herdr's snapshot and session list are
-   capped at 16 MB / 4 MB with the deadline around the whole pipeline
-   (#16241), failing closed; Herdr's socket is read raw and split into
+   and a delete); folders (Claude's sessions, the usage records, Herdr's
+   named sessions) are listed by Qt's folder model, only when they change,
+   and read at most 200 / 64 files, 4 MB in all: each holds an entry per
+   live session or agent, nothing that grows with history (the reviewer's
+   folder findings, #15734 and #18001, are periodic scans of folders that
+   do). One `FileView` loads: `/proc/<pid>/stat` for a checked pid, a line
+   the kernel makes. The settings save reads fresh, applies every queued
+   click to what was read, writes once (not if the text would be over the
+   read cap: pretty-printing can grow a compact file, #17761) and reads it
+   back. The helper's own commands (`hyprctl`, `herdr agent focus`) are
+   read as their output arrives, at most 4 MB, the command killed past it.
+   Herdr's snapshot and session list are capped at 16 MB / 4 MB with the
+   deadline around the whole pipeline (#16241), failing closed (a session
+   list that isn't one changes nothing, `Model.herdrSessionList`); Herdr's socket is read raw and split into
    lines under 1 MB (`Model.splitLines`; over it, the connection drops and
    backs off). Why: a big file or a FIFO read in the shell stalls every bar,
    and the marketplace's reviewer blocks a size check before an unbounded
@@ -427,7 +435,9 @@ Omarchy facts behind each answer.
   keeps the last); Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
-  `refreshUsage: auto`), on that widget's cadence (15 min; 3 min only near
+  `refreshUsage: auto`; no `shell.json`, one that can't be read or one
+  without a bar counts as Omarchy's default bar, which has the widget, so
+  Overherd never starts a second updater on a guess), on that widget's cadence (15 min; 3 min only near
   an account switch with several accounts, `Model.nearAccountSwitch`; the
   first run 20 s after start, so a burst of plugin reloads starts one),
   `--limits-only` (the bars show only limits), for `usageAgents` when set. It reads stored sign-ins

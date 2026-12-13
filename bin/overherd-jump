@@ -49,6 +49,7 @@ timeout. Prints one JSON line saying what it did.
 import json
 import os
 import re
+import selectors
 import stat
 import subprocess
 import sys
@@ -72,12 +73,42 @@ def out(**result):
     return 0 if result.get("ok") else 1
 
 
-def run(argv, env=None, timeout=3):
+def run(argv, env=None, timeout=3, cap=4 << 20):
+    """A command's output, or None if it failed, ran past `timeout` seconds or
+    printed more than `cap` bytes (the window list holds titles any program
+    sets). Read as it arrives under the deadline, the command killed on
+    overflow; its errors are dropped, never kept."""
     try:
-        p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
-        return p.stdout if p.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
+        p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL)
+    except OSError:
         return None
+    deadline = time.monotonic() + timeout
+    chunks, size = [], 0
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout, selectors.EVENT_READ)
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                if not sel.select(left):
+                    continue
+                b = os.read(p.stdout.fileno(), 65536)
+                if not b:
+                    break
+                size += len(b)
+                if size > cap:
+                    raise OverflowError
+                chunks.append(b)
+        code = p.wait(max(0.05, deadline - time.monotonic()))
+    except (TimeoutError, OverflowError, subprocess.TimeoutExpired, OSError):
+        p.kill()
+        p.wait()
+        return None
+    finally:
+        p.stdout.close()
+    return b"".join(chunks).decode("utf-8", "replace") if code == 0 else None
 
 
 def read(path, binary=False):

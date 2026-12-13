@@ -919,9 +919,13 @@ function mostUrgent(list, since) {
 
 // Is Omarchy's own Agents widget (omarchy.agents) on a bar? shell.json's bar
 // layout, not a text match (the id can appear elsewhere, a disabled list).
+// Is Omarchy's Agents widget on the bar? true / false, or null when
+// shell.json can't tell (not JSON, no bar section: Omarchy then uses its
+// default bar, which has the widget).
 function builtinAgentsOnBar(text) {
   var d
-  try { d = JSON.parse(text) } catch (e) { return false }
+  try { d = JSON.parse(text) } catch (e) { return null }
+  if (!d || typeof d !== "object" || !d.bar || typeof d.bar !== "object") return null
   function has(o, depth) {
     if (!o || typeof o !== "object" || depth > 8) return false
     if (Array.isArray(o)) return o.some(function(x) { return has(x, depth + 1) })
@@ -929,7 +933,15 @@ function builtinAgentsOnBar(text) {
     for (var k in o) if (has(o[k], depth + 1)) return true
     return false
   }
-  return !!d && typeof d === "object" && has(d.bar, 0)
+  return has(d.bar, 0)
+}
+
+// `herdr session list --json`'s sessions, or null when the reply isn't a
+// list of them (an error object parses too: it isn't "no sessions").
+function herdrSessionList(text) {
+  var d
+  try { d = JSON.parse(text) } catch (e) { return null }
+  return d && typeof d === "object" && Array.isArray(d.sessions) ? d.sessions : null
 }
 
 // One Omarchy usage record -> compact bars. `percent` in a record is a

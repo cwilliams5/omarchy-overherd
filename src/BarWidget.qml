@@ -417,7 +417,10 @@ Panel {
             }
 
             PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
-            SettingToggle { key: "showUsage"; label: "Usage bars" }
+            SettingToggle {
+              key: "showUsage"; label: "Usage bars"
+              description: "From Omarchy's usage records. With Omarchy's Agents widget off the bar, its updater runs from here every 15 minutes and asks each provider for your limits (\"refreshUsage\": \"never\" in the settings file stops it)"
+            }
           }
         }
       }

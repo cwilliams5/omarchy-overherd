@@ -208,7 +208,22 @@ ShellRoot {
     function diskEmpty(): string { return String(svc.diskText === "" && svc.settingsError === "") }
     function opened(): string { return String(wl.item.opened) }
     function tokens(key: string): string { var a = svc.find(key); return a ? JSON.stringify(a.tokens || {}) : "(none)" }
-    function barFits(): string { return wl.item.barLabel === "" ? "no label" : String(wl.item.implicitWidth >= 2 * Style.bar.iconSlot) }
+    // The bar button (it has a slotSize): on Omarchy 4.5 the slot doubles for
+    // the count; from 4.6 the button adds its label's own room (labelExtent),
+    // and the slot mustn't double on top of that.
+    function barButton(item) {
+      if (!item) return null
+      if (item.slotSize !== undefined && item.labelText !== undefined) return item
+      var ch = item.children || []
+      for (var i = 0; i < ch.length; i++) { var r = barButton(ch[i]); if (r) return r }
+      return null
+    }
+    function barFits(): string {
+      var b = barButton(wl.item), w = wl.item.implicitWidth, slot = Style.bar.iconSlot
+      if (!b || wl.item.barLabel === "") return "no label"
+      if (b.labelExtent === undefined) return String(w >= 2 * slot)
+      return String(b.labelExtent > 0 && w >= slot + b.labelExtent && w < 2 * slot + b.labelExtent)
+    }
     function setSetting(key: string, value: string): string { return svc.saveSetting(key, value) ? "saved" : "refused" }
     function updateUsage(): string { svc.updateUsage(); return "ok" }
     function panelsOpen(): string { return String(svc.panelsOpen) }
@@ -264,7 +279,7 @@ eventually 15 "the service sees the Herdr agents and the outside Claude session"
 grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('grok/')]; print(a[0]['status'] + '|' + a[0]['name'] if a else '(none)')"; }
 eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
-[ "$(ipc test barFits)" = true ] && pass "...in a slot wide enough for the mark and the count" || fail "the count spills out of the bar slot: $(ipc test barFits)"
+[ "$(ipc test barFits)" = true ] && pass "...in a slot wide enough for the mark and the count, no wider (Omarchy 4.6 sizes it)" || fail "the bar slot doesn't fit the count: $(ipc test barFits)"
 eventually 15 "an update the shell hasn't restarted for: one notice to restart it" 'grep -q "^notify .*head=Overherd updated body=Version 9.9.9 is installed: run omarchy restart shell" "$CALLS"'
 sleep 1; [ "$(grep -c "Overherd updated" "$CALLS")" = 1 ] && pass "...just one" || fail "update notices: $(grep -c "Overherd updated" "$CALLS")"
 
@@ -452,6 +467,14 @@ echo '{"bar":{"layout":{"right":[{"id":"omarchy.agents"},{"id":"io.github.cwilli
 eventually 5 "...and doesn't once Omarchy's own Agents widget is on the bar (it runs it)" '[ "$(ipc test runUpdater)" = false ]'
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
 eventually 5 "...named elsewhere (not on the bar) doesn't count" '[ "$(ipc test runUpdater)" = true ]'
+echo '{broken' > "$H/.config/omarchy/shell.json"
+eventually 5 "a shell.json that can't tell (broken): no updater of its own (Omarchy's default bar has the widget)" '[ "$(ipc test runUpdater)" = false ]'
+echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
+eventually 5 "(a bar without it again: the updater runs)" '[ "$(ipc test runUpdater)" = true ]'
+mv "$H/.config/omarchy/shell.json" "$D/shell.json.away"
+eventually 5 "...and none with shell.json gone" '[ "$(ipc test runUpdater)" = false ]'
+mv "$D/shell.json.away" "$H/.config/omarchy/shell.json"
+eventually 5 "(back: the updater runs)" '[ "$(ipc test runUpdater)" = true ]'
 # Qt rebuilds every row when anything in the folder changes: a record whose
 # re-read then fails keeps its bars (it's still listed).
 chmod 000 "$H/.local/state/omarchy/agents/usage/claude.json"
@@ -500,6 +523,14 @@ echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
 [ "$(ipc test saveTwo)" = saved ] || fail "saveTwo refused"
 eventually 3 "two settings saved in one go: both kept" \
   'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"notifyBlocked\") is False and d.get(\"showWorking\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+# A compact file under the read cap that would grow past it written out
+# pretty (#17761): the click is refused, the file kept byte for byte.
+python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"keep": [1] * 25000}, separators=(",", ":")))' "$H/.config/omarchy/overherd.json"
+sleep 1; SUM0=$(md5sum < "$H/.config/omarchy/overherd.json")
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a save that would be over the read cap written out: not saved, and says why" '[[ "$(ipc test saveError)" == *"over 64 KB"* ]]'
+[ "$(md5sum < "$H/.config/omarchy/overherd.json")" = "$SUM0" ] && pass "...the file that works is kept as it was" || fail "a save past the cap replaced the file ($(stat -c %s "$H/.config/omarchy/overherd.json") bytes)"
+eventually 3 "...and the setting shows what's on disk" '[ "$(ipc test setting notifyDone)" = true ]'
 # A save is confirmed by its own read-back, not only by the file watch (which
 # also sees the write): with the watch off, one click, then the next, both on disk.
 echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1

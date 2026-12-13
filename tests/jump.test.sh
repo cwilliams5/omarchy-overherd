@@ -161,6 +161,11 @@ ARGS=(where "$S2" "1;reboot"); go
 check "where: a bad pid is refused" "r.get('ok') is False"
 ARGS=(where "$S2"); go OVH_HYPR_FAIL=1
 check "where: hyprctl failing is not-ok, never 'no windows' (the service keeps what it knew)" "r.get('ok') is False and 'clients' not in r"
+# A window list past the helper's cap (titles are any program's): read as it
+# arrives, the command stopped, not-ok; nothing buffered whole.
+BIG=$D/big-clients.json; python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps([{"address":"0x%x" % i,"pid":1,"title":"t" * 2000,"focusHistoryID":i} for i in range(2300)]))' "$BIG"
+ARGS=(where "$S2"); go OVH_FIX="$BIG"
+check "where: a window list over the cap (4 MB) is not-ok, not a list" "r.get('ok') is False and 'clients' not in r and $(stat -c %s "$BIG") > 4194304"
 # A client pointed at a named session by HERDR_SOCKET_PATH (no --session) is that session's.
 env -u HERDR_SESSION -u HERDR_PANE_ID HOME=$D/home HERDR_SOCKET_PATH="$WORK" bash -c "sleep 600 | '$D/fake/herdr'" > /dev/null 2>&1 & T7=$!; PIDS+=("$T7")
 for ((i = 0; i < 50; i++)); do pgrep -P "$T7" -x herdr > /dev/null && break; sleep 0.05; done

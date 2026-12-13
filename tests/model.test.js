@@ -574,7 +574,19 @@ t("toast text: nothing for Omarchy's renderer to turn into markup or an option",
 t("Omarchy's Agents widget: on a bar, not just named", () => {
   assert.ok(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'omarchy.agents' }] } } })));
   assert.ok(!M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [{ id: 'io.github.cwilliams5.overherd' }] } }, plugins: [{ id: 'omarchy.agents', enabled: false }] })), 'listed elsewhere (not on a bar)');
-  assert.ok(!M.builtinAgentsOnBar('{broken'));
+  assert.equal(M.builtinAgentsOnBar('{broken'), null, "can't tell: not false (Omarchy's default bar has it)");
+  assert.equal(M.builtinAgentsOnBar('{"plugins": []}'), null, 'no bar section: the default bar');
+  assert.equal(M.builtinAgentsOnBar('null'), null);
+  assert.equal(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [] } } })), false);
+});
+
+t("Herdr's session list: only a list of sessions is one", () => {
+  assert.deepEqual(plain(M.herdrSessionList('{"sessions": []}')), []);
+  assert.equal(M.herdrSessionList('{"sessions": [{"name": "a"}]}').length, 1);
+  assert.equal(M.herdrSessionList('{"error": "server unavailable"}'), null, 'an error object is no "no sessions"');
+  assert.equal(M.herdrSessionList('{"sessions": "x"}'), null);
+  assert.equal(M.herdrSessionList('[]'), null);
+  assert.equal(M.herdrSessionList('{oops'), null);
 });
 
 t("a Claude's wait makes its Herdr row blocked, whatever Herdr reads from the screen", () => {

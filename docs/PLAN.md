@@ -64,6 +64,19 @@ finding with its precedent.
   notifications back, account switching only offered, Herdr's integration
   added by Omarchy's agent installer). Not run on 4.6 yet.
 
+- Round 4, 2026-12-12, on Omarchy 4.6.1 (Cody updated; all suites run on
+  it): the reviewer's comments 12-10..12-13. A settings save that would be
+  over the read cap written out is refused, the file kept (#17761); the
+  helper's commands read as output arrives, 4 MB at most (#17984, #17822);
+  a Herdr session list that isn't a list changes nothing (#17762); no
+  shell.json, or one that can't tell, counts as Omarchy's default bar (the
+  Agents widget on it: no second updater on a guess); the README no longer
+  says "sends nothing anywhere" (the updater, #18103) and the Usage bars
+  setting says what runs. On 4.6 the bar-width check follows 4.6's button.
+  Not changed, explained: folder listings (#15734, #18001 are periodic
+  scans of folders that grow; Overherd's list on change, an entry per live
+  session), `/proc/<pid>/stat` loaded by a FileView (a kernel line).
+
 To explain in the submission's notes: the usage updater on `auto` (the
 cited precedents were about sending data to AI providers); Claude's
 sessions folder and the usage folder listed by Qt's folder model (names

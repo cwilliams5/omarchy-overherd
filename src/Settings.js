@@ -97,6 +97,22 @@ function problem(msg, current, currentExtra, readBefore) {
 
 // What a save writes: the settings that differ from the defaults, plus the
 // unknown keys as they were, in a stable order.
+// The UTF-8 bytes a text takes on disk (the settings read is capped in
+// bytes; JavaScript counts UTF-16 units). A lone surrogate is written as
+// U+FFFD, three bytes.
+function byteLength(s) {
+  var n = 0
+  s = String(s)
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+
 function serialize(settings, extra) {
   var o = {}
   Object.keys(DEFAULTS).forEach(function(k) {
