@@ -107,8 +107,8 @@ the whole job, and most had problems you can't see from a screenshot:
   **Overherd watches both, and works with Herdr's window closed.**
 - **Many don't fit Omarchy 4.5.** Plenty draw black text on Qt 6.12; two
   popular ones send notifications in a form Omarchy 4.5 rejects, so they
-  never appear. **Overherd is built and tested on Omarchy 4.5 with Qt
-  6.12** ([Resources](#resources) has the versions).
+  never appear. **Overherd is built on Omarchy 4.5 and tested on 4.5 and
+  4.6** ([Resources](#resources) has the versions).
 
 ## Install
 
@@ -120,8 +120,9 @@ When it asks where on the bar to put it, keep **right** (the default) or
 pick any section. Click the icon for the panel; the gear (or `g`) opens the
 settings.
 
-**Using Claude Code, Codex or Grok inside Herdr?** Install Herdr's
-integration for each, if you haven't already:
+**Using Claude Code, Codex or Grok inside Herdr?** Herdr's integration for
+each should be installed. From Omarchy 4.6, an agent that Omarchy installs
+for you gets it then; for one you installed yourself, or before 4.6:
 
 ```bash
 herdr integration install claude
@@ -129,7 +130,8 @@ herdr integration install codex
 herdr integration install grok
 ```
 
-That's Herdr's own hook, installed and kept up to date by Herdr. It lets
+That's Herdr's own hook, which Herdr adds to that agent's settings and keeps
+up to date (Overherd itself adds none). It lets
 Herdr report each agent's session id, which is how Overherd knows a Herdr
 agent and a Claude or Grok session are the same one (without it each shows
 twice), and how it finds a Codex's or Grok's own files for its model and
@@ -143,18 +145,20 @@ off switches don't carry over: to limit which providers are asked, set
 `usageAgents` ([Settings](#settings)). Its full detail (accounts, sign-in,
 history) is one `omarchy plugin enable omarchy.agents` away.
 
-**Dependencies:** none beyond Omarchy 4.5 (Herdr, Python 3 and Quickshell
+**Dependencies:** none beyond Omarchy 4.5 or later (Herdr, Python 3 and Quickshell
 ship with it), and whichever of Claude Code, Codex and Grok you use. Only
 for development: `node`.
 
 **What it changes:** only its own settings file,
 `~/.config/omarchy/overherd.json`, written when you change a setting in its
-panel. It never edits any agent's settings or hooks, Herdr's config, your
+panel, and one private file of random bytes,
+`$XDG_RUNTIME_DIR/overherd/click-salt`, which keeps its notifications'
+clicks from naming your sessions (gone at reboot). It never edits any agent's settings or hooks, Herdr's config, your
 Hyprland config or `shell.json`. While it runs, a click moves Herdr's focus
 to the agent and focuses a window, notifications go to Omarchy's
 notification center like any app's, and, when Omarchy's Agents widget is
 off, Omarchy's usage updater refreshes Omarchy's usage records, as that
-widget would (it can also switch accounts: see
+widget would (on Omarchy 4.5 it can also switch accounts: see
 [Privacy and security](#privacy-and-security)).
 
 ## Uninstall
@@ -205,14 +209,16 @@ happening Overherd starts no process and uses no CPU. Measured:
 - Overherd runs inside the shell's own process: it has no memory of its own
   to report.
 
-**Tested with** Omarchy 4.5.0, Hyprland 0.56.2 (Lua config), Quickshell
-0.3.2, Qt 6.12, Herdr 0.9.5, Claude Code 2.1.337, Codex 0.173 and Grok
-1.0.100, on a HiDPI laptop at 2x.
+**Tested with** Omarchy 4.6.1 (Hyprland 0.57.2, Qt 6.12.1) and 4.5.0
+(Hyprland 0.56.2, Qt 6.12.0), Lua config, Quickshell 0.3.2, Herdr 0.9.5,
+Claude Code 2.1.346, Codex 0.173 and Grok 1.0.100, on a HiDPI laptop at 2x.
 
 ## Privacy and security
 
-Everything stays on your machine. Overherd opens no network port and sends
-nothing anywhere.
+Overherd opens no network port, and its own code sends nothing anywhere.
+The one thing that reaches the network is Omarchy's own usage updater,
+which Overherd runs only when Omarchy's Agents widget is off your bar (see
+below; `"refreshUsage": "never"` stops it).
 
 - **Always read** (the agents' state, not what they say): Herdr's socket
   (events and snapshots), Claude Code's session files
@@ -238,11 +244,14 @@ nothing anywhere.
   Turn it off and nothing of what agents say is read.
 - **Never:** hooks, agent settings, credentials, network listeners, writes
   to Herdr (a click only moves Herdr's focus).
-- **Omarchy's usage updater:** with Omarchy's Agents widget off, Overherd
+- **Omarchy's usage updater:** with Omarchy's Agents widget off your bar
+  (your `shell.json` shows a bar without it; with no `shell.json`, or one
+  it can't read, it counts as there, as on Omarchy's default bar), Overherd
   runs Omarchy's own `omarchy-agent-usage-update` on that widget's schedule
   (every 15 minutes; every 3 near an account switch when you have several
   accounts). Like the widget, it reads each provider's stored sign-in,
-  asks the provider for your limits, and can switch accounts.
+  asks the provider for your limits; on Omarchy 4.5 it can also switch
+  accounts near a limit (from 4.6 it offers the switch in a notification).
   `"refreshUsage": "never"` turns it off.
 - **Notifications** are plain text: anything Omarchy would show as markup
   or a link is defanged with lookalike characters. By default a "needs you"
@@ -251,8 +260,10 @@ nothing anywhere.
   `omarchy-notification-send` would, but with the agent's title and request
   passed in its environment: a process's arguments are readable by every
   account on the machine, its environment only by yours. The same goes for
-  the jump's titles and workspace names. They stay in Omarchy's history like
-  any other notification.
+  the jump's titles and workspace names. A notification's click carries an
+  opaque handle (a hash salted with the private file above), not your
+  session's name or id. They stay in Omarchy's history like any other
+  notification.
 - **Logs:** nothing beyond Quickshell's own warnings.
 
 ## Known limits
@@ -302,11 +313,17 @@ nothing anywhere.
 - **Agent folders set only in a shell's startup file aren't seen.**
   `CLAUDE_CONFIG_DIR`, `GROK_HOME` and `CODEX_HOME` are read from the
   desktop session's environment. An agent installed after Overherd started
-  is seen after the next shell restart.
+  is seen after the next shell restart. For the same reason, a second
+  account's Claude or Grok outside Herdr may not be seen: Omarchy's account
+  switching can run it with its own folder. In Herdr it shows like any agent,
+  and a second account's Codex is found by its window's title.
 - **A click runs `hyprctl dispatch`,** which clears `hyprctl configerrors`.
 - **Omarchy's Agents widget on another bar isn't seen.** Overherd checks
   Omarchy's own bar layout; with that widget on another plugin's bar
   (Transom, say), set `"refreshUsage": "never"` so its updater runs once.
+- **From Omarchy 4.6, a fullscreen window holds notifications back:** they
+  go straight to Omarchy's history, still clickable, like any app's (only
+  urgent alarms get through).
 - **Herdr started for the very first time after the shell** (its folder
   didn't exist yet) is found when the panel next opens. Every later start,
   including at login, is found at once.
