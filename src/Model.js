@@ -8,7 +8,7 @@
 // This code's version, compiled in: after `omarchy plugin update` the shell
 // keeps running the old QML until it restarts, while manifest.json on disk
 // is already the new one (the service compares them). A release bumps both.
-var VERSION = "1.0.0"
+var VERSION = "1.0.1"
 var MAX_TEXT = 200          // longest title / request / label shown
 var MAX_AGENTS = 200        // agents kept from one snapshot
 
@@ -934,6 +934,32 @@ function builtinAgentsOnBar(text) {
     return false
   }
   return has(d.bar, 0)
+}
+
+// The providers switched off in Omarchy's Agents widget (its settings, in
+// its bar entry or its top-level plugin entry in shell.json), for the
+// updater's --except as the widget passes them. Ids only (an option-like or
+// odd name is left out, never passed on).
+function builtinAgentsExcept(text) {
+  var d
+  try { d = JSON.parse(text) } catch (e) { return [] }
+  var out = []
+  function take(entry) {
+    if (!entry || typeof entry !== "object" || entry.id !== "omarchy.agents") return
+    var p = entry.providers
+    if (!p || typeof p !== "object" || Array.isArray(p)) return
+    Object.keys(p).forEach(function(id) {
+      if (p[id] && p[id].enabled === false && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id) && out.indexOf(id) < 0) out.push(id)
+    })
+  }
+  function walk(o, depth) {
+    if (!o || typeof o !== "object" || depth > 8) return
+    if (Array.isArray(o)) { o.forEach(function(x) { walk(x, depth + 1) }); return }
+    take(o)
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) walk(o[k], depth + 1)
+  }
+  if (d && typeof d === "object") { walk(d.bar, 0); walk(d.plugins, 0) }
+  return out.sort()
 }
 
 // `herdr session list --json`'s sessions, or null when the reply isn't a

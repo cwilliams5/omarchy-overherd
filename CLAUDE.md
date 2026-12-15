@@ -19,7 +19,7 @@ December rules (a5e45c3, 36e038c, c3b0efc, 207075d: no agent text in argv,
 every file through a bounded read, generic toasts by default, opaque click
 handles, deadlines around whole pipelines, no command from the settings
 file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
-149, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
+153, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
 setting); `src/Windows.qml` holds the window facts. Public; v1.0.0
 released 2026-12-12; marketplace submission #18161 (2026-12-13) in review.
 
@@ -210,8 +210,12 @@ Omarchy facts behind each answer.
    reviewer blocks this (a Medium on #16792, Dec 2026). The tests check it:
    the widget suite logs every helper run's arguments.
 7. **Never touch credentials.** Usage comes from Omarchy's records
-   (`omarchy-agent-usage-update` writes them; run it on the built-in's
-   cadence when it isn't running already). An unknown `schemaVersion` hides
+   (`omarchy-agent-usage-update` writes them). Overherd runs that updater,
+   on the built-in's cadence, only when the user switches on Refresh usage
+   (`refreshUsage`, off by default: it makes authenticated calls to every
+   provider) and Omarchy's widget isn't on the bar, skipping the providers
+   switched off in that widget (`--except`, as the widget passes them):
+   the marketplace's review of 1.0.0, a Medium (#18161). An unknown `schemaVersion` hides
    the usage bars, never the agent list. Why: one usage plugin refreshes
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
@@ -436,7 +440,7 @@ Omarchy facts behind each answer.
   keeps the last); Omarchy's
   updater runs from here only when Omarchy's Agents widget isn't on a bar
   (`Model.builtinAgentsOnBar`, the bar layout in `shell.json`;
-  `refreshUsage: auto`; no `shell.json`, one that can't be read or one
+  `refreshUsage`, off by default, `auto` once switched on in the panel; no `shell.json`, one that can't be read or one
   without a bar counts as Omarchy's default bar, which has the widget, so
   Overherd never starts a second updater on a guess), on that widget's cadence (15 min; 3 min only near
   an account switch with several accounts, `Model.nearAccountSwitch`; the

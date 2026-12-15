@@ -580,6 +580,17 @@ t("Omarchy's Agents widget: on a bar, not just named", () => {
   assert.equal(M.builtinAgentsOnBar(JSON.stringify({ bar: { layout: { right: [] } } })), false);
 });
 
+t("Omarchy's Agents widget's switched-off providers, for --except", () => {
+  const bar = { bar: { layout: { right: [{ id: 'omarchy.agents', providers: { codex: { enabled: false }, claude: { enabled: true } } }] } } };
+  assert.deepEqual(plain(M.builtinAgentsExcept(JSON.stringify(bar))), ['codex'], 'in its bar entry');
+  const top = { bar: { layout: { right: [] } }, plugins: [{ id: 'omarchy.agents', providers: { grok: { enabled: false }, kimi: { enabled: false } } }] };
+  assert.deepEqual(plain(M.builtinAgentsExcept(JSON.stringify(top))), ['grok', 'kimi'], 'in its plugin entry (off the bar)');
+  const odd = { plugins: [{ id: 'omarchy.agents', providers: { '--force': { enabled: false }, 'a b': { enabled: false }, __proto__x: { enabled: false } } }] };
+  assert.deepEqual(plain(M.builtinAgentsExcept(JSON.stringify(odd))), [], 'an option-like or odd name is never passed on');
+  assert.deepEqual(plain(M.builtinAgentsExcept(JSON.stringify({ plugins: [{ id: 'other', providers: { codex: { enabled: false } } }] }))), [], "another plugin's switches");
+  assert.deepEqual(plain(M.builtinAgentsExcept('{broken')), []);
+});
+
 t("Herdr's session list: only a list of sessions is one", () => {
   assert.deepEqual(plain(M.herdrSessionList('{"sessions": []}')), []);
   assert.equal(M.herdrSessionList('{"sessions": [{"name": "a"}]}').length, 1);

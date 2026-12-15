@@ -16,7 +16,7 @@ Codex and Claude outside Herdr; on Omarchy 4.6.1 (2026-12-12) the settings
 view, the bar count, a toast click (an opaque handle), the jump with Herdr
 closed and toasts under fullscreen. Strict review done in five rounds; the
 fifth found no critical or high. Then four release-review rounds against
-the marketplace reviewer (below). Mutation set 149, all killed on 4.6.1
+the marketplace reviewer (below). Mutation set 153, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
 Public, v1.0.0 released 2026-12-12; marketplace #18161 submitted 2026-12-13.
@@ -77,8 +77,16 @@ finding with its precedent.
   scans of folders that grow; Overherd's list on change, an entry per live
   session), `/proc/<pid>/stat` loaded by a FileView (a kernel line).
 
-To explain in the submission's notes: the usage updater on `auto` (the
-cited precedents were about sending data to AI providers); Claude's
+- Marketplace review of 1.0.0 (#18161, 2026-12-13), a Medium: with
+  Omarchy's Agents widget off the bar, Overherd ran Omarchy's usage updater
+  (authenticated calls to every provider) by default, including providers
+  switched off in that widget. 1.0.1 (Cody's go): Refresh usage is opt-in
+  (`refreshUsage` "never" by default, a switch in the panel), and the
+  updater skips the widget's switched-off providers (`--except`, from its
+  bar or plugin entry in shell.json, ids checked). This reverses the
+  earlier "kept, explained" call on `auto`.
+
+To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
 only; at most 200 / 64 files, read through the bounded read); a toast's
 click carries an opaque handle (#17591), its salt a private file in the
@@ -181,6 +189,10 @@ Rare or by design; a review that finds one again needs a new reason.
   UTC.
 - An agent Earmark suspends has no live process, so Herdr (and Overherd)
   stop listing it (unverified live).
+- The widget suite's finished-toast counts ("one finished toast until it's
+  seen", "transcripts off ... finished all the same") failed together once,
+  in a mutation run's baseline (2026-12-13), and passed in every run before
+  and since: a race under load, not yet pinned down.
 - Not testable offscreen (no windows there, or racy): the Codex title-watch
   gate, the editor-in-place save guard, `shell.json` read from HOME,
   status-socket recovery timings, backoff against a flapping server, middle

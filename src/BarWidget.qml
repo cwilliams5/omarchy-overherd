@@ -61,7 +61,7 @@ Panel {
   // "agents" (the list) or "settings" (behind the gear).
   property string view: "agents"
   // The settings view's keyboard cursor, top to bottom: toggles and choices.
-  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "notifyRequests", "seenWhen", "showUsage"]
+  readonly property var settingKeys: ["herdrNames", "details", "readTranscripts", "showRequests", "notifyBlocked", "notifyDone", "notifyRequests", "seenWhen", "showUsage", "refreshUsage"]
   readonly property var seenModes: ["visible", "focused"]
   readonly property string seenWhen: service ? String(service.setting("seenWhen")) : "visible"
   readonly property var detailModes: readTranscripts ? ["off", "earmark", "transcripts"] : ["off", "earmark"]
@@ -78,6 +78,7 @@ Panel {
     if (!k || !service) return
     if (choiceModes(k)) stepChoice(k, 1, true)
     else if (k === "showRequests" && !readTranscripts) return
+    else if (k === "refreshUsage") service.saveSetting(k, service.setting(k) !== "never" ? "never" : "auto")
     else service.saveSetting(k, service.setting(k) !== true)
   }
   // The choices (a row of buttons): their values, and the one shown.
@@ -419,7 +420,20 @@ Panel {
             PanelSectionHeader { topPadding: Style.space(8); text: "PANEL"; foreground: root.foreground; fontFamily: root.fontFamily }
             SettingToggle {
               key: "showUsage"; label: "Usage bars"
-              description: "From Omarchy's usage records. With Omarchy's Agents widget off the bar, its updater runs from here every 15 minutes and asks each provider for your limits (\"refreshUsage\": \"never\" in the settings file stops it)"
+              description: "From Omarchy's usage records, kept fresh by Omarchy's Agents widget or by Refresh usage below"
+            }
+            // Not a yes/no setting ("never" / "auto" / "always"): on is auto.
+            Toggle {
+              objectName: "toggle-refreshUsage"
+              width: parent ? parent.width : 0
+              hasCursor: root.settingKeys[root.settingsCursor] === "refreshUsage"
+              onHovered: function(h) { if (h) root.settingsCursor = root.settingKeys.indexOf("refreshUsage") }
+              checked: root.service ? root.service.setting("refreshUsage") !== "never" : false
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              label: "Refresh usage"
+              description: "Off by default. On: while Omarchy's Agents widget is off the bar, its usage updater runs from here every 15 minutes and asks each provider for your limits with its stored sign-in, skipping providers switched off in that widget"
+              onClicked: if (root.service && enabled) root.service.saveSetting("refreshUsage", checked ? "never" : "auto")
             }
           }
         }

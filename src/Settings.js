@@ -13,7 +13,7 @@ var DEFAULTS = {
   showRequests: true,        // read the waiting request from the session's transcript
   showUsage: true,           // compact usage bars in the panel
   usageAgents: [],           // which agents' usage to show; [] = every one with limits
-  refreshUsage: "auto",      // run Omarchy's usage updater: auto (only if its widget isn't on the bar) / always / never
+  refreshUsage: "never",     // run Omarchy's usage updater (it asks each provider with its stored sign-in): never (default: opt-in, #18161) / auto (only if its widget isn't on the bar) / always
   showWorking: true,         // with nobody waiting, the bar shows how many agents are working
   herdrNames: false,         // Herdr agents named by workspace and tab, not their own title (others keep their title)
   details: "transcripts"     // model and context on rows: off / earmark (only what Earmark reports) / transcripts (read them while the panel is open)

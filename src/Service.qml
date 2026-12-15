@@ -716,6 +716,9 @@ Item {
   // shell.json shows a bar without it, yes: Omarchy's default bar has it, so
   // Overherd never starts a second updater on a guess.
   property bool builtinAgentsOnBar: true
+  // The providers switched off in that widget: the updater skips them, as
+  // the widget does (--except), #18161.
+  property var builtinExcept: []
   // Omarchy reads shell.json from HOME, whatever XDG says. Watched, read
   // only through a bounded read (2 MB); a failed read keeps the last answer.
   readonly property string shellJsonPath: home + "/.config/omarchy/shell.json"
@@ -734,7 +737,7 @@ Item {
     total: 2097152
     onDone: function(paths, results) {
       var r = results[0]
-      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false
+      if (r.code === 0) { root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false; root.builtinExcept = Model.builtinAgentsExcept(r.text) }
       else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = true
     }
   }
@@ -756,9 +759,12 @@ Item {
     if (updater.running) return
     // Only the agents whose usage is shown, when that's narrowed.
     var only = Array.isArray(settings.usageAgents) ? settings.usageAgents : []
+    // Not the providers switched off in Omarchy's Agents widget (#18161).
+    var except = []
+    builtinExcept.forEach(function(id) { except.push("--except", id) })
     // Limits only: they're all the bars show (the full run also walks
     // every transcript for Omarchy's own history view).
-    updater.command = ["timeout", "-k", "5", "300", "omarchy-agent-usage-update", "--limits-only"].concat(only)
+    updater.command = ["timeout", "-k", "5", "300", "omarchy-agent-usage-update", "--limits-only"].concat(except).concat(only)
     updater.running = true
   }
   Timer { id: usageReset; onTriggered: usageSoon.restart() }

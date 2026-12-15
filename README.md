@@ -83,8 +83,8 @@ the whole job, and most had problems you can't see from a screenshot:
   On a laptop that's battery. **Overherd doesn't poll.** Herdr pushes every
   state change to it, and Claude Code rewrites a small state file only when
   its state changes. With nothing happening, Overherd starts nothing
-  (apart from Omarchy's usage updater every 15 minutes, when Omarchy's own
-  Agents widget isn't on your bar to run it).
+  (apart from Omarchy's usage updater every 15 minutes, if you switch on
+  Refresh usage while Omarchy's own Agents widget isn't on your bar).
 - **They install hooks into Claude Code.** Several add hooks to
   `~/.claude/settings.json` that point into the plugin's own folder: delete
   the plugin without its uninstaller and every Claude session breaks, in
@@ -98,8 +98,9 @@ the whole job, and most had problems you can't see from a screenshot:
   **Overherd's own code never touches credentials, opens no network port,
   and writes nothing to Herdr; a click only moves Herdr's focus to the
   agent.** Its usage bars read the records Omarchy's own
-  Agents widget already keeps; when that widget isn't on your bar, Overherd
-  runs Omarchy's own updater on the widget's schedule.
+  Agents widget already keeps; with that widget off your bar, Overherd
+  runs Omarchy's own updater on the widget's schedule, only if you switch
+  that on.
 - **They see half the picture.** Monitors that read Herdr can't see a Claude
   session in a plain terminal. Monitors that use Claude hooks can't jump
   into Herdr, because Herdr's agents have no window of their own. Herdr's
@@ -139,11 +140,13 @@ context use.
 
 **Omarchy's own Agents widget** can stay on the bar: Overherd then leaves
 the usage updates to it. Or turn it off (`omarchy plugin disable
-omarchy.agents`) and Overherd keeps the usage bars fresh by running
-Omarchy's own updater on that widget's schedule. The widget's per-provider
-off switches don't carry over: to limit which providers are asked, set
-`usageAgents` ([Settings](#settings)). Its full detail (accounts, sign-in,
-history) is one `omarchy plugin enable omarchy.agents` away.
+omarchy.agents`) and switch on **Refresh usage** in Overherd's settings:
+Overherd then keeps the usage bars fresh by running Omarchy's own updater
+on that widget's schedule (off by default: it asks each provider with your
+stored sign-in). Providers switched off in that widget are skipped, as the
+widget skips them; `usageAgents` ([Settings](#settings)) narrows it
+further. Its full detail (accounts, sign-in, history) is one
+`omarchy plugin enable omarchy.agents` away.
 
 **Dependencies:** none beyond Omarchy 4.5 or later (Herdr, Python 3 and Quickshell
 ship with it), and whichever of Claude Code, Codex and Grok you use. Only
@@ -156,9 +159,9 @@ panel, and one private file of random bytes,
 clicks from naming your sessions (gone at reboot). It never edits any agent's settings or hooks, Herdr's config, your
 Hyprland config or `shell.json`. While it runs, a click moves Herdr's focus
 to the agent and focuses a window, notifications go to Omarchy's
-notification center like any app's, and, when Omarchy's Agents widget is
-off, Omarchy's usage updater refreshes Omarchy's usage records, as that
-widget would (on Omarchy 4.5 it can also switch accounts: see
+notification center like any app's, and, with Refresh usage on and
+Omarchy's Agents widget off, Omarchy's usage updater refreshes Omarchy's
+usage records, as that widget would (on Omarchy 4.5 it can also switch accounts: see
 [Privacy and security](#privacy-and-security)).
 
 ## Uninstall
@@ -193,8 +196,8 @@ happening Overherd starts no process and uses no CPU. Measured:
   change costs is counted exactly in the rig, below.
 - **In a test rig** with 16 Herdr agents and 2 Claude sessions outside
   Herdr, every process counted: idle for 5 minutes, panel closed or open,
-  no process of its own (Omarchy's usage updater once, when its widget
-  isn't on the bar) and 0.00 s of CPU. 24 Herdr status changes in 2
+  no process of its own (Omarchy's usage updater once, with Refresh usage
+  on and its widget off the bar) and 0.00 s of CPU. 24 Herdr status changes in 2
   minutes: one window lookup (a finish in the tab Herdr shows; background
   tabs need none), no Herdr snapshots, 0.05 s of the shell's CPU plus
   0.11 s in the short processes it started (seven notifications, the
@@ -216,9 +219,9 @@ Claude Code 2.1.346, Codex 0.173 and Grok 1.0.100, on a HiDPI laptop at 2x.
 ## Privacy and security
 
 Overherd opens no network port, and its own code sends nothing anywhere.
-The one thing that reaches the network is Omarchy's own usage updater,
-which Overherd runs only when Omarchy's Agents widget is off your bar (see
-below; `"refreshUsage": "never"` stops it).
+The one thing that can reach the network is Omarchy's own usage updater,
+which Overherd runs only if you switch on Refresh usage (off by default),
+and only while Omarchy's Agents widget is off your bar (see below).
 
 - **Always read** (the agents' state, not what they say): Herdr's socket
   (events and snapshots), Claude Code's session files
@@ -244,7 +247,8 @@ below; `"refreshUsage": "never"` stops it).
   Turn it off and nothing of what agents say is read.
 - **Never:** hooks, agent settings, credentials, network listeners, writes
   to Herdr (a click only moves Herdr's focus).
-- **Omarchy's usage updater:** with Omarchy's Agents widget off your bar
+- **Omarchy's usage updater:** only with **Refresh usage** switched on
+  (off by default), and only with Omarchy's Agents widget off your bar
   (your `shell.json` shows a bar without it; with no `shell.json`, or one
   it can't read, it counts as there, as on Omarchy's default bar), Overherd
   runs Omarchy's own `omarchy-agent-usage-update` on that widget's schedule
@@ -252,7 +256,8 @@ below; `"refreshUsage": "never"` stops it).
   accounts). Like the widget, it reads each provider's stored sign-in,
   asks the provider for your limits; on Omarchy 4.5 it can also switch
   accounts near a limit (from 4.6 it offers the switch in a notification).
-  `"refreshUsage": "never"` turns it off.
+  Providers switched off in that widget are skipped (`--except`), as the
+  widget skips them.
 - **Notifications** are plain text: anything Omarchy would show as markup
   or a link is defanged with lookalike characters. By default a "needs you"
   one never contains what the agent asks (see the setting). `bin/overherd-jump
@@ -320,7 +325,7 @@ below; `"refreshUsage": "never"` stops it).
 - **A click runs `hyprctl dispatch`,** which clears `hyprctl configerrors`.
 - **Omarchy's Agents widget on another bar isn't seen.** Overherd checks
   Omarchy's own bar layout; with that widget on another plugin's bar
-  (Transom, say), set `"refreshUsage": "never"` so its updater runs once.
+  (Transom, say), leave Refresh usage off so its updater runs once.
 - **From Omarchy 4.6, a fullscreen window holds notifications back:** they
   go straight to Omarchy's history, still clickable, like any app's (only
   urgent alarms get through).
@@ -397,7 +402,7 @@ safe defaults with notifications and transcript reads off until it's fixed.
 | Visible / Focused | `seenWhen` | `"visible"` | When an agent counts as seen: `"visible"` (its window is on a workspace shown on any monitor) or `"focused"` (only the window you're using). Seen agents get no notification and aren't marked finished. |
 | Usage bars | `showUsage` | `true` | The compact usage bars under the list. |
 | | `usageAgents` | `[]` | Which agents' usage to show and refresh, e.g. `["claude"]`; empty: every one with limits. |
-| | `refreshUsage` | `"auto"` | Run Omarchy's usage updater: `"auto"` (only when Omarchy's Agents widget isn't on the bar), `"always"` or `"never"`. |
+| Refresh usage | `refreshUsage` | `"never"` | Run Omarchy's usage updater, which asks each provider for your limits with its stored sign-in: `"never"` (off), `"auto"` (on: only while Omarchy's Agents widget isn't on the bar) or `"always"`. Providers switched off in that widget are skipped. |
 | | `showWorking` | `true` | With nobody waiting, the icon shows how many agents are working. |
 
 ## How it works

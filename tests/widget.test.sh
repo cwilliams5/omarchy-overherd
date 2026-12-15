@@ -251,6 +251,9 @@ ShellRoot {
 EOF
 
 mkdir -p "$H/.config/herdr/sessions"    # Herdr used before (named sessions too: its folders exist), its server not started yet
+# Refresh usage on from the start (it's off by default), so the updater's
+# start-up delay has something to delay.
+echo '{"refreshUsage": "auto"}' > "$H/.config/omarchy/overherd.json"
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 # Wait until the service is up and has asked Herdr once (no server yet).
@@ -466,7 +469,11 @@ python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["waitingF
 
 eventually 5 "usage bars come from Omarchy's record (fraction, tick on the same clock)" \
   '[ "$(ipc test usage | python3 -I -c "import json,sys; u=json.load(sys.stdin); b=u[0][\"bars\"][0]; print(u[0][\"agent\"], b[\"percent\"], len(b[\"ticks\"]))" 2>/dev/null)" = "claude 0.42 1" ]'
-eventually 5 "Omarchy's usage updater runs (its widget isn't on the bar)" 'grep -q "^omarchy-agent-usage-update" "$CALLS"'
+rmsettings
+[ "$(ipc test runUpdater)" = false ] && pass "Refresh usage is off by default: no updater though Omarchy's widget isn't on the bar (#18161)" || fail "the usage updater runs without being switched on"
+ipc test setSetting refreshUsage auto >/dev/null
+eventually 3 "(Refresh usage switched on)" '[ "$(ipc test setting refreshUsage)" = "\"auto\"" ]'
+eventually 25 "Omarchy's usage updater runs (its widget isn't on the bar), its first run 20 s after being switched on" 'grep -q "^omarchy-agent-usage-update" "$CALLS"'
 echo '{"bar":{"layout":{"right":[{"id":"omarchy.agents"},{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[]}' > "$H/.config/omarchy/shell.json"
 eventually 5 "...and doesn't once Omarchy's own Agents widget is on the bar (it runs it)" '[ "$(ipc test runUpdater)" = false ]'
 echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[],"disabledPlugins":["omarchy.agents"]}' > "$H/.config/omarchy/shell.json"
@@ -479,6 +486,15 @@ mv "$H/.config/omarchy/shell.json" "$D/shell.json.away"
 eventually 5 "...and none with shell.json gone" '[ "$(ipc test runUpdater)" = false ]'
 mv "$D/shell.json.away" "$H/.config/omarchy/shell.json"
 eventually 5 "(back: the updater runs)" '[ "$(ipc test runUpdater)" = true ]'
+# The providers switched off in Omarchy's Agents widget (its plugin entry,
+# the widget off the bar) are skipped, as the widget skips them; an
+# option-like name never reaches the command line.
+cp "$H/.config/omarchy/shell.json" "$D/shell.json.keep"
+echo '{"bar":{"layout":{"right":[{"id":"io.github.cwilliams5.overherd"}]}},"plugins":[{"id":"omarchy.agents","providers":{"codex":{"enabled":false},"claude":{"enabled":true},"--force":{"enabled":false}}}]}' > "$H/.config/omarchy/shell.json"
+sleep 1; ipc test updateUsage >/dev/null
+eventually 3 "the updater skips providers switched off in Omarchy's Agents widget (--except)" 'grep -qx "omarchy-agent-usage-update --limits-only --except codex" "$CALLS"'
+grep -q -- '--except --force\|--except -' "$CALLS" && fail "an option-like provider name reached the updater" || pass "...and no option-like name reaches it"
+cp "$D/shell.json.keep" "$H/.config/omarchy/shell.json"
 # Qt rebuilds every row when anything in the folder changes: a record whose
 # re-read then fails keeps its bars (it's still listed).
 chmod 000 "$H/.local/state/omarchy/agents/usage/claude.json"
@@ -592,6 +608,10 @@ ipc test moveX 1 >/dev/null; sleep 0.5
 [ "$(ipc test setting seenWhen)" = '"focused"' ] && pass "...Right at the last choice stays" || fail "Right at the end: $(ipc test setting seenWhen)"
 ipc test enter >/dev/null
 eventually 3 "...Enter goes round (Focused -> Visible)" '[ "$(ipc test setting seenWhen)" = "\"visible\"" ]'
+[ "$(ipc test clickToggle refreshUsage)" = ok ] || fail "no Refresh usage toggle found"
+eventually 3 "the panel's Refresh usage switch turns it on (auto)" '[ "$(ipc test setting refreshUsage)" = "\"auto\"" ]'
+ipc test clickToggle refreshUsage >/dev/null
+eventually 3 "...and off again (never)" '[ "$(ipc test setting refreshUsage)" = "\"never\"" ]'
 [ "$(ipc test clickToggle notifyBlocked)" = ok ] || fail "no notifyBlocked toggle found"
 eventually 3 "clicking a settings toggle saves the other value" '[ "$(ipc test setting notifyBlocked)" = false ]'
 ipc test clickToggle notifyBlocked >/dev/null
@@ -685,7 +705,10 @@ printf '%s\n' '{"type":"turn_started"}' >> "$GDIR2/events.jsonl"
 eventually 8 "(it works)" '[ "$(agent_status "grok/$GSID2")" = working ]'
 printf '%s\n' '{"type":"turn_ended","outcome":"completed"}' >> "$GDIR2/events.jsonl"
 eventually 10 "a Grok outside Herdr finishing while you're away: finished, toasted" '[ "$(agent_status "grok/$GSID2")" = done ] && [ "$(grep -c finished "$CALLS")" -gt "$G0" ]'
-# Usage bars off: Omarchy's updater isn't run either.
+# Usage bars off: Omarchy's updater isn't run either (Refresh usage on, so
+# the bars are what stops it).
+ipc test setSetting refreshUsage auto >/dev/null
+eventually 3 "(Refresh usage on: the updater would run)" '[ "$(ipc test runUpdater)" = true ]'
 ipc test toggle showUsage >/dev/null
 eventually 3 "usage bars off: the usage updater doesn't run" '[ "$(ipc test runUpdater)" = false ]'
 rmsettings

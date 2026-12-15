@@ -13,7 +13,7 @@ t('no file: defaults, no problem', () => {
   const r = plain(S.parse(null));
   assert.deepEqual(r.problems, []);
   assert.equal(r.settings.notifyBlocked, true);
-  assert.equal(r.settings.refreshUsage, 'auto');
+  assert.equal(r.settings.refreshUsage, 'never', 'Refresh usage is opt-in (#18161)');
 });
 t('broken files are problems, never silent', () => {
   assert.deepEqual(plain(S.parse('')).problems, ['the file is empty']);
@@ -28,7 +28,7 @@ t('good values read; bad ones default and are reported', () => {
   const bad = plain(S.parse(JSON.stringify({ notifyDone: 'no', refreshUsage: 'sometimes', usageAgents: ['../x'] })));
   assert.equal(bad.problems.length, 3);
   assert.equal(bad.settings.notifyDone, true);
-  assert.equal(bad.settings.refreshUsage, 'auto');
+  assert.equal(bad.settings.refreshUsage, 'never');
 });
 t('unknown keys are kept through a save', () => {
   const r = plain(S.parse(JSON.stringify({ notifyDone: false, myNote: { a: 1 }, futureKey: 3 })));

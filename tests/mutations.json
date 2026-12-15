@@ -704,8 +704,8 @@
   {
     "name": "usage-limits-only-dropped",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\"].concat(only)",
+    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(except).concat(only)",
+    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\"].concat(except).concat(only)",
     "why": "the updater walks every transcript though only limits are shown (S10)",
     "suites": [
       "widget"
@@ -714,8 +714,8 @@
   {
     "name": "usage-agents-not-passed",
     "file": "src/Service.qml",
-    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(only)",
-    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"]",
+    "find": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(except).concat(only)",
+    "replace": "updater.command = [\"timeout\", \"-k\", \"5\", \"300\", \"omarchy-agent-usage-update\", \"--limits-only\"].concat(except)",
     "why": "usageAgents not passed to the updater (R14)",
     "suites": [
       "widget"
@@ -1488,8 +1488,8 @@
     "suites": [
       "widget"
     ],
-    "find": "      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false",
-    "replace": "      if (r.code === 0) root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) === true",
+    "find": "root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) !== false;",
+    "replace": "root.builtinAgentsOnBar = Model.builtinAgentsOnBar(r.text) === true;",
     "why": "a shell.json that can't tell starts a second usage updater beside Omarchy's"
   },
   {
@@ -1501,5 +1501,46 @@
     "find": "      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = true",
     "replace": "      else if (r.code === 3 || r.code === 4 || r.code === 5) root.builtinAgentsOnBar = false",
     "why": "no shell.json (Omarchy's default bar, which has the Agents widget) starts a second usage updater"
+  },
+  {
+    "name": "refresh-default-on",
+    "file": "src/Settings.js",
+    "suites": [
+      "settings",
+      "widget"
+    ],
+    "find": "  refreshUsage: \"never\",     // run Omarchy's usage updater",
+    "replace": "  refreshUsage: \"auto\",     // run Omarchy's usage updater",
+    "why": "Omarchy's usage updater (authenticated provider calls) runs without being switched on (#18161)"
+  },
+  {
+    "name": "except-not-passed",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    builtinExcept.forEach(function(id) { except.push(\"--except\", id) })",
+    "replace": "",
+    "why": "the updater asks providers switched off in Omarchy's Agents widget (#18161)"
+  },
+  {
+    "name": "except-id-unchecked",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "p[id].enabled === false && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(id) &&",
+    "replace": "p[id].enabled === false &&",
+    "why": "an option-like provider name from shell.json reaches the updater's arguments"
+  },
+  {
+    "name": "refresh-toggle-stuck-on",
+    "file": "src/BarWidget.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "onClicked: if (root.service && enabled) root.service.saveSetting(\"refreshUsage\", checked ? \"never\" : \"auto\")",
+    "replace": "onClicked: if (root.service && enabled) root.service.saveSetting(\"refreshUsage\", \"auto\")",
+    "why": "the panel's Refresh usage switch can't turn it off"
   }
 ]
