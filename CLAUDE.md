@@ -20,8 +20,8 @@ every file through a bounded read, generic toasts by default, opaque click
 handles, deadlines around whole pipelines, no command from the settings
 file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
 153, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
-setting); `src/Windows.qml` holds the window facts. Public; v1.0.0
-released 2026-12-12; marketplace submission #18161 (2026-12-13) in review.
+setting); `src/Windows.qml` holds the window facts. Public; 1.0.1
+listed and verified on the Omarchy plugin marketplace (2026-12-15, #18161).
 
 ## What Overherd is
 

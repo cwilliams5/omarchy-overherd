@@ -19,17 +19,15 @@ fifth found no critical or high. Then four release-review rounds against
 the marketplace reviewer (below). Mutation set 153, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
-Public, v1.0.0 released 2026-12-12; marketplace #18161 submitted 2026-12-13.
+Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161).
 
 ## Open
 
-- [ ] **Marketplace review** of #18161 (submitted 2026-12-13 at 662b4c2;
-  validation and the security baseline passed). Watch the issue AND the
-  repo's Security tab (the reviewer sends findings through private
-  vulnerability reporting), answer within 7 days (no reply closes it);
-  fixes go in a new commit and the issue's notes (go-public `omarchy.md`,
-  "The review back-and-forth"). Cody uploads `media/social-preview.png` in
-  the repo's Settings by hand.
+- Listed on the Omarchy plugin marketplace: #18161 closed 2026-12-15,
+  "Published and verified" at 1.0.1 (7415ad7, after the review's one Medium
+  was fixed). Any push shows "Update unverified" on the listing until the
+  next "[Verify]" request (ship-update skill): batch changes, and keep docs-
+  only commits local until then.
 
 ## Release review (go-public stage 3, 2026-12-05 to 12-08)
 
