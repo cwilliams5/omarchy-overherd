@@ -21,9 +21,11 @@ For each file, in order, prints "<code>\\0<sha256>\\0<bytes>\\0":
   5  over <cap>        a link to one, or one that leads nowhere)
   6  unreadable     7  not read: the batch passed <total> bytes
 <sha256> and <bytes> are empty unless the code is 0; <sha256>, only with
-OVERHERD_DIGEST=1, is the SHA-256 of <bytes> as printed (the settings save
-checks the file still holds them before it swaps a new version in,
-bin/overherd-write).
+OVERHERD_DIGEST=1, is "<SHA-256 of <bytes> as printed>@<device>:<inode>",
+the file actually read (wherever a link led): the settings save swaps a new
+version in only if that same file still holds those bytes
+(bin/overherd-write; a link re-pointed to an identical file is refused,
+#18670).
 
 What the shell parses is exactly what was read here, under these limits (a
 size check before an unbounded read is not a bound, #15104, #16472), except
@@ -102,6 +104,8 @@ def batch(cap, total, names, want_digest):
             fd, code = opened(path)
             if fd is not None:
                 try:
+                    st = os.fstat(fd)
+                    ident = "%d:%d" % (st.st_dev, st.st_ino)   # the file read, wherever a link led
                     data = read_upto(fd, cap + 1)
                     code = 0
                 except OSError:
@@ -119,7 +123,7 @@ def batch(cap, total, names, want_digest):
         digest = b""
         if code == 0 and want_digest:
             import hashlib
-            digest = hashlib.sha256(data).hexdigest().encode()
+            digest = (hashlib.sha256(data).hexdigest() + "@" + ident).encode()
         out.write(str(code).encode() + b"\0" + digest + b"\0" + data + b"\0")
     out.flush()
     return 0

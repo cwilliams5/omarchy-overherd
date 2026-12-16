@@ -8,7 +8,7 @@
 // This code's version, compiled in: after `omarchy plugin update` the shell
 // keeps running the old QML until it restarts, while manifest.json on disk
 // is already the new one (the service compares them). A release bumps both.
-var VERSION = "1.0.2"
+var VERSION = "1.0.3"
 var MAX_TEXT = 200          // longest title / request / label shown
 var MAX_AGENTS = 200        // agents kept from one snapshot
 

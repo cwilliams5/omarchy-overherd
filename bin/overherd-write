@@ -1,8 +1,10 @@
 #!/bin/bash
 # overherd-write <file> <digest|-> <bytes> <cap>: replaces <file> (Overherd's
 # settings file) with the text on stdin (<bytes> long), but only if <file>
-# still holds what the save read (<digest>, the SHA-256 bin/overherd-read
-# gave with it; "-": it was missing, so it must still be). The shell never
+# still leads to the very file the save read and it still holds what was
+# read (<digest>, "<SHA-256>@<device>:<inode>" as bin/overherd-read gave it;
+# "-": it was missing, so it must still be). A link re-pointed since the
+# read, or a file replaced, is refused even when its bytes match (#18670). The shell never
 # writes the settings itself. Transom's write-swap (Cody's, MIT), for the
 # marketplace's rule against check-then-replace (#18192, #18251, #18281).
 #
@@ -35,7 +37,10 @@ file=${1-}
 want=${2-}
 bytes=${3-}
 cap=${4-}
-[[ -n $file && ( $want == - || $want =~ ^[0-9a-f]{64}$ ) && $bytes =~ ^[0-9]+$ && $cap =~ ^[0-9]+$ ]] || exit 2
+[[ -n $file && ( $want == - || $want =~ ^[0-9a-f]{64}@[0-9]+:[0-9]+$ ) && $bytes =~ ^[0-9]+$ && $cap =~ ^[0-9]+$ ]] || exit 2
+wantsum=${want%@*}                       # what the save read
+wantid=${want#*@}                        # the file it read it from (device:inode)
+identity() { stat -L -c '%d:%i' -- "$1" 2>/dev/null; }
 
 # The digest bin/overherd-read gives: its snapshot's bytes, each NUL as \001.
 digest() { head -c $((cap + 1)) -- "$1" | tr '\000' '\001' | sha256sum | cut -c1-64; }
@@ -47,6 +52,9 @@ if [ -L "$file" ]; then
 fi
 # A folder, a pipe or a device where the file was: it changed.
 if [ -e "$target" ] && [ ! -f "$target" ]; then exit 7; fi
+# Not the file the save read (a link re-pointed, a file replaced), whatever
+# it holds: it changed.
+if [ "$want" != - ] && [ "$(identity "$target")" != "$wantid" ]; then exit 7; fi
 # A read-only file stays as it is (someone made it so).
 if [ -e "$target" ] && [ ! -w "$target" ]; then exit 6; fi
 
@@ -84,7 +92,7 @@ if ! mv --exchange -T -- "$tmp" "$target" 2>/dev/null; then
 fi
 # The temporary name now holds what was there. Saved if that's a plain file
 # holding what the save read, and the name still leads here.
-if [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(digest "$tmp")" = "$want" ] \
+if [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(identity "$tmp")" = "$wantid" ] && [ "$(digest "$tmp")" = "$wantsum" ] \
   && { [ -z "$was_link" ] || [ "$(readlink -e -- "$file")" = "$target" ]; }; then
   rm -f -- "$tmp"
   exit 0

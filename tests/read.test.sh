@@ -43,7 +43,8 @@ check "a link that leads nowhere: 4, not 'missing' (a save would replace the lin
 [ "$RC" = 0 ] && pass "...exit 0 when every file was answered" || fail "exit $RC"
 OVERHERD_FILES="$D/ok.json" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; sys.exit(0 if sys.stdin.buffer.read().split(b"\0")[1] == b"" else 1)' && pass "no digest unless asked for (OVERHERD_DIGEST=1: the settings save's)" || fail "a digest nobody asked for"
 check "each read carries the SHA-256 of what it printed; nothing for the rest" \
-  "d[0]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)' and d[1]=='' and d[5]==''"
+  "d[0]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$D/ok.json")' and d[1]=='' and d[5]==''"
+check "...with the identity of the file actually read (a link's target, not the link)" "d[6]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$D/ok.json")'"
 run 9 100000 utf.json
 check "the cap counts bytes, not characters (13 bytes, 9 characters)" "r==[['5','']]"
 run 1000 1000 part1.json part2.json part3.json part4.json
@@ -66,7 +67,7 @@ run 5 100 nul.bin
 check "a file with NULs over the cap: 5 (every byte counted)" "r==[['5','']]"
 run 100 1000 nul.bin
 check "...under it: every byte back, NULs as \\x01 (no JSON parser takes it for the file)" "r==[['0','ab\\x01\\x01\\x01\\x01cd']]"
-check "...its digest is of what it printed (\\x01 for each NUL)" "d[0]=='$(printf 'ab\001\001\001\001cd' | sha256sum | cut -c1-64)'"
+check "...its digest is of what it printed (\\x01 for each NUL)" "d[0].split('@')[0]=='$(printf 'ab\001\001\001\001cd' | sha256sum | cut -c1-64)'"
 run 65536 4194304 padded.json
 check "a 70 KB JSON file padded with NULs, cap 64 KB: 5, not a valid {\"a\": 1}" "r==[['5','']]"
 run 1000 500 zeros1.bin zeros2.bin

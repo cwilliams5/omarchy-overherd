@@ -1650,8 +1650,8 @@
     "suites": [
       "write"
     ],
-    "find": "if [ -f \"$tmp\" ] && [ ! -L \"$tmp\" ] && [ \"$(digest \"$tmp\")\" = \"$want\" ] \\",
-    "replace": "if [ -f \"$tmp\" ] && [ ! -L \"$tmp\" ] \\",
+    "find": " && [ \"$(digest \"$tmp\")\" = \"$wantsum\" ] \\",
+    "replace": " \\",
     "why": "the file displaced by the swap isn't checked against what the save read"
   },
   {
@@ -1673,5 +1673,36 @@
     "find": "    digests: true                           // the save swaps a file in only if it still holds this\n",
     "replace": "",
     "why": "the settings read carries no digest: no save can be tied to what it read"
+  },
+  {
+    "name": "write-id-precheck-dropped",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "if [ \"$want\" != - ] && [ \"$(identity \"$target\")\" != \"$wantid\" ]; then exit 7; fi\n",
+    "replace": "",
+    "why": "a link re-pointed to an identical file is swapped into (and back): the wrong file touched (#18670)"
+  },
+  {
+    "name": "write-id-postcheck-dropped",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "[ \"$(identity \"$tmp\")\" = \"$wantid\" ] && ",
+    "replace": "",
+    "why": "a file replaced by an identical copy just before the swap is written over (#18670)"
+  },
+  {
+    "name": "read-no-identity",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read",
+      "write"
+    ],
+    "find": "hashlib.sha256(data).hexdigest() + \"@\" + ident",
+    "replace": "hashlib.sha256(data).hexdigest()",
+    "why": "the read's digest doesn't say which file it read: a save can't tell a re-pointed link from the file"
   }
 ]

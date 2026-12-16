@@ -19,7 +19,7 @@ mkdir -p "$dir/ws"; w="$dir/ws"
 
 # The reader's digest and the writer's agree (NULs counted as \001 by both).
 printf 'a\000b' > "$w/nul.json"
-check "the reader's digest is the writer's (NULs as \\001)" "$(sum "$w/nul.json")" "$(printf 'a\001b' | sha256sum | cut -c1-64)"
+check "the reader's digest is the writer's (NULs as \\001), with the file read" "$(sum "$w/nul.json")" "$(printf 'a\001b' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$w/nul.json")"
 rm "$w/nul.json"
 
 printf '{"a": 1}\n' > "$w/t.json"; chmod 644 "$w/t.json"; d=$(sum "$w/t.json")
@@ -35,6 +35,22 @@ check "...past the cap: nothing written" "$(ws '{"a": 22}' "$w/t.json" "$d" 9 8)
 mkdir -p "$w/real"; printf '{"l": 1}\n' > "$w/real/x.json"; ln -s real/x.json "$w/link.json"
 check "...a symlinked file (a dotfile manager's): the link stays a link, its file holds the save" \
   "$(ws '{"l": 2}' "$w/link.json" "$(sum "$w/link.json")" 8 1000),$(readlink "$w/link.json"),$(cat "$w/real/x.json"),$(ls -A "$w/real" | wc -l)" '0,real/x.json,{"l": 2},1'
+# Re-pointed between the read and the write to another file with the same
+# bytes (a dotfile manager adopting it): that file isn't the one read, so it
+# isn't written (#18670: the read's file identity goes with its digest).
+printf '{"same": 1}\n' > "$w/real/s1.json"; printf '{"same": 1}\n' > "$w/real/s2.json"; ln -sfn real/s1.json "$w/link.json"; d=$(sum "$w/link.json")
+ln -sfn real/s2.json "$w/link.json"
+C0=$(stat -c %z "$w/real/s2.json")
+check "...a link re-pointed after the read to a file with the same bytes: neither written" \
+  "$(ws '{"same": 2}' "$w/link.json" "$d" 11 1000),$(cat "$w/real/s1.json"),$(cat "$w/real/s2.json")" '7,{"same": 1},{"same": 1}'
+check "...and that other file isn't touched at all (not even swapped in and back)" "$(stat -c %z "$w/real/s2.json")" "$C0"
+# A plain file replaced after the read by one with the same bytes: not the
+# file read either.
+cp "$w/t.json" "$dir/t.keep"
+printf '{"p": 1}\n' > "$w/t.json"; d=$(sum "$w/t.json"); printf '{"p": 1}\n' > "$w/t2.json"; mv "$w/t2.json" "$w/t.json"
+check "...a file replaced after the read by one with the same bytes: not written" "$(ws '{"p": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json")" '7,{"p": 1}'
+cp "$dir/t.keep" "$w/t.json"
+ln -sfn real/x.json "$w/link.json"; rm -f "$w/real/s1.json" "$w/real/s2.json"
 mkdir "$w/dir.json"
 check "...a folder where the file was: left alone" "$(ws '{}' "$w/dir.json" "$d" 2 1000),$(left "$w")" '7,1'
 rmdir "$w/dir.json"
@@ -54,6 +70,14 @@ rm -f "$dir/mvcount"; printf '{"a": 5}\n' > "$w/t.json"
 check "...and a second one in the same second gets a name of its own, nothing hidden left" \
   "$(PATH="$dir/noxbin:$PATH" ws '{"a": 6}' "$w/t.json" "$d" 8 1000),$(ls "$w" | grep -c '^t\.json\.conflict-'),$(ls -A "$w" | grep -c '^\.t\.json\.')" '9,2,0'
 rm -f "$w"/t.json.conflict-* "$dir/mvcount"
+# Replaced by an identical copy just before the swap (after every check
+# before it): what the swap displaced isn't the file read, so it's swapped
+# back.
+printf '#!/bin/sh\nn=$(( $(cat "%s/mvcount" 2>/dev/null || echo 0) + 1 )); echo $n > "%s/mvcount"\n[ $n = 1 ] && { cp "%s/t.json" "%s/t.copy"; mv -f "%s/t.copy" "%s/t.json"; }\nexec /usr/bin/mv "$@"\n' "$dir" "$dir" "$w" "$w" "$w" "$w" > "$dir/noxbin/mv"; rm -f "$dir/mvcount"
+printf '{"r": 1}\n' > "$w/t.json"; d=$(sum "$w/t.json")
+check "...a file replaced by an identical copy just before the swap: swapped back, not written" \
+  "$(PATH="$dir/noxbin:$PATH" ws '{"r": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json"),$(left "$w")" '7,{"r": 1},0'
+rm -f "$dir/mvcount"
 # A read-only file (someone made it so): left as it is, mode and all.
 printf '{"ro": 1}\n' > "$w/ro.json"; chmod 444 "$w/ro.json"
 check "...a read-only file: nothing written, its mode kept" "$(ws '{"ro": 2}' "$w/ro.json" "$(sum "$w/ro.json")" 9 1000),$(cat "$w/ro.json"),$(stat -c %a "$w/ro.json")" '6,{"ro": 1},444'
