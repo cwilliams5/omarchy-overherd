@@ -100,6 +100,13 @@ finding with its precedent.
   a file caught mid-rewrite read as "none"; both keep the last good state
   now. Reproduced before each fix.
 
+- 1.0.3 (2026-12-16), the [Verify] of 1.0.2 (#18670), a Medium: the save
+  was bound to the read's bytes only, so a link re-pointed between the
+  read and the write to an identical file had that file overwritten. The
+  read now carries the identity of the file it read, and the writer checks
+  it before and after the exchange. Transom 0.3.1 has the same write-swap
+  (handoff: `~/Work/!scratch/testfixes/4.6 fixes/transom.md`).
+
 To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
 only; at most 200 / 64 files, read through the bounded read); a toast's

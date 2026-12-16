@@ -257,9 +257,12 @@ Omarchy facts behind each answer.
    than 10,000 of its entries (#18178). One `FileView` loads: `/proc/<pid>/stat` for a checked pid, a line
    the kernel makes. The settings save reads fresh, applies every queued
    click to what was read, and hands the text to `bin/overherd-write`
-   (Transom's write-swap, on stdin) with the read's SHA-256: it swaps the
-   new file in with `mv --exchange` only if the file still holds what was
-   read, swaps back otherwise, makes a missing file only while it's still
+   (Transom's write-swap, on stdin) with the read's SHA-256 and the identity
+   of the file read (`<sha>@<device>:<inode>`, from the reader's open
+   descriptor): it swaps the new file in with `mv --exchange` only if the
+   name still leads to that same file and it still holds what was read (a
+   link re-pointed to an identical file, or a file replaced by a copy, is
+   refused: #18670), swaps back otherwise, makes a missing file only while it's still
    missing, and writes nothing where the disk can't exchange (a
    check-then-replace is refused: #18192, #18251, #18281). Changed in
    between: read again and the clicks applied on top, once. Never written
