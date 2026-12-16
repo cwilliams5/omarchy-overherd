@@ -13,7 +13,7 @@ trap cleanup EXIT
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1"; echo "    got:  $2"; echo "    want: $3"; FAILS=$((FAILS + 1)); fi; }
 ws() { local text=$1; shift; printf '%s' "$text" | timeout -k 1 5 "$ROOT/bin/overherd-write" "$@" 2>/dev/null; echo "$?"; }
 # The digest bin/overherd-read gives with a file (what the settings save reads).
-sum() { OVERHERD_FILES="$1" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; print(sys.stdin.buffer.read().split(b"\0")[1].decode())'; }
+sum() { OVERHERD_DIGEST=1 OVERHERD_FILES="$1" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; print(sys.stdin.buffer.read().split(b"\0")[1].decode())'; }
 left() { ls -A "$1" | grep -c -v -E '^(t|new)\.json$|^real$|^link\.json$'; }
 mkdir -p "$dir/ws"; w="$dir/ws"
 

@@ -14,8 +14,8 @@ import Quickshell.Io
 //   done(paths, results)         results[i] = { code, text, digest } for
 //                                paths[i] (code 0 read, 3 missing, 4 not a
 //                                regular file, 5 over the cap, 6 unreadable,
-//                                7 past the total; text and digest, the
-//                                SHA-256 of the text, only with 0)
+//                                7 past the total; text, and with `digests`
+//                                the text's SHA-256, only with 0)
 //   failed(paths)                the run timed out or broke
 // The names go to the helper in its environment, never its arguments (a
 // transcript's path names the agent's working folder, #18045).
@@ -26,6 +26,7 @@ Item {
   property int cap: 262144
   property int total: 4194304
   property int deadline: 3           // seconds
+  property bool digests: false       // a SHA-256 with each read (the settings save's)
   // bin/overherd-read's path, set by the owner (Qt.resolvedUrl gives a
   // placeholder inside a component another file creates).
   property string helper: ""
@@ -50,7 +51,7 @@ Item {
     out = queued.slice(0, 256)
     queued = queued.slice(256)
     proc.text = ""
-    proc.environment = { OVERHERD_FILES: out.join("\n") }
+    proc.environment = { OVERHERD_FILES: out.join("\n"), OVERHERD_DIGEST: digests ? "1" : "" }
     proc.command = ["timeout", "-k", "1", String(deadline), helper, String(cap), String(total)]
     proc.running = true
   }

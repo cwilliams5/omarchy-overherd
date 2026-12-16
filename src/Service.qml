@@ -85,6 +85,7 @@ Item {
   BoundedRead {
     helper: root.readPath
     id: settingsReader
+    digests: true                           // the save swaps a file in only if it still holds this
     cap: root.settingsCap
     total: root.settingsCap
     onDone: function(paths, results) { root.settingsReadDone(results[0]) }
@@ -101,6 +102,10 @@ Item {
   }
   function settingsReadDone(r) {
     if (saveStage === "write") return               // the writer's answer decides, then a read back
+    // A read that was out while the writer ran may have caught the moment
+    // the exchange had this save's own text in place: not used; the read
+    // asked for after the writer's answer comes next (queued behind it).
+    if (staleRead) { staleRead = false; return }
     var text = r.code === 0 ? r.text : (r.code === 3 ? null : undefined)
     if (text === undefined) {
       applySettingsProblem(r.code === 5 ? "the file is over " + (settingsCap / 1024) + " KB"
@@ -123,6 +128,7 @@ Item {
     if (text === null) settingsRead = true
   }
   function settingsReadFailed() {                   // too slow or broken: keep what was read
+    if (staleRead) { staleRead = false; return }    // not the read the save waits for
     if (saveStage !== "") dropSave("the settings file couldn't be read")
   }
 
@@ -146,6 +152,7 @@ Item {
   property var saveQueue: []                // [key, value] clicked, not yet written
   property var saveTaking: []               // the clicks the write out now carries
   property bool changeRetried: false        // the file changed under one save: tried once more
+  property bool staleRead: false            // the settings read out when the writer answered (not used)
   property string saveStage: ""             // "" | "read" | "write" | "verify"
   property string writing: ""               // the text last written, to compare with the read-back
   property string saveError: ""             // the last save failed; the next click tries again
@@ -199,6 +206,7 @@ Item {
     onDone: function(state) { if (root.saveStage === "write") root.afterWrite(state) }
   }
   function afterWrite(state) {
+    staleRead = settingsReader.busy
     if (state === "saved") {
       changeRetried = false
       saveTaking = []

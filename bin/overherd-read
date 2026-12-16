@@ -20,9 +20,10 @@ For each file, in order, prints "<code>\\0<sha256>\\0<bytes>\\0":
   3  missing        4  not a regular file (a FIFO, socket, device, folder,
   5  over <cap>        a link to one, or one that leads nowhere)
   6  unreadable     7  not read: the batch passed <total> bytes
-<sha256> and <bytes> are empty unless the code is 0; <sha256> is the
-SHA-256 of <bytes> as printed (the settings save checks the file still
-holds them before it swaps a new version in, bin/overherd-write).
+<sha256> and <bytes> are empty unless the code is 0; <sha256>, only with
+OVERHERD_DIGEST=1, is the SHA-256 of <bytes> as printed (the settings save
+checks the file still holds them before it swaps a new version in,
+bin/overherd-write).
 
 What the shell parses is exactly what was read here, under these limits (a
 size check before an unbounded read is not a bound, #15104, #16472), except
@@ -39,13 +40,16 @@ exits 3 (no such name, or no folder) or 5 (more than <limit> entries looked
 at first). The caller runs it under `timeout -k` and uses the output only
 on exit 0. Exit 2: bad arguments.
 """
-import hashlib
 import os
-import re
 import stat
 import sys
 
-NUMBER = re.compile(r"^[0-9]{1,10}$")
+# No `re` and no hashlib until needed: each read is a short process, and
+# importing them costs a third of its start-up.
+
+
+def number(s):
+    return 0 < len(s) <= 10 and s.isascii() and s.isdigit()
 
 
 def opened(path):
@@ -87,7 +91,7 @@ def read_upto(fd, limit):
     return b"".join(chunks)
 
 
-def batch(cap, total, names):
+def batch(cap, total, names, want_digest):
     out = sys.stdout.buffer
     used, over = 0, False
     for path in names:
@@ -112,7 +116,10 @@ def batch(cap, total, names):
                     else:
                         used += len(data)
         data = data.replace(b"\0", b"\x01")
-        digest = hashlib.sha256(data).hexdigest().encode() if code == 0 else b""
+        digest = b""
+        if code == 0 and want_digest:
+            import hashlib
+            digest = hashlib.sha256(data).hexdigest().encode()
         out.write(str(code).encode() + b"\0" + digest + b"\0" + data + b"\0")
     out.flush()
     return 0
@@ -160,17 +167,17 @@ def find(limit, folder, prefix, suffix):
 
 def main(argv):
     env = os.environ
-    if len(argv) == 2 and argv[0] == "--tail" and NUMBER.match(argv[1]):
+    if len(argv) == 2 and argv[0] == "--tail" and number(argv[1]):
         return tail(int(argv[1]), env.get("OVERHERD_FILE", ""))
-    if len(argv) == 2 and argv[0] == "--find" and NUMBER.match(argv[1]):
+    if len(argv) == 2 and argv[0] == "--find" and number(argv[1]):
         return find(int(argv[1]), env.get("OVERHERD_DIR", ""), env.get("OVERHERD_PREFIX", ""), env.get("OVERHERD_SUFFIX", ""))
-    if len(argv) == 2 and NUMBER.match(argv[0]) and NUMBER.match(argv[1]):
+    if len(argv) == 2 and number(argv[0]) and number(argv[1]):
         listed = env.get("OVERHERD_FILES", "")
         names = listed.split("\n") if listed else []
         if len(names) > 256:
             print("overherd-read: at most 256 files", file=sys.stderr)
             return 2
-        return batch(int(argv[0]), int(argv[1]), names)
+        return batch(int(argv[0]), int(argv[1]), names, env.get("OVERHERD_DIGEST", "") == "1")
     print(__doc__, file=sys.stderr)
     return 2
 

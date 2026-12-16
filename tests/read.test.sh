@@ -22,7 +22,7 @@ run() {
   local cap=$1 total=$2; shift 2
   local list="" f
   for f in "$@"; do list+="${list:+$'\n'}$D/$f"; done
-  RESULT=$(OVERHERD_FILES="$list" timeout -k 1 3 "$ROOT/bin/overherd-read" "$cap" "$total" | python3 -I -c 'import json,sys; p=sys.stdin.buffer.read().split(b"\0"); print(json.dumps([[p[i].decode(), p[i+2].decode("utf-8","replace"), p[i+1].decode()] for i in range(0, len(p) - 1, 3)]))')
+  RESULT=$(OVERHERD_DIGEST=1 OVERHERD_FILES="$list" timeout -k 1 3 "$ROOT/bin/overherd-read" "$cap" "$total" | python3 -I -c 'import json,sys; p=sys.stdin.buffer.read().split(b"\0"); print(json.dumps([[p[i].decode(), p[i+2].decode("utf-8","replace"), p[i+1].decode()] for i in range(0, len(p) - 1, 3)]))')
   RC=${PIPESTATUS[0]}
 }
 check() { if python3 -I -c "import json,sys; r=[x[:2] for x in json.loads(sys.argv[1])]; d=[x[2] for x in json.loads(sys.argv[1])]; sys.exit(0 if ($2) else 1)" "$RESULT"; then echo "PASS $1"; else echo "FAIL $1 (rc $RC: $RESULT)"; FAILS=$((FAILS + 1)); fi; }
@@ -41,6 +41,7 @@ check "an empty file: read, empty" "r[7]==['0','']"
 check "UTF-8 and trailing newlines kept" "r[8]==['0','{\"ü\":\"é\"}\n\n']"
 check "a link that leads nowhere: 4, not 'missing' (a save would replace the link)" "r[9]==['4','']"
 [ "$RC" = 0 ] && pass "...exit 0 when every file was answered" || fail "exit $RC"
+OVERHERD_FILES="$D/ok.json" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; sys.exit(0 if sys.stdin.buffer.read().split(b"\0")[1] == b"" else 1)' && pass "no digest unless asked for (OVERHERD_DIGEST=1: the settings save's)" || fail "a digest nobody asked for"
 check "each read carries the SHA-256 of what it printed; nothing for the rest" \
   "d[0]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)' and d[1]=='' and d[5]==''"
 run 9 100000 utf.json
