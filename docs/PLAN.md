@@ -220,18 +220,16 @@ Rare or by design; a review that finds one again needs a new reason.
 ## Measured cost (the README quotes these)
 
 - **Rig** (`tests/measure.sh`, sealed, 16 Herdr agents + 2 Claude sessions
-  outside Herdr, exact counts by wrappers; 2026-12-08, after release review
-  round 2): idle, panel closed 5 min: Omarchy's usage updater once (2
-  spawns with its `timeout`), 0.00 s CPU; panel open 60 s: 0 processes; 24
-  real Herdr status changes in 2 min: 1 window lookup (the one finish in
-  Herdr's shown tab; background tabs need none), 0 snapshots, 7 toasts, the
-  shell 0.05 s CPU + 0.11 s in its processes; a Claude session's state
-  changed 12 times in 1 min (its file rewritten): 16 bounded reads (a
-  truncate-and-write fires the watch twice), 6 window lookups (one per
-  finish), the shell 0.03 s + 0.29 s in its processes; the panel opening:
-  10 spawns in 5 s (one snapshot, a details tail per outside Claude).
-  (Before 2026-12-08 the lookup and snapshot counts read command lines that
-  only mention the program; they count the wrappers' own lines now.)
+  outside Herdr, exact counts by wrappers; 2026-12-16, 1.0.2 on Omarchy
+  4.6.1): idle, panel closed or open: 0 processes, 0.00 s CPU (Omarchy's
+  usage updater only with Refresh usage on); 24 real Herdr status changes
+  in 2 min: 1 window lookup, 0 snapshots, 7 toasts, the shell 0.15 s CPU +
+  0.38 s in its processes; a Claude session's state changed 12 times in
+  1 min: 20 bounded reads (Python since 1.0.2, ~30 ms of CPU each, against
+  ~7 ms for the old bash reader), 6 window lookups (one per finish), the
+  shell 0.12 s + 1.6 s in its processes; the panel opening: 8 spawns in
+  5 s. (The same Herdr phase cost a third of that CPU on 2026-12-12: some
+  of the difference is the machine on the day.)
 - **Live** (the maintainer's shell, a read-only 50 Hz /proc sample of its
   children, so processes under ~20 ms can be missed: the bounded reads
   are): 2026-12-08 on d6f8d73 (release review round 2), 10 min, 7 agents,
