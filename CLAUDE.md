@@ -227,7 +227,9 @@ Omarchy facts behind each answer.
    Grok's registry and session files, Omarchy's usage records, Codex's
    models cache) or `src/TailRead.qml` (the end of a transcript, an event
    log, Codex's thread index). What the shell parses is exactly what was
-   read under those limits (no check-then-reopen); output is used only when
+   read under those limits (no check-then-reopen), a NUL byte as `\001`
+   (bash drops NULs from `$(...)`, which once let a file with NULs past the
+   cap as "whole": 1.0.2, found by Tracery's session); output is used only when
    the helper finished, and a failed read keeps the last good state, never
    "no file". Files are noticed by `FileView`s that only watch
    (`preload: false`: a watch sees a create, an in-place write, a replace

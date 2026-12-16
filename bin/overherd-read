@@ -11,12 +11,16 @@
 #   6  unreadable     7  not read: the batch passed <total> bytes
 # <bytes> is empty unless the code is 0. What the shell parses is exactly
 # what was read here, under these limits (the marketplace's rule: a size
-# check before an unbounded read is not a bound, #15104, #16472). Opened
-# non-blocking: a FIFO swapped in after the check can't hold the batch up.
+# check before an unbounded read is not a bound, #15104, #16472), except
+# that a NUL byte comes back as \001: bash drops NULs from a $(...)
+# substitution, so uncounted they once let a file past the cap as "whole"
+# (2026-12-15). Every byte is counted; a file with NULs parses as no JSON.
+# Opened non-blocking: a FIFO swapped in after the check can't hold the
+# batch up.
 # --tail prints the end of a regular file (a transcript, an event log) and
 # exits 0, or prints nothing and exits 3 (missing) or 4 (not a regular file).
 # The caller runs it under `timeout -k` and uses the output only on exit 0.
-set -u
+set -u -o pipefail                                   # a failed dd fails its pipeline: code 6
 export LC_ALL=C
 if [[ ${1:-} == --tail ]]; then
   n=${2:-}; f=${3:-}
@@ -35,7 +39,7 @@ for f in "$@"; do
   if (( over )); then code=7
   elif [[ ! -e $f ]]; then code=3
   elif [[ ! -f $f ]]; then code=4
-  elif ! x=$(dd if="$f" bs=$((cap + 1)) count=1 iflag=nonblock,fullblock status=none 2>/dev/null && printf x); then code=6 x=""
+  elif ! x=$(dd if="$f" bs=$((cap + 1)) count=1 iflag=nonblock,fullblock status=none 2>/dev/null | tr '\000' '\001' && printf x); then code=6 x=""
   else
     x=${x%x}
     if [[ ! -f $f ]]; then code=4 x=""                 # replaced while being read

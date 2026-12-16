@@ -34,6 +34,25 @@ run 1000 1000 part1.json part2.json part3.json part4.json
 check "a batch past its total: the rest not read (7)" "[x[0] for x in r]==['0','0','7','7']"
 S=$(date +%s%N); run 1000 100000 fifo.json fifo.json fifo.json; E=$(( ($(date +%s%N) - S) / 1000000 ))
 [ "$E" -lt 900 ] && echo "PASS FIFOs don't hold a batch up (${E} ms)" || { echo "FAIL FIFOs took ${E} ms"; FAILS=$((FAILS + 1)); }
+# NUL bytes (bash drops them from a $(...) substitution, so they once went
+# uncounted: a file over the cap came back as "the whole file", 2026-12-15).
+printf 'ab\0\0\0\0cd' > nul.bin
+python3 -I -c 'import sys; open(sys.argv[1],"wb").write(b"{\"a\": 1}" + b"\0" * 70000)' padded.json
+for i in 1 2; do head -c 400 /dev/zero > zeros$i.bin; done
+run 5 100 nul.bin
+check "a file with NULs over the cap: 5 (every byte counted)" "r==[['5','']]"
+run 100 1000 nul.bin
+check "...under it: every byte back, NULs as \\x01 (no JSON parser takes it for the file)" "r==[['0','ab\\x01\\x01\\x01\\x01cd']]"
+run 65536 4194304 padded.json
+check "a 70 KB JSON file padded with NULs, cap 64 KB: 5, not a valid {\"a\": 1}" "r==[['5','']]"
+run 1000 500 zeros1.bin zeros2.bin
+check "NUL bytes count toward the batch total" "[x[0] for x in r]==['0','7']"
+"$ROOT/bin/overherd-read" 100 1000 nul.bin 2> nul.err >/dev/null
+[ ! -s nul.err ] && echo "PASS no byte silently dropped (no warning from bash)" || { echo "FAIL bash: $(head -c 200 nul.err)"; FAILS=$((FAILS + 1)); }
+cp ok.json locked.json; chmod 000 locked.json
+run 1000 100000 locked.json
+check "a file that can't be read: 6" "r==[['6','']]"
+chmod 600 locked.json
 timeout 3 "$ROOT/bin/overherd-read" x 10 ok.json >/dev/null 2>&1; [ $? = 2 ] && echo "PASS a bad cap is refused" || { echo "FAIL a bad cap"; FAILS=$((FAILS + 1)); }
 set -- $(for i in $(seq 257); do echo ok.json; done)
 timeout 3 "$ROOT/bin/overherd-read" 10 10 "$@" >/dev/null 2>&1; [ $? = 2 ] && echo "PASS more than 256 files is refused" || { echo "FAIL 257 files"; FAILS=$((FAILS + 1)); }

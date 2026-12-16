@@ -84,6 +84,15 @@ finding with its precedent.
   bar or plugin entry in shell.json, ids checked). This reverses the
   earlier "kept, explained" call on `auto`.
 
+- 1.0.2 (2026-12-15): `bin/overherd-read` dropped NUL bytes uncounted
+  (bash's `$(...)`), so a file with NULs over the cap came back as "the
+  whole file" (a 70 KB NUL-padded JSON passed a 64 KB cap as `{"a": 1}`).
+  NULs are now read as `\001` (`tr`, under `pipefail` so a failed read is
+  still code 6), as Transom's reader does. Handed over by the Tracery
+  session (`~/Work/!scratch/testfixes/4.6 fixes/overherd.md`), reproduced
+  before it was fixed. Not an Omarchy 4.6 issue: Overherd was already
+  tested on 4.6.1.
+
 To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
 only; at most 200 / 64 files, read through the bounded read); a toast's

@@ -1542,5 +1542,15 @@
     "find": "onClicked: if (root.service && enabled) root.service.saveSetting(\"refreshUsage\", checked ? \"never\" : \"auto\")",
     "replace": "onClicked: if (root.service && enabled) root.service.saveSetting(\"refreshUsage\", \"auto\")",
     "why": "the panel's Refresh usage switch can't turn it off"
+  },
+  {
+    "name": "nul-uncounted",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read"
+    ],
+    "find": " 2>/dev/null | tr '\\000' '\\001' && printf x)",
+    "replace": " 2>/dev/null && printf x)",
+    "why": "NUL bytes dropped uncounted: a file over the cap comes back as the whole file"
   }
 ]
