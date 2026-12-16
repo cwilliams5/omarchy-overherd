@@ -115,17 +115,22 @@ src/Registry.js        which copy of the service does the work (one per shell)
 bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
                        launch its window (tests/jump.test.sh)
 tests/run              every suite; see Working on it (tests/read.test.sh: bin/overherd-read;
+                       tests/write.test.sh: bin/overherd-write;
                        tests/static.test.sh: shapes the reviewer blocks;
                        tests/notify-server.py: a stand-in notification server)
 tests/live-sample.py   the live cost: the running shell's children, read-only
 media/                 the README's images; media/make/ makes them in a hidden
                        Omarchy desktop (rig.sh: sealed nested Hyprland, Omarchy's
-                       real shell, a throwaway Herdr with made-up agents; it shares the session's
-  runtime folder, so it reads the click salt there;
-                       shoot.sh; compose.sh), never on the real desktop
+                       real shell, a throwaway Herdr with made-up agents; it shares
+                       the session's runtime folder, so it reads the click salt
+                       there; shoot.sh; compose.sh), never on the real desktop
 src/BoundedRead.qml    whole files through bin/overherd-read, one run at a time (rule 8)
 src/TailRead.qml       the end of one file through bin/overherd-read --tail (rule 8)
-bin/overherd-read      the bounded read: regular files only, capped, non-blocking
+bin/overherd-read      the bounded read (Python): names in its environment, regular files
+                       only, capped, non-blocking, each with its SHA-256; --tail, --find
+bin/overherd-write     the settings save: an atomic exchange, only if the file still
+                       holds what was read (Transom's write-swap)
+src/CappedWrite.qml    runs bin/overherd-write, the text on its stdin (Transom's)
 spikes/                phase A's results (RESULTS.md; their scripts are in git history)
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
@@ -220,29 +225,46 @@ Omarchy facts behind each answer.
    Claude's OAuth token itself and rewrites `.credentials.json`, racing
    every live session.
 8. **Every file reaches the shell through a bounded read, never a
-   `FileView` load.** `bin/overherd-read` (a regular file only, opened
-   non-blocking, at most a cap per file and a total per batch, at most 256
-   files) under `timeout -k`, through `src/BoundedRead.qml` (whole files:
+   `FileView` load.** `bin/overherd-read` (Python since 1.0.2: the names in
+   its environment, never its arguments, since a transcript's or a Grok
+   session's path names the agent's working folder, #18045; a regular
+   file only, checked before it's opened so a FIFO or device never is,
+   opened non-blocking and checked again through the descriptor, at most a
+   cap per file and a total per batch, at most 256 files; nothing else is
+   run, so no command is handed a name) under `timeout -k`, through
+   `src/BoundedRead.qml` (whole files:
    the settings, `shell.json`, the manifest, Claude's session files,
    Grok's registry and session files, Omarchy's usage records, Codex's
    models cache) or `src/TailRead.qml` (the end of a transcript, an event
    log, Codex's thread index). What the shell parses is exactly what was
    read under those limits (no check-then-reopen), a NUL byte as `\001`
-   (bash drops NULs from `$(...)`, which once let a file with NULs past the
-   cap as "whole": 1.0.2, found by Tracery's session); output is used only when
-   the helper finished, and a failed read keeps the last good state, never
-   "no file". Files are noticed by `FileView`s that only watch
+   (the old bash reader's `$(...)` dropped NULs uncounted, which let a file
+   with NULs past the cap as "whole": 1.0.2, found by Tracery's session),
+   with the SHA-256 of what it printed; output is used only when the
+   helper finished, and a failed read keeps the last good state, never "no
+   file" (nor does text that doesn't parse: a file caught while another
+   program rewrites it keeps the last good state, 1.0.2). Files are noticed by `FileView`s that only watch
    (`preload: false`: a watch sees a create, an in-place write, a replace
    and a delete); folders (Claude's sessions, the usage records, Herdr's
    named sessions) are listed by Qt's folder model, only when they change,
    and read at most 200 / 64 files, 4 MB in all: each holds an entry per
    live session or agent, nothing that grows with history (the reviewer's
    folder findings, #15734 and #18001, are periodic scans of folders that
-   do). One `FileView` loads: `/proc/<pid>/stat` for a checked pid, a line
+   do). Qt rebuilds every row of a listing when anything in the folder
+   changes, so rows carry what they knew over a rebuild (Claude's
+   sessions; the usage records, `pruneUsage`). Codex's day folder, which
+   holds every rollout of the day, isn't listed: `--find` looks at no more
+   than 10,000 of its entries (#18178). One `FileView` loads: `/proc/<pid>/stat` for a checked pid, a line
    the kernel makes. The settings save reads fresh, applies every queued
-   click to what was read, writes once (not if the text would be over the
-   read cap: pretty-printing can grow a compact file, #17761) and reads it
-   back. The helper's own commands (`hyprctl`, `herdr agent focus`) are
+   click to what was read, and hands the text to `bin/overherd-write`
+   (Transom's write-swap, on stdin) with the read's SHA-256: it swaps the
+   new file in with `mv --exchange` only if the file still holds what was
+   read, swaps back otherwise, makes a missing file only while it's still
+   missing, and writes nothing where the disk can't exchange (a
+   check-then-replace is refused: #18192, #18251, #18281). Changed in
+   between: read again and the clicks applied on top, once. Never written
+   if the text would be over the read cap (pretty-printing can grow a
+   compact file, #17761); read back after. The helper's own commands (`hyprctl`, `herdr agent focus`) are
    read as their output arrives, at most 4 MB, the command killed past it.
    Herdr's snapshot and session list are capped at 16 MB / 4 MB with the
    deadline around the whole pipeline (#16241), failing closed (a session
@@ -291,7 +313,8 @@ Omarchy facts behind each answer.
   sends no event (the test widens that gap with `subscribeDelay`).
 - **`ClaudeSessions`**: a `FolderListModel` on `<claude>/sessions`, one
   watch-only `FileView` per file, read in batches through `BoundedRead`
-  (rule 8), `/proc/<pid>/stat`
+  (rule 8; a row made again by Qt's rebuild starts from its predecessor's
+  record, `carried`), `/proc/<pid>/stat`
   read on each change; for a
   waiting session, `tail -c 256K` of its transcript, once per wait. Every
   tail it reads also gives the session's own title (Claude's `ai-title`
@@ -356,7 +379,8 @@ Omarchy facts behind each answer.
   window`), and a toast for it is sent, only if a `codex` process runs in
   that window's terminal (`codex_owns`: the title alone can be set by any
   program; checked in the same helper run, at decision time only). Details
-  from the rollout tail (found by the thread id's UUIDv7 day), behind
+  from the rollout tail (its day folder from the thread id's UUIDv7, the
+  file found by `overherd-read --find`, its name kept), behind
   `readTranscripts`.
 - **In view** (`Model.onScreenOf`, `Model.visibleWindows`): an agent is in
   view when a window the jump would focus is, and in Herdr, it's in the tab
@@ -674,6 +698,9 @@ not at release. The README's "Built on" section is made from this list.
 - Herdr: the socket API and event stream Overherd reads (herdrdev/herdr,
   Apache-2.0).
 - Omarchy's built-in Agents widget: the usage records and their updater.
+- Transom (cwilliams5/omarchy-transom, the same author, MIT): the settings
+  writer, `bin/overherd-write` and `src/CappedWrite.qml` (its write-swap and
+  CappedWrite, with their tests), and the NUL-as-\001 rule of its reader.
 - The README's media show Omarchy's own shell, theme (Tokyo Night) and
   wallpaper, with made-up agents (https://omarchy.org, MIT).
 - Herd (cgranier/omarchy-herd, MIT): the closest existing plugin; ideas

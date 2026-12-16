@@ -19,7 +19,7 @@ fifth found no critical or high. Then four release-review rounds against
 the marketplace reviewer (below). Mutation set 153, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
-Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161).
+Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161); 1.0.2 built, its [Verify] next.
 
 ## Open
 
@@ -84,14 +84,21 @@ finding with its precedent.
   bar or plugin entry in shell.json, ids checked). This reverses the
   earlier "kept, explained" call on `auto`.
 
-- 1.0.2 (2026-12-15): `bin/overherd-read` dropped NUL bytes uncounted
-  (bash's `$(...)`), so a file with NULs over the cap came back as "the
-  whole file" (a 70 KB NUL-padded JSON passed a 64 KB cap as `{"a": 1}`).
-  NULs are now read as `\001` (`tr`, under `pipefail` so a failed read is
-  still code 6), as Transom's reader does. Handed over by the Tracery
-  session (`~/Work/!scratch/testfixes/4.6 fixes/overherd.md`), reproduced
-  before it was fixed. Not an Omarchy 4.6 issue: Overherd was already
-  tested on 4.6.1.
+- 1.0.2 (2026-12-15), before its [Verify]: the reviewer's rules since
+  12-13 (a sweep, precedents opened by hand; Cody's call: fix all first).
+  File names off every command line (#18045 on an already listed plugin):
+  `bin/overherd-read` is a Python reader taking them in its environment,
+  checking before opening (a FIFO is never opened) and the opened
+  descriptor, NULs counted as `\001` (the old bash reader let a file with
+  NULs past the cap as "whole", handed over by Tracery's session), a
+  SHA-256 per read. The settings save is an atomic exchange
+  (`bin/overherd-write`, Transom 0.3.1's write-swap): never a
+  check-then-replace (#18192, #18251, #18281, #18462). Codex's rollout by a
+  bounded `--find` (#18178), not a listing of the day folder. Found while
+  testing: a Qt rebuild of the sessions folder dropped each session for a
+  moment (marks, title and details lost: a second "finished" toast), and
+  a file caught mid-rewrite read as "none"; both keep the last good state
+  now. Reproduced before each fix.
 
 To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
