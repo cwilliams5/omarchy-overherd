@@ -12,8 +12,10 @@ SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.c
 cp "$ROOT/src/GrokSessions.qml" "$ROOT/src/BoundedRead.qml" "$ROOT/src/TailRead.qml" "$ROOT/src/Model.js" "$ROOT/tests/grok/shell.qml" "$D/cfg/"
 LOG=$D/qs.log
 TAILS=$D/tails.txt; : > "$TAILS"
-mkdir -p "$D/bin"; cp "$ROOT/bin/overherd-read" "$D/bin/"   # BoundedRead and TailRead find it at ../bin
-printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"; chmod +x "$D/bin/tail"
+mkdir -p "$D/bin"; cp "$ROOT/bin/overherd-read" "$D/bin/overherd-read.real"   # BoundedRead and TailRead find it at ../bin
+# Its tail reads logged as "tail -c <bytes> -- <file>" (the file comes in its
+# environment, never its arguments), then the real one.
+printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\nexec python3 -I "%s" "$@"\n' "$TAILS" "$D/bin/overherd-read.real" > "$D/bin/overherd-read"; chmod +x "$D/bin/overherd-read"
 FAILS=0 PIDS=() QPID=""
 cleanup() {
   [ -n "$QPID" ] && kill "$QPID" 2>/dev/null

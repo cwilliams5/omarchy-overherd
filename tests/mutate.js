@@ -15,7 +15,7 @@
 // which signals its whole process group: a hung suite takes its Quickshell
 // and Herdr server with it.
 //
-// Suites: "model", "settings" (node), "jump", "herdr", "claude", "grok",
+// Suites: "model", "settings" (node), "jump", "read", "write", "herdr", "claude", "grok",
 // "widget" (the sealed shell suites; the QML ones take 30-90 s each). It
 // copies only files git knows about (`git add` new files first), runs the
 // unmutated suites first and stops if they fail (a red baseline counts every
@@ -40,6 +40,7 @@ const SUITES = {
   claude: ["bash", ["tests/claude-sessions.test.sh"]],
   grok: ["bash", ["tests/grok-sessions.test.sh"]],
   read: ["bash", ["tests/read.test.sh"]],
+  write: ["bash", ["tests/write.test.sh"]],
   static: ["bash", ["tests/static.test.sh"]],
   widget: ["bash", ["tests/widget.test.sh"]],
 }
@@ -76,7 +77,7 @@ function parses(file) {
 }
 
 // Runs the named suites in dir: { passed, failures: [names of failed checks] }.
-const ORDER = ["static", "model", "settings", "read", "jump", "grok", "claude", "herdr", "widget"]
+const ORDER = ["static", "model", "settings", "read", "write", "jump", "grok", "claude", "herdr", "widget"]
 function runSuites(dir, names, every) {
   const failures = []
   const sorted = names.slice().sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))

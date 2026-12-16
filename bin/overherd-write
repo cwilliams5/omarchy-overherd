@@ -1,0 +1,102 @@
+#!/bin/bash
+# overherd-write <file> <digest|-> <bytes> <cap>: replaces <file> (Overherd's
+# settings file) with the text on stdin (<bytes> long), but only if <file>
+# still holds what the save read (<digest>, the SHA-256 bin/overherd-read
+# gave with it; "-": it was missing, so it must still be). The shell never
+# writes the settings itself. Transom's write-swap (Cody's, MIT), for the
+# marketplace's rule against check-then-replace (#18192, #18251, #18281).
+#
+# The new text goes to a private temporary file beside the file (beside its
+# target, for a link: the link stays a link), then the two swap places in
+# one step (mv --exchange: Linux's atomic exchange). Whatever came out is
+# then checked: if it isn't what the save read, or the name no longer leads
+# where it did (a link re-pointed, a file turned into a link), another
+# program changed it in between, so the two swap back and its version
+# stays. The new text reaches the disk before the swap (an old version is
+# never replaced by one a crash could leave empty). Nothing anyone saved is
+# deleted: should yet another program save during that same instant, the
+# version that would be lost is kept beside the file (beside the link's
+# target, for a link) as <file>.conflict-<time>-<random>. Where the disk
+# can't swap files, nothing is written (a plain replace could lose another
+# program's save). A read-only file isn't written either.
+#
+# The caller runs it under `timeout -k`. A stop before the swap removes the
+# temporary file; after it, the stop waits for the check and its clean-up
+# (a few milliseconds), so no version is left half-handled.
+#
+# Exit: 0 saved; 7 the file changed since it was read (nothing written over
+# it: read again and retry); 9 the same, and a version was kept beside it;
+# 8 this disk can't swap files (nothing written); 6 couldn't write (a
+# read-only file or folder, a full disk: nothing written); 2 bad arguments.
+export LC_ALL=C
+set -o pipefail
+umask 077
+file=${1-}
+want=${2-}
+bytes=${3-}
+cap=${4-}
+[[ -n $file && ( $want == - || $want =~ ^[0-9a-f]{64}$ ) && $bytes =~ ^[0-9]+$ && $cap =~ ^[0-9]+$ ]] || exit 2
+
+# The digest bin/overherd-read gives: its snapshot's bytes, each NUL as \001.
+digest() { head -c $((cap + 1)) -- "$1" | tr '\000' '\001' | sha256sum | cut -c1-64; }
+
+target=$file
+if [ -L "$file" ]; then
+  # Re-pointed or broken since the read: it changed.
+  target=$(readlink -e -- "$file") || exit 7
+fi
+# A folder, a pipe or a device where the file was: it changed.
+if [ -e "$target" ] && [ ! -f "$target" ]; then exit 7; fi
+# A read-only file stays as it is (someone made it so).
+if [ -e "$target" ] && [ ! -w "$target" ]; then exit 6; fi
+
+tmp=$(mktemp -p "$(dirname -- "$target")" ".$(basename -- "$target").XXXXXX") || exit 6
+# Until the swap, the temporary file holds only the new text: a stop
+# removes it. (Bash runs no EXIT trap for a signal it doesn't trap.)
+trap 'rm -f -- "$tmp"' EXIT
+trap 'exit 6' TERM INT HUP
+head -c $((cap + 1)) > "$tmp" || exit 6
+# Short, or over the cap: a full disk, or a write cut off.
+[ "$(stat -c %s -- "$tmp")" = "$bytes" ] && [ "$bytes" -le "$cap" ] || exit 6
+mine=$(digest "$tmp") || exit 6
+# On the disk before it replaces anything.
+sync -d -- "$tmp" || exit 6
+
+if [ "$want" = - ]; then
+  # Made only if it's still missing: a link can't replace a name.
+  if ln -T -- "$tmp" "$target" 2>/dev/null; then exit 0; fi
+  [ -e "$target" ] || [ -L "$target" ] && exit 7
+  exit 6
+fi
+
+# Where the name leads now, to compare after the swap.
+was_link=""
+[ -L "$file" ] && was_link=1
+# From the swap on, the temporary name may hold someone's version: never
+# removed unchecked, and a stop waits for the check (signals ignored here
+# are ignored by what this runs, too).
+trap '' TERM INT HUP
+trap - EXIT
+if ! mv --exchange -T -- "$tmp" "$target" 2>/dev/null; then
+  rm -f -- "$tmp"
+  [ -e "$target" ] || exit 7
+  exit 8
+fi
+# The temporary name now holds what was there. Saved if that's a plain file
+# holding what the save read, and the name still leads here.
+if [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(digest "$tmp")" = "$want" ] \
+  && { [ -z "$was_link" ] || [ "$(readlink -e -- "$file")" = "$target" ]; }; then
+  rm -f -- "$tmp"
+  exit 0
+fi
+# Another program saved (or moved things) between the read and the swap:
+# theirs goes back.
+if mv --exchange -T -- "$tmp" "$target" 2>/dev/null && [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(digest "$tmp")" = "$mine" ]; then
+  rm -f -- "$tmp"
+  exit 7
+fi
+# A third save landed meanwhile, or the swap back failed: whatever the
+# temporary name holds now is someone's version. Kept, under a name of its
+# own.
+mv -n -T -- "$tmp" "$target.conflict-$(date +%Y%m%d-%H%M%S)-${tmp##*.}" 2>/dev/null
+exit 9

@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
-import Qt.labs.folderlistmodel
 import "Model.js" as Model
 
 // Codex outside Herdr, from its terminal title (Codex 0.173 keeps no registry
@@ -133,17 +132,35 @@ Item {
     delegate: QtObject {
       id: th
       required property var modelData
-      // The rollout: sessions/<day>/rollout-<time>-<thread id>.jsonl.
-      property FolderListModel day: FolderListModel {
-        folder: "file://" + root.codexDir + "/sessions/" + th.modelData.day
-        nameFilters: ["rollout-*-" + th.modelData.id + ".jsonl"]
-        showDirs: false
-        onCountChanged: th.read()
-        onStatusChanged: th.read()
+      // The rollout: sessions/<day>/rollout-<time>-<thread id>.jsonl, found
+      // by the helper looking at no more than 10,000 of that day's entries
+      // (a day folder holds every rollout of the day: the limit applies
+      // while it's read, #18178, #18233), its name kept once found; not
+      // found yet, looked for again at the next read.
+      property string rollout: ""
+      readonly property string dayDir: root.codexDir + "/sessions/" + th.modelData.day
+      property Process finder: Process {
+        property string text: ""
+        stdout: StdioCollector { onStreamFinished: th.finder.text = text }
+        onExited: function(code, status) {
+          var name = th.finder.text
+          Qt.callLater(function() {
+            if (code === 0 && /^rollout-[^\/\n]*\.jsonl$/.test(name)) { th.rollout = th.dayDir + "/" + name; th.read() }
+          })
+        }
       }
+      function find() {
+        if (finder.running || root.readHelper === "" || root.codexDir === "") return
+        finder.text = ""
+        finder.environment = { OVERHERD_DIR: dayDir, OVERHERD_PREFIX: "rollout-", OVERHERD_SUFFIX: "-" + th.modelData.id + ".jsonl" }
+        finder.command = ["timeout", "-k", "1", "3", root.readHelper, "--find", "10000"]
+        finder.running = true
+      }
+      Component.onCompleted: find()
       function read() {
-        if (day.status !== FolderListModel.Ready || day.count === 0 || proc.running) return
-        proc.read(String(day.get(0, "filePath")), 131072)
+        if (rollout === "") { find(); return }
+        if (proc.running) return
+        proc.read(rollout, 131072)
       }
       property TailRead proc: TailRead {
         helper: root.readHelper

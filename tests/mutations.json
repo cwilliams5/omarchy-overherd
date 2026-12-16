@@ -862,16 +862,6 @@
     ]
   },
   {
-    "name": "u5-saver-not-reset",
-    "file": "src/Service.qml",
-    "find": "    saver.path = \"\"\n    saver.path = root.settingsPath\n    saver.setText(writing)",
-    "replace": "    saver.setText(writing)",
-    "why": "a click writes nothing when its text equals the saver's last write: after a failed write (S9) or an outside edit (U5)",
-    "suites": [
-      "widget"
-    ]
-  },
-  {
     "name": "u6-failed-lookup-decides",
     "file": "src/Windows.qml",
     "find": "        if (root.answered) { root.looked = startedAt; root.retried = false }",
@@ -1277,8 +1267,8 @@
     "suites": [
       "read"
     ],
-    "find": "  elif [[ ! -f $f ]]; then code=4\n",
-    "replace": "",
+    "find": "    if not stat.S_ISREG(st.st_mode):\n        return None, 4\n",
+    "replace": "    if False:\n        return None, 4\n",
     "why": "a FIFO or device is read (X1)"
   },
   {
@@ -1287,8 +1277,8 @@
     "suites": [
       "read"
     ],
-    "find": "    elif (( ${#x} > cap )); then code=5 x=\"\"\n",
-    "replace": "",
+    "find": "                    if len(data) > cap:",
+    "replace": "                    if False:",
     "why": "a file over the cap is handed to the shell (X1)"
   },
   {
@@ -1297,8 +1287,8 @@
     "suites": [
       "read"
     ],
-    "find": "    elif (( used + ${#x} > total )); then code=7 x=\"\" over=1\n",
-    "replace": "",
+    "find": "                    elif used + len(data) > total:",
+    "replace": "                    elif False:",
     "why": "a batch past its total is read whole (X1, #17159)"
   },
   {
@@ -1307,8 +1297,8 @@
     "suites": [
       "widget"
     ],
-    "find": "    onSaved: if (root.saveStage === \"verify\") root.readSettings()          // read it back",
-    "replace": "    onSaved: {}",
+    "find": "      readSettings()                                // read it back\n",
+    "replace": "",
     "why": "a save is never read back: the next stays queued for good (X1, #15104)"
   },
   {
@@ -1549,8 +1539,129 @@
     "suites": [
       "read"
     ],
-    "find": " 2>/dev/null | tr '\\000' '\\001' && printf x)",
-    "replace": " 2>/dev/null && printf x)",
+    "find": "        data = data.replace(b\"\\0\", b\"\\x01\")\n        digest",
+    "replace": "        digest",
     "why": "NUL bytes dropped uncounted: a file over the cap comes back as the whole file"
+  },
+  {
+    "name": "paths-in-argv",
+    "file": "src/TailRead.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "helper, \"--tail\", String(Math.max(0, Math.floor(bytes)))]",
+    "replace": "helper, \"--tail\", String(Math.max(0, Math.floor(bytes))), path]",
+    "why": "a transcript's path (it names the agent's working folder) on a helper's command line (#18045)"
+  },
+  {
+    "name": "find-unbounded",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read"
+    ],
+    "find": "                if seen > limit:\n                    return 5\n",
+    "replace": "",
+    "why": "the Codex rollout lookup reads a whole day folder whatever its size (#18178)"
+  },
+  {
+    "name": "codex-not-looked-up",
+    "file": "src/CodexWindows.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      Component.onCompleted: find()\n",
+    "replace": "",
+    "why": "a Codex thread's rollout is never found: no details"
+  },
+  {
+    "name": "rows-not-carried",
+    "file": "src/ClaudeSessions.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        if (was) record = was\n",
+    "replace": "",
+    "why": "a folder rebuild drops every Claude session for a moment: marks, title and details lost, toasted and read again"
+  },
+  {
+    "name": "grok-registry-broken-is-empty",
+    "file": "src/Model.js",
+    "suites": [
+      "model",
+      "widget"
+    ],
+    "find": "  try { d = JSON.parse(text) } catch (e) { return null }\n  if (!Array.isArray(d)) return null",
+    "replace": "  try { d = JSON.parse(text) } catch (e) { return [] }\n  if (!Array.isArray(d)) return []",
+    "why": "Grok's registry caught mid-rewrite drops every Grok agent"
+  },
+  {
+    "name": "session-partial-taken",
+    "file": "src/ClaudeSessions.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        if (!d || typeof d !== \"object\" || Array.isArray(d)) return\n",
+    "replace": "",
+    "why": "a Claude session file caught mid-rewrite makes the agent vanish (its marks lost)"
+  },
+  {
+    "name": "usage-partial-taken",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        if (rec) root.setUsage(id, rec)",
+    "replace": "        root.setUsage(id, rec)",
+    "why": "a usage record caught mid-rewrite drops its bars"
+  },
+  {
+    "name": "save-ignores-read",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (!writer.write(digest, writing))",
+    "replace": "    if (!writer.write(\"-\", writing))",
+    "why": "the save's write isn't tied to what it read: an existing file is never written"
+  },
+  {
+    "name": "changed-not-retried",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (state === \"changed\" && !changeRetried) {",
+    "replace": "    if (false) {",
+    "why": "another program's save between the read and the write loses the click"
+  },
+  {
+    "name": "write-plain-replace",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "if ! mv --exchange -T -- \"$tmp\" \"$target\" 2>/dev/null; then",
+    "replace": "if ! mv -T -- \"$tmp\" \"$target\" 2>/dev/null; then",
+    "why": "a plain replace: another program's save in between is lost (#18192)"
+  },
+  {
+    "name": "write-no-digest-check",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "if [ -f \"$tmp\" ] && [ ! -L \"$tmp\" ] && [ \"$(digest \"$tmp\")\" = \"$want\" ] \\",
+    "replace": "if [ -f \"$tmp\" ] && [ ! -L \"$tmp\" ] \\",
+    "why": "the file displaced by the swap isn't checked against what the save read"
+  },
+  {
+    "name": "write-create-overwrites",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  if ln -T -- \"$tmp\" \"$target\" 2>/dev/null; then exit 0; fi",
+    "replace": "  if mv -T -- \"$tmp\" \"$target\" 2>/dev/null; then exit 0; fi",
+    "why": "a file that was missing when read is written over once it exists (#18462, #18251)"
   }
 ]

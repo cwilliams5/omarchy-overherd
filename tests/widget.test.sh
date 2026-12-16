@@ -130,6 +130,23 @@ printf '#!/bin/sh\necho "omarchy-shell $*" >> "%s"\n[ "$1" = -q ] && shift\nexec
 # tail: every transcript read is logged, then the real tail runs.
 TAILS=$D/tails.txt; : > "$TAILS"
 printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" > "$D/bin/tail"
+# The reader's tail reads, logged as "tail -c <bytes> -- <file>" (the file
+# comes in its environment, never its arguments), then the real one.
+mv "$D/repo/bin/overherd-read" "$D/repo/bin/overherd-read.real"
+printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\nexec python3 -I "%s" "$@"\n' "$TAILS" "$D/repo/bin/overherd-read.real" > "$D/repo/bin/overherd-read"
+chmod +x "$D/repo/bin/overherd-read"
+# The settings writer, with a stand-in for another program saving between
+# Overherd's read and its write (once, while $D/edit-during-save exists).
+mv "$D/repo/bin/overherd-write" "$D/repo/bin/overherd-write.real"
+cat > "$D/repo/bin/overherd-write" <<WRAP
+#!/bin/sh
+if [ -e "$D/edit-during-save" ]; then
+  rm -f "$D/edit-during-save"
+  python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["outside"]=True; open(p,"w").write(json.dumps(d))' "\$1"
+fi
+exec "$D/repo/bin/overherd-write.real" "\$@"
+WRAP
+chmod +x "$D/repo/bin/overherd-write"
 chmod +x "$D/bin/"*
 
 # ---- Omarchy's bar without its Agents widget, and a usage record
@@ -180,6 +197,16 @@ ShellRoot {
   Loader { id: wl; sourceComponent: Component { O.BarWidget { bar: fakeBar } } }
   property int publishCount: 0              // times the service published a new agent list
   Connections { target: svc; function onAgentsChanged() { publishCount++ } }
+  // The bar button (it has a slotSize): on Omarchy 4.5 the slot doubles for
+  // the count; from 4.6 the button adds its label's own room (labelExtent),
+  // and the slot mustn't double on top of that.
+  function barButton(item) {
+    if (!item) return null
+    if (item.slotSize !== undefined && item.labelText !== undefined) return item
+    var ch = item.children || []
+    for (var i = 0; i < ch.length; i++) { var r = barButton(ch[i]); if (r) return r }
+    return null
+  }
   function findIn(item, name) {
     if (!item) return null
     if (item.objectName === name) return item
@@ -212,16 +239,6 @@ ShellRoot {
     function diskEmpty(): string { return String(svc.diskText === "" && svc.settingsError === "") }
     function opened(): string { return String(wl.item.opened) }
     function tokens(key: string): string { var a = svc.find(key); return a ? JSON.stringify(a.tokens || {}) : "(none)" }
-    // The bar button (it has a slotSize): on Omarchy 4.5 the slot doubles for
-    // the count; from 4.6 the button adds its label's own room (labelExtent),
-    // and the slot mustn't double on top of that.
-    function barButton(item) {
-      if (!item) return null
-      if (item.slotSize !== undefined && item.labelText !== undefined) return item
-      var ch = item.children || []
-      for (var i = 0; i < ch.length; i++) { var r = barButton(ch[i]); if (r) return r }
-      return null
-    }
     function barFits(): string {
       var b = barButton(wl.item), w = wl.item.implicitWidth, slot = Style.bar.iconSlot
       if (!b || wl.item.barLabel === "") return "no label"
@@ -285,6 +302,11 @@ eventually 15 "the service sees the Herdr agents and the outside Claude session"
   '[ "$(state | python3 -I -c "import json,sys; c=json.load(sys.stdin)[\"counts\"]; print(c[\"needs\"], c[\"working\"])" 2>/dev/null)" = "2 1" ]'
 grok_row() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('grok/')]; print(a[0]['status'] + '|' + a[0]['name'] if a else '(none)')"; }
 eventually 10 "a Grok outside Herdr is its own row: idle, by its own title" '[ "$(grok_row)" = "idle|Grok scratch task" ]'
+# Grok's registry caught mid-rewrite (half written): not "no Grok open".
+cp "$H/.grok/active_sessions.json" "$D/registry.keep"
+printf '[{"session_id": ' > "$H/.grok/active_sessions.json"; sleep 1.5
+[ "$(grok_row)" = "idle|Grok scratch task" ] && pass "Grok's registry caught half written: its sessions stay" || fail "a half-written registry: $(grok_row)"
+cp "$D/registry.keep" "$H/.grok/active_sessions.json"
 eventually 5 "the bar counts the 2 that need you" '[ "$(ipc test label)" = "2" ]'
 [ "$(ipc test barFits)" = true ] && pass "...in a slot wide enough for the mark and the count, no wider (Omarchy 4.6 sizes it)" || fail "the bar slot doesn't fit the count: $(ipc test barFits)"
 eventually 15 "an update the shell hasn't restarted for: one notice to restart it" 'grep -q "^notify .*head=Overherd updated body=Version 9.9.9 is installed: run omarchy restart shell" "$CALLS"'
@@ -362,6 +384,14 @@ ROWS=$(ipc test rows); DIDX=$(python3 -I -c "import json,sys; r=json.loads(sys.a
 claude_status() { state | python3 -I -c "import json,sys; a=[x for x in json.load(sys.stdin)['agents'] if x['key'].startswith('claude/')]; print(a[0]['status'] if a else '(none)')"; }
 eventually 3 "...jumping to it marks it seen (idle again, folded away)" '[ "$(claude_status)" = idle ]'
 eventually 3 "...and focuses its terminal window" 'grep -q "^hyprctl dispatch .*0xbeef" "$CALLS"'
+# A session file caught while Claude rewrites it (truncated, then written):
+# the agent stays as it was (it once vanished, losing its marks: a second
+# "finished" toast).
+S0=$(claude_status); cp "$H/.claude/sessions/$CPID.json" "$D/session.keep"
+printf '{"pid": ' > "$H/.claude/sessions/$CPID.json"; sleep 1.5
+[ "$(claude_status)" = "$S0" ] && [ "$S0" != "(none)" ] && pass "a session file caught half written: the agent stays as it was ($S0)" || fail "a half-written session file: $(claude_status), was $S0"
+cp "$D/session.keep" "$H/.claude/sessions/$CPID.json"
+eventually 3 "(its file whole again)" '[ "$(claude_status)" = "$S0" ]'
 # The window lookup runs when a decision needs it, once per decision.
 sleep 0.5
 W0=$(grep -c " where" "$WHERES"); F0=$(grep -c "finished" "$CALLS")
@@ -495,6 +525,12 @@ sleep 1; ipc test updateUsage >/dev/null
 eventually 3 "the updater skips providers switched off in Omarchy's Agents widget (--except)" 'grep -qx "omarchy-agent-usage-update --limits-only --except codex" "$CALLS"'
 grep -q -- '--except --force\|--except -' "$CALLS" && fail "an option-like provider name reached the updater" || pass "...and no option-like name reaches it"
 cp "$D/shell.json.keep" "$H/.config/omarchy/shell.json"
+# A record caught mid-rewrite (half written): the bars it had stay.
+cp "$H/.local/state/omarchy/agents/usage/claude.json" "$D/usage.keep"
+printf '{"schemaVersion": 1, "limi' > "$H/.local/state/omarchy/agents/usage/claude.json"; sleep 1.5
+usage_claude() { ipc test usage | python3 -I -c "import json,sys; u=[x for x in json.load(sys.stdin) if x['agent']=='claude']; print(u[0]['bars'][0]['percent'] if u else 'none')" 2>/dev/null; }
+[ "$(usage_claude)" = 0.42 ] && pass "a usage record caught half written: its bars stay" || fail "a half-written usage record: $(ipc test usage)"
+cp "$D/usage.keep" "$H/.local/state/omarchy/agents/usage/claude.json"
 # Qt rebuilds every row when anything in the folder changes: a record whose
 # re-read then fails keeps its bars (it's still listed).
 chmod 000 "$H/.local/state/omarchy/agents/usage/claude.json"
@@ -543,6 +579,16 @@ echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
 [ "$(ipc test saveTwo)" = saved ] || fail "saveTwo refused"
 eventually 3 "two settings saved in one go: both kept" \
   'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"notifyBlocked\") is False and d.get(\"showWorking\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+# Another program saving between Overherd's read and its write: its save is
+# never written over (bin/overherd-write refuses), and the click goes on top
+# of it (read again, once).
+echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
+touch "$D/edit-during-save"
+ipc test toggle notifyDone >/dev/null
+eventually 5 "another program's save between the read and the write: kept, and the click on top of it" \
+  'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"outside\") is True and d.get(\"notifyDone\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null' \
+  || echo "  (file: $(cat "$H/.config/omarchy/overherd.json"); save error: $(ipc test saveError))"
+[ ! -e "$D/edit-during-save" ] && pass "(the outside save really landed in between)" || fail "(the stand-in never ran: the check above proves nothing)"
 # A compact file under the read cap that would grow past it written out
 # pretty (#17761): the click is refused, the file kept byte for byte.
 python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"keep": [1] * 25000}, separators=(",", ":")))' "$H/.config/omarchy/overherd.json"
@@ -637,6 +683,21 @@ ipc test open >/dev/null; sleep 0.3
 ipc test dropWidget >/dev/null
 eventually 3 "a widget removed with its panel open: no panel counted open" '[ "$(ipc test panelsOpen)" = 0 ]'
 [ "$(ipc test restoreWidget)" = ok ] || fail "widget not restored"
+E herdr workspace create --cwd "$H" --label codexws >/dev/null
+P5=$(E herdr pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print(ps[-1]["pane_id"])')
+E herdr pane report-agent --source test --agent codex --state working "$P5" >/dev/null   # (idle rows fold away)
+# A Codex in Herdr, and its own files: its session id (a UUIDv7, as Herdr's Codex
+# integration reports it) and its rollout, in a day folder with others: the
+# rollout is found by a bounded lookup in the helper, not a folder listing.
+CXID=$(python3 -I -c 'import time; h=format(int(time.time()*1000),"012x"); print(h[:8]+"-"+h[8:12]+"-7abc-8def-0123456789ab")')
+CXDAY=$(python3 -I -c 'import sys,time; print(time.strftime("%Y/%m/%d", time.localtime(int(sys.argv[1].replace("-","")[:12],16)/1000)))' "$CXID")
+mkdir -p "$H/.codex/sessions/$CXDAY"
+for i in $(seq 1 30); do : > "$H/.codex/sessions/$CXDAY/rollout-2026-01-01T00-00-$i-other-$i.jsonl"; done
+printf '%s\n' '{"type":"turn_context","payload":{"model":"gpt-6-luna","effort":"high"}}' '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":12000},"model_context_window":200000}}}' > "$H/.codex/sessions/$CXDAY/rollout-2026-01-01T00-00-00-$CXID.jsonl"
+E herdr pane report-agent-session --source herdr:codex --agent codex --agent-session-id "$CXID" "$P5" >/dev/null   # (kept only from the integration's own source)
+ipc test open >/dev/null
+eventually 8 "row details: a Codex in Herdr, from its rollout (found by a bounded lookup among that day's)" '[ "$(detail_of codexws)" = "gpt-6-luna · high · 6%" ]' || echo "  (codexws details: $(detail_of codexws))"
+ipc test close >/dev/null
 # A Grok that Herdr also reports (Herdr's Grok integration: same session id) is Herdr's row only.
 E herdr workspace create --cwd "$H" --label grokws >/dev/null
 P4=$(E herdr pane list | python3 -I -c 'import json,sys; ps=json.load(sys.stdin)["result"]["panes"]; print(ps[-1]["pane_id"])')
@@ -840,6 +901,12 @@ grep -v -E '^(notify|salt|herdr [A-Za-z0-9:_-]+|pid [0-9]+|window 0x[0-9a-fA-F]+
 [ "$(sealed_env "$QPID" XDG_RUNTIME_DIR)" = "$D/run" ] && [ -s "$D/run/overherd/click-salt" ] \
   && pass "the test shell's runtime folder is its own (the click salt was made there, not in the session's)" \
   || fail "runtime folder: $(sealed_env "$QPID" XDG_RUNTIME_DIR); salt: $(ls "$D/run/overherd" 2>&1)"
+# No helper is handed a transcript's, a session's or a rollout's path in its
+# arguments (#18045: they name the agent's working folder; arguments are
+# readable by every account). Every timeout-run command line is logged.
+grep -q 'overherd-read --tail' "$WHERES" && pass "(the reader's tail reads were logged: the check below can see them)" || fail "(no tail read logged: the check below proves nothing)"
+BADPATH=$(grep -E '\.jsonl|/\.claude/|/\.grok/|/\.codex/|-home-u-|/home/u/' "$WHERES" | head -3)
+[ -z "$BADPATH" ] && pass "no helper is handed a transcript's or a session's path in its arguments (#18045)" || fail "paths in argv: $BADPATH"
 SEALS=$(sealed_problems "$QPID" "$H" "$SEALED_BUS")
 [ -z "$SEALS" ] && pass "sealed: the test's Quickshell is on the private bus (which starts nothing), scratch HOME and XDG, no real display" || fail "seals: $SEALS"
 SEALS=$(sealed_problems "$SPID" "$H" "$SEALED_BUS")

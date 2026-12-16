@@ -312,7 +312,11 @@ t('Grok: registry, state, request, title, details', () => {
     { session_id: '../etc', pid: 5, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-123', pid: 1, pid_start: 1, cwd: '/h' }, { session_id: 'ok-id-1234', pid: 77, cwd: 'relative' }]);
   assert.deepEqual(plain(M.grokActive(reg)), [{ sessionId: '01a23eca-1971-7ee3-babd-e63162e8d0ba', pid: 2966649, pidStart: '6706144', cwd: '/h/work' }], 'bad ids, pids and cwds dropped');
   assert.deepEqual(plain(M.grokActive('[]')), []);
-  assert.deepEqual(plain(M.grokActive('{oops')), []);
+  assert.equal(M.grokActive('{oops'), null, 'not a registry (caught mid-write): null, never "none open"');
+  assert.equal(M.grokActive('{"a": 1}'), null);
+  assert.equal(M.jsonObject('{"a": 1'), null, 'a truncated record: null (the last is kept)');
+  assert.equal(M.jsonObject('[]'), null);
+  assert.deepEqual(plain(M.jsonObject('{"a": 1}')), { a: 1 });
   const ev = (o) => JSON.stringify(o);
   const turn = [ev({ type: 'turn_started' }), ev({ type: 'phase_changed', phase: 'waiting_for_model' })];
   assert.equal(M.grokState(['cut', ...turn].join('\n')), 'working');

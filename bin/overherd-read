@@ -1,53 +1,179 @@
-#!/bin/bash
-# Overherd's bounded file read: the only way a file reaches the shell.
-#
-#   overherd-read <cap> <total> <file>...      (at most 256 files)
-#   overherd-read --tail <bytes> <file>        the last <bytes> of one file
-#
-# For each file, in order, prints "<code>\0<bytes>\0":
-#   0  read: <bytes> is the whole file (at most <cap> bytes)
-#   3  missing        4  not a regular file (a FIFO, socket, device, folder,
-#   5  over <cap>        or a link to one)
-#   6  unreadable     7  not read: the batch passed <total> bytes
-# <bytes> is empty unless the code is 0. What the shell parses is exactly
-# what was read here, under these limits (the marketplace's rule: a size
-# check before an unbounded read is not a bound, #15104, #16472), except
-# that a NUL byte comes back as \001: bash drops NULs from a $(...)
-# substitution, so uncounted they once let a file past the cap as "whole"
-# (2026-12-15). Every byte is counted; a file with NULs parses as no JSON.
-# Opened non-blocking: a FIFO swapped in after the check can't hold the
-# batch up.
-# --tail prints the end of a regular file (a transcript, an event log) and
-# exits 0, or prints nothing and exits 3 (missing) or 4 (not a regular file).
-# The caller runs it under `timeout -k` and uses the output only on exit 0.
-set -u -o pipefail                                   # a failed dd fails its pipeline: code 6
-export LC_ALL=C
-if [[ ${1:-} == --tail ]]; then
-  n=${2:-}; f=${3:-}
-  [[ $n =~ ^[0-9]{1,9}$ && $# == 3 ]] || { echo "usage: overherd-read --tail <bytes> <file>" >&2; exit 2; }
-  [[ -e $f ]] || exit 3
-  [[ -f $f ]] || exit 4
-  exec tail -c "$n" -- "$f"
-fi
-cap=${1:-}; total=${2:-}
-[[ $cap =~ ^[0-9]{1,9}$ && $total =~ ^[0-9]{1,10}$ ]] || { echo "usage: overherd-read <cap> <total> <file>..." >&2; exit 2; }
-shift 2
-(( $# <= 256 )) || { echo "overherd-read: at most 256 files" >&2; exit 2; }
-used=0 over=0
-for f in "$@"; do
-  code=0 x=""
-  if (( over )); then code=7
-  elif [[ ! -e $f ]]; then code=3
-  elif [[ ! -f $f ]]; then code=4
-  elif ! x=$(dd if="$f" bs=$((cap + 1)) count=1 iflag=nonblock,fullblock status=none 2>/dev/null | tr '\000' '\001' && printf x); then code=6 x=""
-  else
-    x=${x%x}
-    if [[ ! -f $f ]]; then code=4 x=""                 # replaced while being read
-    elif (( ${#x} > cap )); then code=5 x=""
-    elif (( used + ${#x} > total )); then code=7 x="" over=1
-    else used=$((used + ${#x}))
-    fi
-  fi
-  printf '%s\0%s\0' "$code" "$x"
-done
-exit 0
+#!/usr/bin/python3 -I
+"""Overherd's bounded file read: the only way a file reaches the shell.
+
+  overherd-read <cap> <total>   the files named in OVERHERD_FILES, one a line
+                                (at most 256), each at most <cap> bytes,
+                                <total> in all
+  overherd-read --tail <bytes>  the last <bytes> of the file OVERHERD_FILE
+  overherd-read --find <limit>  the first name in the folder OVERHERD_DIR
+                                that starts with OVERHERD_PREFIX and ends
+                                with OVERHERD_SUFFIX, looking at no more
+                                than <limit> entries
+
+File names come in the environment, never the arguments: a process's
+arguments are readable by every account on the machine, its environment
+only by the user's own, and a transcript's or a session's path names the
+agent's working folder (the marketplace's reviewer, #18045).
+
+For each file, in order, prints "<code>\\0<sha256>\\0<bytes>\\0":
+  0  read: <bytes> is the whole file (at most <cap> bytes)
+  3  missing        4  not a regular file (a FIFO, socket, device, folder,
+  5  over <cap>        a link to one, or one that leads nowhere)
+  6  unreadable     7  not read: the batch passed <total> bytes
+<sha256> and <bytes> are empty unless the code is 0; <sha256> is the
+SHA-256 of <bytes> as printed (the settings save checks the file still
+holds them before it swaps a new version in, bin/overherd-write).
+
+What the shell parses is exactly what was read here, under these limits (a
+size check before an unbounded read is not a bound, #15104, #16472), except
+that a NUL byte comes back as \\001: NUL separates the answers, and every
+byte is counted (a file with NULs parses as no JSON). Each file is checked
+before it's opened (a FIFO or a device is never opened), opened
+non-blocking, and checked again through the opened descriptor (replaced in
+between: 4). Nothing else runs: no command is handed a file's name.
+
+--tail prints the end of a regular file (a transcript, an event log), NULs
+as \\001, and exits 0, or prints nothing and exits 3 (missing), 4 (not a
+regular file) or 6 (unreadable). --find prints the name and exits 0, or
+exits 3 (no such name, or no folder) or 5 (more than <limit> entries looked
+at first). The caller runs it under `timeout -k` and uses the output only
+on exit 0. Exit 2: bad arguments.
+"""
+import hashlib
+import os
+import re
+import stat
+import sys
+
+NUMBER = re.compile(r"^[0-9]{1,10}$")
+
+
+def opened(path):
+    """(fd, None), or (None, code): a regular file opened for reading."""
+    if not path.startswith("/"):
+        return None, 3
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None, 4 if os.path.islink(path) else 3   # a link that leads nowhere is no file
+    except OSError:
+        return None, 6
+    if not stat.S_ISREG(st.st_mode):
+        return None, 4
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, 3
+    except OSError:
+        return None, 6
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):     # replaced while being opened
+            os.close(fd)
+            return None, 4
+    except OSError:
+        os.close(fd)
+        return None, 6
+    return fd, None
+
+
+def read_upto(fd, limit):
+    chunks, size = [], 0
+    while size < limit:
+        b = os.read(fd, min(65536, limit - size))
+        if not b:
+            break
+        chunks.append(b)
+        size += len(b)
+    return b"".join(chunks)
+
+
+def batch(cap, total, names):
+    out = sys.stdout.buffer
+    used, over = 0, False
+    for path in names:
+        code, data = 0, b""
+        if over:
+            code = 7
+        else:
+            fd, code = opened(path)
+            if fd is not None:
+                try:
+                    data = read_upto(fd, cap + 1)
+                    code = 0
+                except OSError:
+                    code, data = 6, b""
+                finally:
+                    os.close(fd)
+                if code == 0:
+                    if len(data) > cap:
+                        code, data = 5, b""
+                    elif used + len(data) > total:
+                        code, data, over = 7, b"", True
+                    else:
+                        used += len(data)
+        data = data.replace(b"\0", b"\x01")
+        digest = hashlib.sha256(data).hexdigest().encode() if code == 0 else b""
+        out.write(str(code).encode() + b"\0" + digest + b"\0" + data + b"\0")
+    out.flush()
+    return 0
+
+
+def tail(n, path):
+    fd, code = opened(path)
+    if fd is None:
+        return code
+    try:
+        size = os.fstat(fd).st_size
+        os.lseek(fd, max(0, size - n), os.SEEK_SET)
+        data = read_upto(fd, n)
+    except OSError:
+        return 6
+    finally:
+        os.close(fd)
+    sys.stdout.buffer.write(data.replace(b"\0", b"\x01"))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def find(limit, folder, prefix, suffix):
+    if not folder.startswith("/") or not suffix:
+        return 2
+    seen = 0
+    try:
+        with os.scandir(folder) as it:
+            for entry in it:
+                seen += 1
+                if seen > limit:
+                    return 5
+                name = entry.name
+                if name.startswith(prefix) and name.endswith(suffix) and "\n" not in name \
+                        and entry.is_file(follow_symlinks=False):
+                    sys.stdout.write(name)
+                    sys.stdout.flush()
+                    return 0
+    except FileNotFoundError:
+        return 3
+    except OSError:
+        return 6
+    return 3
+
+
+def main(argv):
+    env = os.environ
+    if len(argv) == 2 and argv[0] == "--tail" and NUMBER.match(argv[1]):
+        return tail(int(argv[1]), env.get("OVERHERD_FILE", ""))
+    if len(argv) == 2 and argv[0] == "--find" and NUMBER.match(argv[1]):
+        return find(int(argv[1]), env.get("OVERHERD_DIR", ""), env.get("OVERHERD_PREFIX", ""), env.get("OVERHERD_SUFFIX", ""))
+    if len(argv) == 2 and NUMBER.match(argv[0]) and NUMBER.match(argv[1]):
+        listed = env.get("OVERHERD_FILES", "")
+        names = listed.split("\n") if listed else []
+        if len(names) > 256:
+            print("overherd-read: at most 256 files", file=sys.stderr)
+            return 2
+        return batch(int(argv[0]), int(argv[1]), names)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

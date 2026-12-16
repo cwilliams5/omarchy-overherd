@@ -61,7 +61,14 @@ Item {
     }
   }
 
+  // Qt rebuilds every row of the folder's listing when anything in it
+  // changes (another session's file made or removed): a row made again
+  // starts from the record its predecessor had, so the session never drops
+  // out between the two (it would lose its title, details and marks, and
+  // be read and toasted again). Cleared once the rows are collected.
+  property var carried: ({})
   function collect() {
+    carried = ({})
     var list = []
     for (var i = 0; i < files.count; i++) {
       var d = files.objectAt(i)
@@ -199,8 +206,22 @@ Item {
       property string text: ""              // the file as last read (bounded)
       property bool fileReady: false
       property bool statReady: false
-      Component.onCompleted: if (wanted) reader.read([filePath])
-      function took(t) { text = t; fileReady = true; checkProc() }
+      Component.onCompleted: {
+        var was = Model.own(root.carried, filePath)
+        if (was) record = was
+        if (wanted) reader.read([filePath])
+      }
+      Component.onDestruction: if (record) root.carried[filePath] = record
+      // Not a JSON object: caught while Claude rewrites it (it truncates,
+      // then writes), or broken. What was known stays (a read is never "no
+      // session": the agent would vanish and lose its marks); the write's
+      // own change brings the next read.
+      function took(t) {
+        var d = null
+        try { d = JSON.parse(t) } catch (e) { d = null }
+        if (!d || typeof d !== "object" || Array.isArray(d)) return
+        text = t; fileReady = true; checkProc()
+      }
       function gone() { text = ""; fileReady = false; record = null; collectSoon.restart() }
 
       function checkProc() {

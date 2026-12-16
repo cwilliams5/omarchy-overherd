@@ -4,9 +4,11 @@ import Quickshell.Io
 
 // The end of one file (a transcript, an event log, Codex's thread index)
 // through bin/overherd-read --tail: a regular file only, at most `bytes` of
-// it, under a deadline. `done(text)` only when the helper finished (exit 0):
-// a missing file, a FIFO or a run that timed out changes nothing for the
-// caller, never "empty". `ended()` after every run, either way.
+// it, under a deadline, the file named in the helper's environment (never
+// its arguments: a transcript's path names the agent's working folder).
+// `done(text)` only when the helper finished (exit 0): a missing file, a
+// FIFO or a run that timed out changes nothing for the caller, never
+// "empty". `ended()` after every run, either way.
 Item {
   id: tr
   visible: false
@@ -19,9 +21,10 @@ Item {
   signal ended()
 
   function read(path, bytes) {
-    if (proc.running || helper === "" || typeof path !== "string" || path.charAt(0) !== "/") return false
+    if (proc.running || helper === "" || typeof path !== "string" || path.charAt(0) !== "/" || path.indexOf("\n") >= 0) return false
     proc.text = ""
-    proc.command = ["timeout", "-k", "1", String(deadline), helper, "--tail", String(Math.max(0, Math.floor(bytes))), path]
+    proc.environment = { OVERHERD_FILE: path }
+    proc.command = ["timeout", "-k", "1", String(deadline), helper, "--tail", String(Math.max(0, Math.floor(bytes)))]
     proc.running = true
     return true
   }

@@ -32,6 +32,7 @@ Item {
   readonly property string usageDir: stateHome + "/omarchy/agents/usage"
   readonly property string jumpPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-jump").toString().replace(/^file:\/\//, ""))
   readonly property string readPath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-read").toString().replace(/^file:\/\//, ""))
+  readonly property string writePath: decodeURIComponent(Qt.resolvedUrl("../bin/overherd-write").toString().replace(/^file:\/\//, ""))
   // Overherd's tile (the repo icon): the picture on its notifications.
   readonly property string imagePath: decodeURIComponent(Qt.resolvedUrl("../icon.svg").toString().replace(/^file:\/\//, ""))
 
@@ -99,6 +100,7 @@ Item {
     settingsProblem.restart()
   }
   function settingsReadDone(r) {
+    if (saveStage === "write") return               // the writer's answer decides, then a read back
     var text = r.code === 0 ? r.text : (r.code === 3 ? null : undefined)
     if (text === undefined) {
       applySettingsProblem(r.code === 5 ? "the file is over " + (settingsCap / 1024) + " KB"
@@ -106,7 +108,7 @@ Item {
       dropSave("")
       return
     }
-    if (saveStage === "read") return writeQueued(text)
+    if (saveStage === "read") return writeQueued(text, r.code === 0 ? r.digest : "-")
     if (saveStage === "verify") {
       if (text === writing) {                       // on disk as written: saved
         diskText = writing
@@ -136,11 +138,15 @@ Item {
 
   // Save one setting (a user's click only): shown at once, then the file is
   // read fresh, every change clicked meanwhile is applied to what was read
-  // (so an outside edit isn't lost), it's written once, and read back. A
+  // (so an outside edit isn't lost), it's swapped in only if the file still
+  // holds what was read (bin/overherd-write; changed meanwhile: read again
+  // and applied on top, once), and read back. A
   // click while that's under way waits for the next round. Returns false
   // when refused (a broken file, a value Overherd doesn't take).
   property var saveQueue: []                // [key, value] clicked, not yet written
-  property string saveStage: ""             // "" | "read" | "verify"
+  property var saveTaking: []               // the clicks the write out now carries
+  property bool changeRetried: false        // the file changed under one save: tried once more
+  property string saveStage: ""             // "" | "read" | "write" | "verify"
   property string writing: ""               // the text last written, to compare with the read-back
   property string saveError: ""             // the last save failed; the next click tries again
   readonly property bool savePending: saveStage !== "" || saveQueue.length > 0
@@ -154,7 +160,7 @@ Item {
     if (saveStage === "") { saveStage = "read"; readSettings() }
     return true
   }
-  function writeQueued(text) {
+  function writeQueued(text, digest) {
     var r = Settings.apply(text, settings, settingsExtra, settingsRead)
     // Broken, or read empty while it had text (an editor saving in place, or
     // the file just removed): write nothing; the watcher reads it again.
@@ -172,18 +178,56 @@ Item {
       applySettingsText(text, false)
       return dropSave("it would be over " + (settingsCap / 1024) + " KB written out: not saved")
     }
+    saveTaking = saveQueue
     saveQueue = []
     settings = next
     settingsExtra = r.extra
     settingsError = ""
     settingsRead = true
     writing = text2
-    saveStage = "verify"
-    // Quickshell skips a save of the text it last wrote, even if the file
-    // changed since (an outside edit, a failed write): point it afresh.
-    saver.path = ""
-    saver.path = root.settingsPath
-    saver.setText(writing)
+    // Swapped in for the file only if it still holds what was just read
+    // (bin/overherd-write): another program's save in between is never
+    // written over (#18192, #18251).
+    saveStage = "write"
+    if (!writer.write(digest, writing)) dropSave("could not write " + settingsPath)
+  }
+  CappedWrite {
+    id: writer
+    path: root.settingsPath
+    cap: root.settingsCap
+    script: root.writePath
+    onDone: function(state) { if (root.saveStage === "write") root.afterWrite(state) }
+  }
+  function afterWrite(state) {
+    if (state === "saved") {
+      changeRetried = false
+      saveTaking = []
+      saveStage = "verify"
+      readSettings()                                // read it back
+      return
+    }
+    if (state === "kept") {
+      // Two other saves met this one: the version that would have been lost
+      // is kept beside the file. Said once, then handled as "changed".
+      toast("Overherd kept a copy of its settings file", "Other programs saved " + settingsPath + " at the same moment. A version that would have been lost is kept beside it (a .conflict- file).", "", "")
+      state = "changed"
+    }
+    if (state === "changed" && !changeRetried) {
+      // Another program saved since the read: its version stays, and these
+      // clicks go on top of it.
+      changeRetried = true
+      saveQueue = saveTaking.concat(saveQueue)
+      saveTaking = []
+      saveStage = "read"
+      readSettings()
+      return
+    }
+    changeRetried = false
+    saveTaking = []
+    dropSave(state === "changed" ? "the file kept changing while it was being saved: not saved"
+           : state === "noswap" ? "this disk can't swap files safely: not saved"
+           : state === "slow" ? "the save didn't finish in time"
+           : "could not write " + settingsPath)
   }
   function dropSave(msg) {
     var had = saveStage !== "" || saveQueue.length > 0
@@ -192,16 +236,7 @@ Item {
     if (had && msg !== "") saveError = msg
     if (had) readSettings()                        // show what's on disk
   }
-  FileView {
-    id: saver
-    path: root.settingsPath
-    atomicWrites: true
-    blockWrites: true
-    preload: false                          // it only writes: every read is bounded (BoundedRead)
-    printErrors: false
-    onSaved: if (root.saveStage === "verify") root.readSettings()          // read it back
-    onSaveFailed: function(err) { root.dropSave("could not write " + root.settingsPath) }
-  }
+
 
   // ======================================================= Herdr sessions
   property var herdrSessions: []            // [{ name, socket }], running sessions only
@@ -640,7 +675,8 @@ Item {
       for (var i = 0; i < paths.length; i++) {
         var id = Model.usageFileId(paths[i].replace(/^.*\//, ""))
         if (id === "") continue
-        if (results[i].code === 0) root.setUsage(id, Model.readJson(results[i].text) || null)
+        var rec = results[i].code === 0 ? Model.jsonObject(results[i].text) : null
+        if (rec) root.setUsage(id, rec)                           // not a record (caught mid-write): the last kept
       }
     }
   }

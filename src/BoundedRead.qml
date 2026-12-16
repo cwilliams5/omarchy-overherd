@@ -11,11 +11,14 @@ import Quickshell.Io
 // read (a failed read is never "no file").
 //
 //   read(paths)                  ask for these files
-//   done(paths, results)         results[i] = { code, text } for paths[i]
-//                                (code 0 read, 3 missing, 4 not a regular
-//                                file, 5 over the cap, 6 unreadable, 7 past
-//                                the total; text only with 0)
+//   done(paths, results)         results[i] = { code, text, digest } for
+//                                paths[i] (code 0 read, 3 missing, 4 not a
+//                                regular file, 5 over the cap, 6 unreadable,
+//                                7 past the total; text and digest, the
+//                                SHA-256 of the text, only with 0)
 //   failed(paths)                the run timed out or broke
+// The names go to the helper in its environment, never its arguments (a
+// transcript's path names the agent's working folder, #18045).
 Item {
   id: br
   visible: false
@@ -35,7 +38,7 @@ Item {
   property var out: []               // the run that's out
 
   function read(paths) {
-    var list = (paths || []).filter(function(p) { return typeof p === "string" && p.charAt(0) === "/" })
+    var list = (paths || []).filter(function(p) { return typeof p === "string" && p.charAt(0) === "/" && p.indexOf("\n") < 0 })
     if (!list.length) return
     var q = queued.slice()
     list.forEach(function(p) { if (q.indexOf(p) < 0) q.push(p) })
@@ -47,7 +50,8 @@ Item {
     out = queued.slice(0, 256)
     queued = queued.slice(256)
     proc.text = ""
-    proc.command = ["timeout", "-k", "1", String(deadline), helper, String(cap), String(total)].concat(out)
+    proc.environment = { OVERHERD_FILES: out.join("\n") }
+    proc.command = ["timeout", "-k", "1", String(deadline), helper, String(cap), String(total)]
     proc.running = true
   }
 
@@ -61,10 +65,13 @@ Item {
       Qt.callLater(function() {
         var paths = br.out
         var parts = proc.text.split("\0")
-        if (code !== 0 || parts.length < paths.length * 2) br.failed(paths)
+        if (code !== 0 || parts.length < paths.length * 3) br.failed(paths)
         else {
           var results = []
-          for (var i = 0; i < paths.length; i++) results.push({ code: Number(parts[2 * i]), text: Number(parts[2 * i]) === 0 ? parts[2 * i + 1] : "" })
+          for (var i = 0; i < paths.length; i++) {
+            var c = Number(parts[3 * i])
+            results.push({ code: c, digest: c === 0 ? parts[3 * i + 1] : "", text: c === 0 ? parts[3 * i + 2] : "" })
+          }
           br.done(paths, results)
         }
         br.next()

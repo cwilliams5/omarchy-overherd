@@ -82,7 +82,8 @@ Item {
     cap: root.jsonCap
     total: root.jsonCap
     onDone: function(paths, results) {
-      if (results[0].code === 0) root.active = Model.grokActive(results[0].text)
+      var a = results[0].code === 0 ? Model.grokActive(results[0].text) : null
+      if (a) root.active = a                                    // not a registry (caught mid-write): kept
       else if (results[0].code === 3) root.active = []          // Grok not running (or never)
     }
   }

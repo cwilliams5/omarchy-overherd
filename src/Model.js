@@ -353,10 +353,12 @@ function grokFolder(cwd) {
 }
 
 // active_sessions.json -> [{ sessionId, pid, pidStart, cwd }], bounded.
+// Grok's registry of open sessions, or null when the text isn't one (caught
+// mid-rewrite, or broken): never "none open", which would drop every Grok.
 function grokActive(text) {
   var d
-  try { d = JSON.parse(text) } catch (e) { return [] }
-  if (!Array.isArray(d)) return []
+  try { d = JSON.parse(text) } catch (e) { return null }
+  if (!Array.isArray(d)) return null
   var out = []
   for (var i = 0; i < d.length && out.length < 50; i++) {
     var e = d[i]
@@ -402,6 +404,13 @@ function grokRequest(tail) {
     return u.title ? clean("Use " + u.title, 80) : ""
   }
   return ""
+}
+
+// A JSON object from a file's text, or null when it isn't one (caught
+// mid-rewrite, or broken): the caller keeps what it had.
+function jsonObject(text) {
+  if (typeof text !== "string" || text === "" || text.length > 262144) return null
+  try { var d = JSON.parse(text); return d && typeof d === "object" && !Array.isArray(d) ? d : null } catch (e) { return null }
 }
 
 function readJson(text) {
