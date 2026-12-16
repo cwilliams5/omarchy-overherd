@@ -154,7 +154,11 @@ for development: `node`.
 
 **What it changes:** only its own settings file,
 `~/.config/omarchy/overherd.json`, written when you change a setting in its
-panel, and one private file of random bytes,
+panel (swapped in for the file in one step, and only if nothing else saved
+it since Overherd read it: another program's save is never written over;
+in the rare case that two others save at that same moment, the version in
+between is kept beside it as a `.conflict-` file), and one private file of
+random bytes,
 `$XDG_RUNTIME_DIR/overherd/click-salt`, which keeps its notifications'
 clicks from naming your sessions (gone at reboot). It never edits any agent's settings or hooks, Herdr's config, your
 Hyprland config or `shell.json`. While it runs, a click moves Herdr's focus
@@ -199,16 +203,16 @@ happening Overherd starts no process and uses no CPU. Measured:
   no process of its own (Omarchy's usage updater once, with Refresh usage
   on and its widget off the bar) and 0.00 s of CPU. 24 Herdr status changes in 2
   minutes: one window lookup (a finish in the tab Herdr shows; background
-  tabs need none), no Herdr snapshots, 0.05 s of the shell's CPU plus
-  0.11 s in the short processes it started (seven notifications, the
+  tabs need none), no Herdr snapshots, 0.15 s of the shell's CPU plus
+  0.38 s in the short processes it started (seven notifications, the
   lookup). A Claude session changing state 12 times in a minute (its
   session file rewritten each time, as Claude does when a turn starts and
-  ends): each change read once or twice through the bounded read, each
-  finish one window lookup; 0.03 s of the shell's CPU plus 0.29 s in those
-  processes.
+  ends): each change read once or twice through the bounded read (a short
+  Python process, about 30 ms of CPU), each finish one window lookup;
+  0.12 s of the shell's CPU plus 1.6 s in those processes.
 - **Opening the panel:** one Herdr snapshot per session, and one short
   transcript read per Claude session whose numbers don't come from Earmark
-  (two short processes each: `timeout` and the bounded read's `tail`).
+  (two short processes each: `timeout` and the bounded read).
 - Overherd runs inside the shell's own process: it has no memory of its own
   to report.
 
@@ -233,10 +237,14 @@ and only while Omarchy's Agents widget is off your bar (see below).
   user's), only when a decision needs it.
 - **How files are read:** never loaded whole into the shell. Every file
   goes through `bin/overherd-read` under a timeout: a regular file only
-  (a FIFO, a device or a folder is refused, and a file is opened
-  non-blocking), at most a cap per file (64 KB for the settings, 256 KB for
-  most agent files) and a total per batch; what Overherd parses is exactly
-  what that read returned. Files that grow with use (transcripts, event
+  (a FIFO, a device or a folder is refused without being opened, and a
+  file is opened non-blocking and checked again once open), at most a cap
+  per file (64 KB for the settings, 256 KB for most agent files) and a
+  total per batch; what Overherd parses is exactly what that read
+  returned. Its file names reach it in its environment, never its
+  arguments: a transcript's path names the agent's working folder, and
+  other accounts can read a process's arguments. A file caught while
+  another program rewrites it keeps what was last read. Files that grow with use (transcripts, event
   logs, Codex's thread index) are read only as fixed-size ends. Herdr's
   answers are capped at 16 MB and its socket lines at 1 MB.
 - **Read with "Read agent transcripts" on** (the default): the end of an
@@ -339,6 +347,8 @@ and only while Omarchy's Agents widget is off your bar (see below).
   and event stream are what Overherd reads.
 - [Omarchy](https://omarchy.org)'s built-in Agents widget: the usage records
   and the updater that writes them.
+- [Transom](https://github.com/cwilliams5/omarchy-transom) (MIT, the same
+  author): the settings writer, swapping a file in only if it's unchanged.
 - Ideas, no code, from the plugins read before writing this one:
   [Herd](https://github.com/cgranier/omarchy-herd) (strict id checks, a
   NEEDS YOU section, one notification sender across monitors),
