@@ -589,6 +589,10 @@ eventually 5 "another program's save between the read and the write: kept, and t
   'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"outside\") is True and d.get(\"notifyDone\") is False else 1)" "$H/.config/omarchy/overherd.json" 2>/dev/null' \
   || echo "  (file: $(cat "$H/.config/omarchy/overherd.json"); save error: $(ipc test saveError))"
 [ ! -e "$D/edit-during-save" ] && pass "(the outside save really landed in between)" || fail "(the stand-in never ran: the check above proves nothing)"
+# After a save swapped the file (a new file in its place), an edit by hand
+# is still seen: the watch follows the name, not the old file.
+sleep 1; echo '{"notifyDone": true, "outside": true}' > "$H/.config/omarchy/overherd.json"
+eventually 5 "an edit by hand after Overherd's own save is seen (the watch follows the swapped file)" '[ "$(ipc test setting notifyDone)" = true ]'
 # A compact file under the read cap that would grow past it written out
 # pretty (#17761): the click is refused, the file kept byte for byte.
 python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"keep": [1] * 25000}, separators=(",", ":")))' "$H/.config/omarchy/overherd.json"

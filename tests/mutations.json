@@ -1673,15 +1673,5 @@
     "find": "    digests: true                           // the save swaps a file in only if it still holds this\n",
     "replace": "",
     "why": "the settings read carries no digest: no save can be tied to what it read"
-  },
-  {
-    "name": "stale-read-used",
-    "file": "src/Service.qml",
-    "suites": [
-      "widget"
-    ],
-    "find": "    if (staleRead) { staleRead = false; return }\n  ",
-    "replace": "  ",
-    "why": "a read out while the writer ran (it may have caught the save's own text mid-exchange) is used for the retry or the read-back"
   }
 ]

@@ -207,6 +207,11 @@ Rare or by design; a review that finds one again needs a new reason.
   seen", "transcripts off ... finished all the same") failed together once,
   in a mutation run's baseline (2026-12-13), and passed in every run before
   and since: a race under load, not yet pinned down.
+- A settings read still out when the writer answers is discarded
+  (`staleRead`: it may have caught the save's own text mid-exchange). The
+  suite can't force that race: a forced slow read and a slow exchange
+  ended right with the guard removed too, so the check was dropped; its
+  mutant was caught once by the outside-save check, not reliably.
 - Not testable offscreen (no windows there, or racy): the Codex title-watch
   gate, the editor-in-place save guard, `shell.json` read from HOME,
   status-socket recovery timings, backoff against a flapping server, middle
