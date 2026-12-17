@@ -12,8 +12,7 @@ import "Settings.js" as Settings
 // write(digest, text) starts it (one at a time: the save waits for it).
 // done(state, made) says how it went, `made` the identity of the file a save
 // made ("<device>:<inode>", so the read back can tell it from a copy):
-// "saved"; "late" (saved, and a save that landed in the version an earlier
-// one kept was kept for good beside the file, as a .late- file); "changed" (the file read holds
+// "saved"; "changed" (the file read holds
 // other bytes now: another program saved in place; nothing was written over
 // it); "moved" (the name doesn't lead to the file read any more: re-pointed,
 // replaced, removed, or made where none was; nothing written, and the save
@@ -85,7 +84,6 @@ Item {
   function stateOf(code, killed) {
     if (killed || code === 124 || code === 137 || code < 0) return "slow"
     if (code === 0) return "saved"
-    if (code === 11) return "late"
     if (code === 7) return "changed"
     if (code === 10) return "moved"
     if (code === 9) return "kept"
@@ -99,6 +97,6 @@ Item {
     writer.text = ""
     var state = writer.stateOf(code, killed)
     var m = /^([0-9]+:[0-9]+)\n?$/.exec(proc.out)
-    writer.done(state, (state === "saved" || state === "late") && m ? m[1] : "")
+    writer.done(state, state === "saved" && m ? m[1] : "")
   }
 }

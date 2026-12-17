@@ -20,8 +20,8 @@ the marketplace reviewer (below). Mutation set 153, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
 Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161).
-1.0.2 and 1.0.3 released for its [Verify] (#18670); 1.0.4 answers the
-reviewer's second Medium there, Tracery's Medium on the same day and a sweep of the reviewer's newer rules. Mutation set 222.
+1.0.2, 1.0.3 and 1.0.4 released for its [Verify] (#18670); 1.0.5 answers
+the third Medium there (1.0.4 covered the second, Tracery's Medium on the same day and a sweep of the reviewer's newer rules). Mutation set 220.
 
 ## Open
 
@@ -31,7 +31,8 @@ reviewer's second Medium there, Tracery's Medium on the same day and a sweep of 
   next "[Verify]" request (ship-update skill): batch changes, and keep docs-
   only commits local until then.
 - [Verify] #18670 open (2026-12-15): a Medium on 1.0.2 (answered by
-  1.0.3), then one on 1.0.3 (answered by 1.0.4). Reply within 7 days of a
+  1.0.3), one on 1.0.3 (answered by 1.0.4), one on 1.0.4 (answered by
+  1.0.5). Reply within 7 days of a
   new comment, or the request closes; watch the repo's Security tab too.
   Once `approved-and-verified`: the status here and in CLAUDE.md, committed
   locally and held for the next release.
@@ -152,6 +153,16 @@ finding with its precedent.
     be taken by a read started a tick after its exit (TailRead handed back
     an empty tail); a save dropped keys the file set at their default; the
     file's mode was reset to 0600.
+
+- 1.0.5 (2026-12-16), the reviewer's Medium on 1.0.4 (#18670): the next
+  save's cleanup of the previous kept version unlinked it after a digest
+  check at one instant (an editor still writing into it lost its save).
+  Now nothing is deleted from the swap on: every version the name no
+  longer holds stays as `.overherd.json.kept-<time>-<random>`, the one a
+  refused swap put back included, for the user to remove (Cody: by hand,
+  the README says how; no cleanup code). The `.late-` handling (exit 11,
+  its notification) went with it. A static check allows only the two
+  deletions of the temporary file before a swap.
 
 To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names

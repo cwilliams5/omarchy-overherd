@@ -182,7 +182,9 @@ if [ -e "$D/edit-after-save" ]; then
   python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["outside2"]=True; open(p,"w").write(json.dumps(d))' "\$1"
   exit \$c
 fi
-exec "$D/repo/bin/overherd-write.real" "\$@"
+"$D/repo/bin/overherd-write.real" "\$@"; c=\$?
+echo "exit \$c \$(date +%T.%N | cut -c1-12)" >> "$WRITES"
+exit \$c
 WRAP
 chmod +x "$D/repo/bin/overherd-write"
 chmod +x "$D/bin/"*
@@ -702,7 +704,7 @@ eventually 3 "a settings link re-pointed between the read and the write: not sav
 [ ! -e "$D/repoint-during-save" ] && pass "(the link really was re-pointed in between)" || fail "(the stand-in never ran: the checks here prove nothing)"
 [ "$(cat "$D/dot/a.json"),$(cat "$D/dot/b.json")" = '{},{}' ] && pass "...neither file written: the click isn't replayed onto the new one" || fail "a: $(cat "$D/dot/a.json"), b: $(cat "$D/dot/b.json")"
 sleep 0.5
-[ "$(wc -l < "$WRITES"),$(wc -l < "$SREADS")" = 1,2 ] && pass "...the writer run once, the file read twice (the save's read, then what's there now): no retry" || fail "writes $(wc -l < "$WRITES"), settings reads $(wc -l < "$SREADS")"
+[ "$(grep -c "^write$" "$WRITES"),$(wc -l < "$SREADS")" = 1,2 ] && pass "...the writer run once, the file read twice (the save's read, then what's there now): no retry" || fail "writes $(grep -c "^write$" "$WRITES"), settings reads $(wc -l < "$SREADS")"
 eventually 3 "...and the panel shows the new file's settings" '[ "$(ipc test setting notifyDone)" = true ]'
 ipc test toggle notifyDone >/dev/null
 eventually 3 "...the next click is the user's choice: saved into the new file" 'grep -q "\"notifyDone\": false" "$D/dot/b.json"'
@@ -713,7 +715,7 @@ printf '{}\n' > "$D/dot/b.json"; showing a.json '{}'
 ln -sfn "$D/dot/b.json" "$S"
 ipc test toggle notifyDone >/dev/null
 eventually 3 "a settings link re-pointed after the panel read it, before the save's read: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]'
-[ "$(cat "$D/dot/a.json"),$(cat "$D/dot/b.json"),$(wc -l < "$WRITES")" = '{},{},0' ] && pass "...neither file written, the writer never run" || fail "a: $(cat "$D/dot/a.json"), b: $(cat "$D/dot/b.json"), writes: $(wc -l < "$WRITES")"
+[ "$(cat "$D/dot/a.json"),$(cat "$D/dot/b.json"),$(grep -c "^write$" "$WRITES")" = '{},{},0' ] && pass "...neither file written, the writer never run" || fail "a: $(cat "$D/dot/a.json"), b: $(cat "$D/dot/b.json"), writes: $(grep -c "^write$" "$WRITES")"
 ipc test watchSettings true >/dev/null
 # The file the panel showed removed before the save's read: no new file made
 # with the click (a dotfile manager about to put its link back).
@@ -728,7 +730,7 @@ rm -f "$S"; sleep 1; ipc test watchSettings false >/dev/null; : > "$WRITES"
 echo '{"myNote": "y"}' > "$S"
 ipc test toggle notifyDone >/dev/null
 eventually 3 "a settings file made after the panel found none: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]'
-[ "$(cat "$S"),$(wc -l < "$WRITES")" = '{"myNote": "y"},0' ] && pass "...the new file left as it is" || fail "file: $(cat "$S"), writes: $(wc -l < "$WRITES")"
+[ "$(cat "$S"),$(grep -c "^write$" "$WRITES")" = '{"myNote": "y"},0' ] && pass "...the new file left as it is" || fail "file: $(cat "$S"), writes: $(grep -c "^write$" "$WRITES")"
 ipc test watchSettings true >/dev/null
 # A save whose read-back doesn't match (edited the moment it was written):
 # a click made while it was out goes with it, never written later unseen.
@@ -751,7 +753,7 @@ ipc test toggle notifyDone >/dev/null
 eventually 3 "other programs saving at the same moment (a version kept beside it): not saved, and says why" '[ "$(ipc test saveError)" = "other programs saved it at the same moment: not saved" ]'
 eventually 3 "...said once as a notification" '[ "$(grep -c "kept a copy" "$CALLS")" = 1 ]'
 sleep 0.5
-[ "$(wc -l < "$WRITES"),$(cat "$S")" = '1,{}' ] && pass "...and not retried: the writer run once, the file as it was" || fail "writes $(wc -l < "$WRITES"), file $(cat "$S")"
+[ "$(grep -c "^write$" "$WRITES"),$(cat "$S")" = '1,{}' ] && pass "...and not retried: the writer run once, the file as it was" || fail "writes $(grep -c "^write$" "$WRITES"), file $(cat "$S")"
 # The read back finds the bytes written, but in a copy (the file replaced
 # by an identical one since): the save landed, but the click queued behind
 # it was made on the file the name no longer leads to, so it goes.
@@ -777,7 +779,7 @@ ln -sfn "$D/omB" "$H/.config/omarchy"
 ipc test toggle notifyDone >/dev/null
 eventually 3 "read missing, its folder link re-pointed before the save: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]' \
   || echo "  (save error: $(ipc test saveError))"
-[ ! -e "$D/omA/overherd.json" ] && [ ! -e "$D/omB/overherd.json" ] && [ "$(wc -l < "$WRITES")" = 0 ] && pass "...no file made in either folder" || fail "a file was made: A $(cat "$D/omA/overherd.json" 2>&1), B $(cat "$D/omB/overherd.json" 2>&1)"
+[ ! -e "$D/omA/overherd.json" ] && [ ! -e "$D/omB/overherd.json" ] && [ "$(grep -c "^write$" "$WRITES")" = 0 ] && pass "...no file made in either folder" || fail "a file was made: A $(cat "$D/omA/overherd.json" 2>&1), B $(cat "$D/omB/overherd.json" 2>&1)"
 rm "$H/.config/omarchy"; rm -rf "$D/omB"; mv "$D/omA" "$H/.config/omarchy"
 ipc test watchSettings true >/dev/null
 # A retry that ended early (another program's in-place save left the file
@@ -801,18 +803,22 @@ rm -f "$S"; printf '{"odd": "\\ud800"}\n' > "$S"; sleep 1
 [ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
 eventually 3 "a file holding a lone surrogate saves (written as its escape)" 'grep -q "\"notifyDone\": false" "$S" && grep -q "\\\\ud800" "$S"' \
   || echo "  (file: $(cat "$S"); save error: $(ipc test saveError))"
-# The version a save replaced is kept beside the file, not deleted; a write
-# that lands in it later (an editor that had it open) is kept for good, and
-# said.
-rm -f "$S" "$H/.config/omarchy"/.overherd.json.kept-* "$H/.config/omarchy"/overherd.json.late-*; echo '{}' > "$S"; sleep 1; : > "$CALLS"
+# The version a save replaced is kept beside the file, and no later save
+# deletes it: a write that lands in it (an editor that had it open) stays.
+O=$H/.config/omarchy
+rm -f "$S" "$O"/.overherd.json.kept-*; echo '{"start": 1}' > "$S"; sleep 1; ipc test watchSettings false >/dev/null; : > "$WRITES"
 [ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
-eventually 3 "a save keeps the version it replaced beside the file (hidden), never deletes it" '[ "$(cat "$H/.config/omarchy"/.overherd.json.kept-* 2>/dev/null)" = "{}" ]'
-printf '{"late": true}\n' >> "$(ls "$H/.config/omarchy"/.overherd.json.kept-*)"
+kept_with() { local f; for f in "$O"/.overherd.json.kept-*; do [ -f "$f" ] && [ "$(cat "$f")" = "$1" ] && echo "$f"; done; }
+eventually 3 "a save keeps the version it replaced beside the file (hidden)" '[ -n "$(kept_with "{\"start\": 1}")" ]' || echo "  (writer runs: $(paste -sd' ' "$WRITES"); kept: $(ls -a "$O" | grep kept | paste -sd' '))"
+K1=$(kept_with '{"start": 1}' | head -1); [ -n "$K1" ] && printf '{"late": true}\n' >> "$K1"
 [ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
-eventually 3 "...a write that landed in it later is kept for good as overherd.json.late-*, and said" \
-  'grep -q "late" "$H/.config/omarchy"/overherd.json.late-* 2>/dev/null && grep -q "kept a late save" "$CALLS"'
-[ -z "$(ipc test saveError)" ] && pass "...and the save itself went in" || fail "save error: $(ipc test saveError)"
-rm -f "$S" "$D/slow-save" "$D/edit-after-save" "$D/answer-once" "$D/copy-after-save" "$D/break-during-save" "$H/.config/omarchy"/.overherd.json.kept-* "$H/.config/omarchy"/overherd.json.late-*; rm -rf "$D/dot"
+eventually 3 "(the next save in)" 'grep -q "\"notifyDone\": true" "$S"'
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 3 "(and the next)" 'grep -q "\"notifyDone\": false" "$S"'
+[ -n "$K1" ] && [ -f "$K1" ] && grep -q late "$K1" && [ "$(ls "$O"/.overherd.json.kept-* | wc -l)" -ge 3 ] && pass "...later saves delete none: the first, with what was written into it later, and one per save" || fail "kept versions: $(ls -a "$O" | grep kept | paste -sd' '); writer runs: $(paste -sd' ' "$WRITES")"
+[ -z "$(ipc test saveError)" ] && pass "...and the saves themselves went in" || fail "save error: $(ipc test saveError)"
+ipc test watchSettings true >/dev/null
+rm -f "$S" "$D/slow-save" "$D/edit-after-save" "$D/answer-once" "$D/copy-after-save" "$D/break-during-save" "$H/.config/omarchy"/.overherd.json.kept-*; rm -rf "$D/dot"
 
 
 # ---- what earlier rounds fixed, and the panel's keys

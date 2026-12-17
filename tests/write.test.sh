@@ -19,9 +19,13 @@ ws() { local text=$1; shift; printf '%s' "$text" | timeout -k 1 5 "$ROOT/bin/ove
 # The digest bin/overherd-read gives with a file (what the settings save reads).
 sum() { OVERHERD_DIGEST=1 OVERHERD_FILES="$1" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; print(sys.stdin.buffer.read().split(b"\0")[1].decode())'; }
 # left <folder>: files left there besides the fixtures and kept copies;
-# kept <folder> <name>: the kept copies of <name> there (.<name>.kept-*).
-left() { ls -A "$1" | grep -c -v -E '^(t|new)\.json$|^real$|^link\.json$|^\.[a-z0-9]+\.json\.kept-[0-9a-f]{16}-[A-Za-z0-9]{6}$'; }
-kept() { ls -A "$1" | grep -c -E "^\.$2\.kept-[0-9a-f]{16}-[A-Za-z0-9]{6}\$"; }
+# kept <folder> <name>: the kept versions of <name> there
+# (.<name>.kept-<time>-<random>); keptwith <folder> <name> <text>: how many
+# of them hold exactly <text>.
+KEPT='\.kept-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$'
+left() { ls -A "$1" | grep -c -v -E "^(t|new)\.json\$|^real\$|^link\.json\$|^\.[a-z0-9]+\.json$KEPT"; }
+kept() { ls -A "$1" | grep -c -E "^\.$2$KEPT"; }
+keptwith() { local f n=0; for f in "$1"/."$2".kept-*; do [ -f "$f" ] && [ "$(cat "$f")" = "$3" ] && n=$((n + 1)); done; echo "$n"; }
 mkdir -p "$dir/ws"; w="$dir/ws"
 
 # The reader's digest and the writer's agree (NULs counted as \001 by both).
@@ -102,14 +106,14 @@ rm -f "$w"/t.json.conflict-* "$dir/mvcount"
 # back.
 printf '#!/bin/sh\nn=$(( $(cat "%s/mvcount" 2>/dev/null || echo 0) + 1 )); echo $n > "%s/mvcount"\n[ $n = 1 ] && { cp "%s/t.json" "%s/t.copy"; mv -f "%s/t.copy" "%s/t.json"; }\nexec /usr/bin/mv "$@"\n' "$dir" "$dir" "$w" "$w" "$w" "$w" > "$dir/noxbin/mv"; rm -f "$dir/mvcount"
 printf '{"r": 1}\n' > "$w/t.json"; d=$(sum "$w/t.json")
-check "...a file replaced by an identical copy just before the swap: swapped back, not written" \
-  "$(PATH="$dir/noxbin:$PATH" ws '{"r": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json"),$(left "$w")" '10,{"r": 1},0'
+check "...a file replaced by an identical copy just before the swap: swapped back, not written, this save's text (in place a moment) kept, not deleted" \
+  "$(PATH="$dir/noxbin:$PATH" ws '{"r": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json"),$(left "$w"),$(keptwith "$w" t.json '{"r": 2}')" '10,{"r": 1},0,1'
 rm -f "$dir/mvcount"
 # Edited in place just before the swap: the same file, other bytes (7).
 printf '#!/bin/sh\nn=$(( $(cat "%s/mvcount" 2>/dev/null || echo 0) + 1 )); echo $n > "%s/mvcount"\n[ $n = 1 ] && printf "{\\"r\\": 3}\\n" > "%s/t.json"\nexec /usr/bin/mv "$@"\n' "$dir" "$dir" "$w" > "$dir/noxbin/mv"
 printf '{"r": 1}\n' > "$w/t.json"; d=$(sum "$w/t.json")
-check "...the same file edited in place just before the swap: swapped back, theirs kept (7: read again)" \
-  "$(PATH="$dir/noxbin:$PATH" ws '{"r": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json"),$(left "$w")" '7,{"r": 3},0'
+check "...the same file edited in place just before the swap: swapped back, theirs in place (7: read again), this save's text kept" \
+  "$(PATH="$dir/noxbin:$PATH" ws '{"r": 2}' "$w/t.json" "$d" 8 1000),$(cat "$w/t.json"),$(left "$w"),$(keptwith "$w" t.json '{"r": 2}')" '7,{"r": 3},0,2'
 rm -f "$dir/mvcount"
 # A read-only file (someone made it so): left as it is, mode and all.
 printf '{"ro": 1}\n' > "$w/ro.json"; chmod 444 "$w/ro.json"
@@ -134,7 +138,7 @@ code=$(printf '{"k": 2}\n' | PATH="$dir/syncbin:$PATH" timeout -k 3 1 "$ROOT/bin
 check "...stopped before the swap: nothing written, nothing left beside the file" "$code,$(cat "$w/t.json"),$(left "$w")" '124,{"k": 1},0'
 rm -f "$dir/shacount"; echo 2 > "$dir/shaslow"
 code=$(printf '{"k": 3}\n' | PATH="$dir/syncbin:$PATH" timeout -k 3 1 "$ROOT/bin/overherd-write" "$w/t.json" "$d" 9 1000; echo $?)
-check "...stopped after the swap: the check finishes, the old version kept, nothing else left" "$(cat "$w/t.json"),$(left "$w"),$(cat "$w"/.t.json.kept-* | tail -1)" '{"k": 3},0,{"k": 1}'
+check "...stopped after the swap: the check finishes, the old version kept, nothing else left" "$(cat "$w/t.json"),$(left "$w"),$(keptwith "$w" t.json '{"k": 1}')" '{"k": 3},0,1'
 # The name no longer leading where it did: swapped back.
 printf '{"A": 1}\n' > "$w/real/a.json"; printf '{"B": 1}\n' > "$w/real/b.json"; ln -sfn real/a.json "$w/link.json"; d=$(sum "$w/link.json")
 printf '#!/bin/sh\nn=$(( $(cat "%s/mvcount" 2>/dev/null || echo 0) + 1 )); echo $n > "%s/mvcount"\n[ $n = 1 ] && ln -sfn real/b.json "%s/link.json"\nexec /usr/bin/mv "$@"\n' "$dir" "$dir" "$w" > "$dir/noxbin/mv"; rm -f "$dir/mvcount"
@@ -154,22 +158,23 @@ check "...its folder a link re-pointed after the read: neither file written" \
   "$(ws '{"f": 2}' "$dir/dl/cfg/s.json" "$d" 8 1000),$(cat "$dir/dl/A/s.json"),$(cat "$dir/dl/B/s.json")" '10,{"f": 1},{"f": 1}'
 ln -sfn A "$dir/dl/cfg"
 printf '#!/bin/sh\nn=$(( $(cat "%s/mvcount" 2>/dev/null || echo 0) + 1 )); echo $n > "%s/mvcount"\n[ $n = 1 ] && ln -sfn B "%s/cfg"\nexec /usr/bin/mv "$@"\n' "$dir" "$dir" "$dir/dl" > "$dir/noxbin/mv"; rm -f "$dir/mvcount"
-check "...its folder re-pointed during the save: both files as they were, nothing left in either folder" \
-  "$(PATH="$dir/noxbin:$PATH" ws '{"f": 2}' "$dir/dl/cfg/s.json" "$d" 8 1000),$(cat "$dir/dl/A/s.json"),$(cat "$dir/dl/B/s.json"),$(ls -A "$dir/dl/A" "$dir/dl/B" | grep -c '^\.')" '10,{"f": 1},{"f": 1},0'
+check "...its folder re-pointed during the save: both files as they were, no temporary file left, this save's text kept where it was in place (A)" \
+  "$(PATH="$dir/noxbin:$PATH" ws '{"f": 2}' "$dir/dl/cfg/s.json" "$d" 8 1000),$(cat "$dir/dl/A/s.json"),$(cat "$dir/dl/B/s.json"),$(ls -A "$dir/dl/A" "$dir/dl/B" | grep -c '^\.s\.json\.[A-Za-z0-9]\{6\}$'),$(keptwith "$dir/dl/A" s.json '{"f": 2}'),$(kept "$dir/dl/B" s.json)" '10,{"f": 1},{"f": 1},0,1,0'
 rm -f "$dir/mvcount"; rm -rf "$dir/dl"
 check "...and refused, it prints nothing (its exit code says it)" "$(printf x | "$ROOT/bin/overherd-write" "$w/zz.json" - 2 1000 | wc -c),$([ -e "$w/zz.json" ] && echo made)" "0,"
 # The version a save replaced, kept: a program that had it open writes into
 # it after the swap (an editor saving in place), and that write is kept.
-rm -f "$w"/.t.json.kept-* "$w"/t.json.late-*; printf '{"e": 1}\n' > "$w/t.json"
+rm -f "$w"/.t.json.kept-*; printf '{"e": 1}\n' > "$w/t.json"
 exec 3<> "$w/t.json"
 check "an editor has the file open; a save goes in" "$(ws '{"e": 2}' "$w/t.json" "$(sum "$w/t.json")" 8 1000),$(cat "$w/t.json")" '0,{"e": 2}'
-printf '{"e": 9}\n' >&3; exec 3>&-
+printf '{"e": 9}\n' >&3
 check "...the editor's write after the swap lands in the kept version, not lost" "$(cat "$w"/.t.json.kept-*)" '{"e": 9}'
-check "...the next save keeps that late write for good, visible (t.json.late-*), and says so (11)" \
-  "$(ws '{"e": 3}' "$w/t.json" "$(sum "$w/t.json")" 8 1000),$(cat "$w"/t.json.late-*),$(kept "$w" t.json),$(cat "$w"/.t.json.kept-*)" '11,{"e": 9},1,{"e": 2}'
-check "...and the version kept before goes only while it holds what it held: one kept copy, the latest" \
-  "$(ws '{"e": 4}' "$w/t.json" "$(sum "$w/t.json")" 8 1000),$(kept "$w" t.json),$(cat "$w"/.t.json.kept-*),$(ls "$w" | grep -c '^t\.json\.late-')" '0,1,{"e": 3},1'
-rm -f "$w"/.t.json.kept-* "$w"/t.json.late-* "$w/t.json"
+check "...later saves keep every earlier version: none is ever deleted (the user removes them)" \
+  "$(ws '{"e": 3}' "$w/t.json" "$(sum "$w/t.json")" 8 1000),$(ws '{"e": 4}' "$w/t.json" "$(sum "$w/t.json")" 8 1000),$(kept "$w" t.json),$(keptwith "$w" t.json '{"e": 9}'),$(keptwith "$w" t.json '{"e": 2}'),$(keptwith "$w" t.json '{"e": 3}')" '0,0,3,1,1,1'
+printf '{"e": 10}\n' >&3; exec 3>&-
+check "...and an editor writing after those later saves still lands in its kept version" "$(grep -l '"e": 10' "$w"/.t.json.kept-* | wc -l)" '1'
+check "...each named for when it was kept (.t.json.kept-<date>-<time>-<random>), never a .late- file" "$(ls -A "$w" | grep -c -E '^\.t\.json\.kept-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{6}$'),$(ls "$w" | grep -c late)" '3,0'
+rm -f "$w"/.t.json.kept-* "$w/t.json"
 # Missing when read: bound to the folder it was missing from. A folder link
 # re-pointed since (to a folder without it either): not made there.
 mkdir -p "$dir/dm/A" "$dir/dm/B"; ln -sfn A "$dir/dm/cfg"

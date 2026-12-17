@@ -265,9 +265,7 @@ Item {
   }
   function afterWrite(state, made) {
     staleRead = settingsReader.busy
-    if (state === "late")
-      toast("Overherd kept a late save to its settings file", "A program saved " + settingsPath + " after Overherd had replaced that version. What it saved is kept as a .late- file beside the settings file (beside its link's target, for a link).", "", "")
-    if (state === "saved" || state === "late") {
+    if (state === "saved") {
       changeRetried = false
       saveTaking = []
       writtenFile = made || ""

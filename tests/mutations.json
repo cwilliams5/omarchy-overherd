@@ -1650,8 +1650,8 @@
     "suites": [
       "write"
     ],
-    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_displaced; fi\n",
-    "replace": "  if true; then keep_displaced; fi\n",
+    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_version; echo \"$made\"; exit 0; fi\n",
+    "replace": "  if true; then keep_version; echo \"$made\"; exit 0; fi\n",
     "why": "the file displaced by the swap isn't checked against what the save read"
   },
   {
@@ -1870,44 +1870,12 @@
     "file": "bin/overherd-write",
     "suites": [
       "write",
+      "static",
       "widget"
     ],
-    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_displaced; fi\n",
+    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_version; echo \"$made\"; exit 0; fi\n",
     "replace": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then rm -f -- \"$tmp\"; echo \"$made\"; exit 0; fi\n",
     "why": "the version a save replaced is deleted: a program still writing into it loses that write (Tracery's #18687 Medium, the same here)"
-  },
-  {
-    "name": "write-late-unsaid",
-    "file": "bin/overherd-write",
-    "suites": [
-      "write",
-      "widget"
-    ],
-    "find": "  [ \"$late\" = 0 ] || exit 11\n",
-    "replace": "  true\n",
-    "why": "a save that landed in a kept version is kept but never said"
-  },
-  {
-    "name": "write-late-deleted",
-    "file": "bin/overherd-write",
-    "suites": [
-      "write",
-      "widget"
-    ],
-    "find": "    elif mv -n -T -- \"$o\" \"$target.late-$(date +%Y%m%d-%H%M%S)-${s##*-}\" 2>/dev/null && [ ! -e \"$o\" ]; then late=1\n",
-    "replace": "    else rm -f -- \"$o\"\n",
-    "why": "a kept version that a late save changed is deleted"
-  },
-  {
-    "name": "write-kept-unchecked",
-    "file": "bin/overherd-write",
-    "suites": [
-      "write",
-      "widget"
-    ],
-    "find": "    if [ \"$(digest \"$o\" | cut -c1-16)\" = \"${BASH_REMATCH[1]}\" ]; then rm -f -- \"$o\"\n",
-    "replace": "    if true; then rm -f -- \"$o\"\n",
-    "why": "an earlier kept version removed without checking it still holds what it held"
   },
   {
     "name": "write-mode-not-kept",
@@ -1926,8 +1894,8 @@
       "write",
       "widget"
     ],
-    "find": "  mv -n -T -- \"$tmp\" \"$dir/.$base.kept-${wantsum:0:16}-${tmp##*.}\" 2>/dev/null\n  echo \"$made\"\n",
-    "replace": "  mv -n -T -- \"$tmp\" \"$dir/.$base.kept-${wantsum:0:16}-${tmp##*.}\" 2>/dev/null\n",
+    "find": "then keep_version; echo \"$made\"; exit 0; fi",
+    "replace": "then keep_version; exit 0; fi",
     "why": "a save doesn't say which file it made: the read back can't tell it from a copy"
   },
   {
@@ -1952,22 +1920,12 @@
     "why": "a missing file's read doesn't say which folder it was missing from"
   },
   {
-    "name": "capped-late-unmapped",
-    "file": "src/CappedWrite.qml",
-    "suites": [
-      "widget"
-    ],
-    "find": "    if (code === 11) return \"late\"\n",
-    "replace": "",
-    "why": "a save that kept a late write read as a failed write"
-  },
-  {
     "name": "capped-made-dropped",
     "file": "src/CappedWrite.qml",
     "suites": [
       "widget"
     ],
-    "find": "    writer.done(state, (state === \"saved\" || state === \"late\") && m ? m[1] : \"\")\n",
+    "find": "    writer.done(state, state === \"saved\" && m ? m[1] : \"\")\n",
     "replace": "    writer.done(state, \"\")\n",
     "why": "the file a save made not passed on: every read back is taken for a copy"
   },
@@ -2245,5 +2203,28 @@
     "find": "            return f.read(cap)\n",
     "replace": "            return f.read()\n",
     "why": "a /proc file read whole (#18541)"
+  },
+  {
+    "name": "write-swapback-deleted",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "static"
+    ],
+    "find": "  keep_version\n  exit \"$why\"\n",
+    "replace": "  rm -f -- \"$tmp\"\n  exit \"$why\"\n",
+    "why": "this save's own text, in place for a moment, deleted after the swap back: an editor that opened it then loses its write (#18670 on 1.0.4)"
+  },
+  {
+    "name": "write-kept-pruned",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "static",
+      "widget"
+    ],
+    "find": "keep_version() {\n",
+    "replace": "keep_version() {\n  for o in \"$(dirname -- \"$target\")/.$(basename -- \"$target\").kept-\"*; do [ -f \"$o\" ] && rm -f -- \"$o\"; done\n",
+    "why": "a save prunes the versions earlier saves kept (1.0.4's cleanup, #18670): an editor still writing into one loses its write"
   }
 ]

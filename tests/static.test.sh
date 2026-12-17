@@ -39,6 +39,15 @@ BAD=$(awk 'FNR == 1 { file = FILENAME } /(^|[^A-Za-z])Run \{/ { open = 1; start 
 [ -z "$BAD" ] && pass "every Run says what a run that never started does" || fail "a Run without onNeverStarted: $BAD"
 HITS=$(grep -n -E '^\s*(property Process [a-z]+: )?Process \{' src/BoundedRead.qml src/TailRead.qml src/HerdrSession.qml src/Windows.qml | head -3)
 [ -z "$HITS" ] && pass "...and the readers, the snapshot and the window lookup are Runs" || fail "a waited-on Process that isn't a Run: $HITS"
+# From the settings writer's swap on, nothing is deleted (#18670): every
+# version the name no longer holds is kept beside it, for the user to remove.
+# The only deletions allowed: the temporary file before any swap (the stop
+# trap, and a swap that failed, which swapped nothing).
+HITS=$(awk '/(^|[^a-z])(rm|unlink|shred)[ (]/ {
+    ok = ($0 ~ /^trap .rm -f -- "\$tmp". EXIT$/) || (prev ~ /^if ! mv --exchange -T -- "\$tmp" "\$target"/ && $0 ~ /^  rm -f -- "\$tmp"$/)
+    if (!ok) print FILENAME ":" FNR ": " $0 }
+  { prev = $0 }' bin/overherd-write | head -3)
+[ -z "$HITS" ] && pass "nothing deleted after the writer's swap (only its own temporary file before one)" || fail "a deletion in the writer: $HITS"
 # The helpers never read a file whole, /proc's included (#18541, #18515):
 # every read has a size.
 HITS=$(grep -n -E '\.read\(\)|\.readlines\(\)|read_text\(|read_bytes\(' bin/overherd-jump bin/overherd-read | head -3)

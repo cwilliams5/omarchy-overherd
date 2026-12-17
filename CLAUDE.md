@@ -19,12 +19,13 @@ December rules (a5e45c3, 36e038c, c3b0efc, 207075d: no agent text in argv,
 every file through a bounded read, generic toasts by default, opaque click
 handles, deadlines around whole pipelines, no command from the settings
 file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
-222. "Seen" is one rule (`Model.step`, the `seenWhen` setting);
+220. "Seen" is one rule (`Model.step`, the `seenWhen` setting);
 `src/Windows.qml` holds the window facts. Public; 1.0.1 listed and verified
 on the Omarchy plugin marketplace (2026-12-15, #18161). Since then 1.0.2
 (the reviewer's newer rules), 1.0.3 and 1.0.4 (their findings on the
 [Verify], #18670: a save bound to the file read, then only into the file
-shown, never retried onto another); the listing stays at 1.0.1 until a
+shown, never retried onto another) and 1.0.5 (nothing a save replaces is
+ever deleted); the listing stays at 1.0.1 until a
 newer commit is verified (docs/PLAN.md, Open).
 
 ## What Overherd is
@@ -294,15 +295,18 @@ Omarchy facts behind each answer.
    turned into a folder, a pipe or a link; read missing and there now),
    drops every click like a read of another file. Exit 9 (`kept`: two other
    saves met this one) isn't retried either; a retry that ended early
-   doesn't use up the next save's. **The version a clean swap displaced is
-   never deleted** (Tracery's #18687 Medium, the same shape here): a program
-   that had it open may still be writing into it, so it's renamed (the same
-   file, so such a write lands in it) to `.<name>.kept-<16 hex>-<random>`
-   beside the file (beside the link's target, for a link: its own folder, so
-   its own disk), one at a time; the next save removes it only while it
-   still holds what its name says, and keeps one that changed for good as
-   `<name>.late-<time>-<random>`, said (exit 11, `late`, a notification). On
-   a save the writer prints the identity of the file it made, and the read
+   doesn't use up the next save's. **From the swap on, nothing is ever
+   deleted** (Tracery's #18687 Medium, then #18670 on 1.0.4, whose cleanup of
+   the previous kept version was a deletion behind a check at one instant):
+   a program that had a version open while it was in place may still be
+   writing into it, so every version the name no longer holds (the one a
+   clean swap displaced, and this save's own text swapped back out) is
+   renamed (the same file, so such a write lands in it) to
+   `.<name>.kept-<date>-<time>-<random>` beside the file (beside the link's
+   target, for a link: its own folder, so its own disk), and stays: the
+   user removes them (README; Cody's call, 2026-12-16: by hand, no cleanup
+   code). The only deletions are of the temporary file before any swap
+   (`tests/static.test.sh` checks every one). On a save the writer prints the identity of the file it made, and the read
    back must be that file holding what was written: the same bytes in
    another file (a copy put there since) drop the clicks queued behind it,
    as does a read back that doesn't match. Written out, what the file set

@@ -19,9 +19,11 @@
 # then checked: if it isn't the file the save read, holding what it read, or
 # the name no longer leads to it (a link re-pointed, a file turned into a
 # link), another program changed it in between, so the two swap back and
-# its version stays. The version swapped out isn't deleted: a program that
-# opened it before the swap may still be writing into it (an editor saving
-# in place), so it's kept beside the file (see keep_displaced). The new text reaches the disk before the swap (an old version is
+# its version stays. From the swap on, nothing is ever deleted: a program
+# that opened a version before (or while) it was in place may still be
+# writing into it (an editor saving in place), so every version the name no
+# longer holds is kept beside the file (keep_version), for the user to
+# remove when they like (#18670: no deletion behind a check at one instant). The new text reaches the disk before the swap (an old version is
 # never replaced by one a crash could leave empty). Nothing anyone saved is
 # deleted: should yet another program save during that same instant, the
 # version that would be lost is kept beside the file (beside the link's
@@ -36,10 +38,7 @@
 # Prints the identity of the file it made ("<device>:<inode>") when it saved,
 # so the read back can tell that same file from a copy; nothing else.
 #
-# Exit: 0 saved; 11 saved, and a save that landed in the version kept by an
-# earlier one was found and kept for good (<file>.late-<time>-<random>, beside
-# the file; beside its link's target, for a link); 7 the same file holds
-# other bytes since it was read
+# Exit: 0 saved; 7 the same file holds other bytes since it was read
 # (another program saved in place: nothing written over it; read again and
 # retry); 10 the name doesn't lead to the file the save read any more (a link
 # re-pointed or leading nowhere, the file replaced, removed or turned into a
@@ -105,32 +104,17 @@ if [ "$wantsum" = - ]; then
   exit 6
 fi
 
-# The version a clean swap moved out held what the save read, but a program
-# that opened it before the swap may still be writing into it (an editor
-# saving in place): kept, never deleted, beside the file (in its own folder,
-# so on its own disk: the rename can't fail for that) as
-# .<name>.kept-<16 hex of what it held>-<random>. Renamed, not copied: the
-# same file, so such a write lands in the kept copy. The copy an earlier save
-# kept goes only while it still holds exactly what its name says; one that
-# changed is a save that landed after that swap: renamed
-# <name>.late-<time>-<random>, kept for good, and said (11). Should the
-# rename fail, it stays under the temporary name: never deleted.
-keep_displaced() {
-  local dir base o s n=0 late=0
-  dir=$(dirname -- "$target"); base=$(basename -- "$target")
-  for o in "$dir/.$base.kept-"*; do
-    n=$((n + 1)); [ "$n" -le 16 ] || break
-    [ -f "$o" ] && [ ! -L "$o" ] || continue
-    s=${o##*/.$base.kept-}
-    [[ $s =~ ^([0-9a-f]{16})-[A-Za-z0-9]{6}$ ]] || continue
-    if [ "$(digest "$o" | cut -c1-16)" = "${BASH_REMATCH[1]}" ]; then rm -f -- "$o"
-    elif mv -n -T -- "$o" "$target.late-$(date +%Y%m%d-%H%M%S)-${s##*-}" 2>/dev/null && [ ! -e "$o" ]; then late=1
-    fi
-  done
-  mv -n -T -- "$tmp" "$dir/.$base.kept-${wantsum:0:16}-${tmp##*.}" 2>/dev/null
-  echo "$made"
-  [ "$late" = 0 ] || exit 11
-  exit 0
+# A version the name no longer holds (the one a clean swap moved out, or
+# this save's own text swapped back out after being in place): a program
+# that opened it while it was there may still be writing into it, so it's
+# kept, never deleted, beside the file (in its own folder, so on its own
+# disk: the rename can't fail for that) as .<name>.kept-<time>-<random>.
+# Renamed, not copied: the same file, so such a write lands in the kept
+# version. Nothing here removes one; the user does, when they like (the
+# README says how). Should the rename fail, it stays under the temporary
+# name: never deleted either.
+keep_version() {
+  mv -n -T -- "$tmp" "$(dirname -- "$target")/.$(basename -- "$target").kept-$(date +%Y%m%d-%H%M%S)-${tmp##*.}" 2>/dev/null
 }
 
 # From the swap on, the temporary name may hold someone's version: never
@@ -148,15 +132,15 @@ fi
 # still leads here. The same file holding other bytes: 7; anything else
 # (another file, or the name leading elsewhere now): 10.
 if [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(identity "$tmp")" = "$wantid" ] && [ "$(readlink -e -- "$file")" = "$target" ]; then
-  if [ "$(digest "$tmp")" = "$wantsum" ]; then keep_displaced; fi
+  if [ "$(digest "$tmp")" = "$wantsum" ]; then keep_version; echo "$made"; exit 0; fi
   why=7
 else
   why=10
 fi
 # Another program saved (or moved things) between the read and the swap:
-# theirs goes back.
+# theirs goes back, and this save's text, in place for that moment, is kept.
 if mv --exchange -T -- "$tmp" "$target" 2>/dev/null && [ -f "$tmp" ] && [ ! -L "$tmp" ] && [ "$(digest "$tmp")" = "$mine" ]; then
-  rm -f -- "$tmp"
+  keep_version
   exit "$why"
 fi
 # A third save landed meanwhile, or the swap back failed: whatever the
