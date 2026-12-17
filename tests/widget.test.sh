@@ -815,7 +815,10 @@ K1=$(kept_with '{"start": 1}' | head -1); [ -n "$K1" ] && printf '{"late": true}
 eventually 3 "(the next save in)" 'grep -q "\"notifyDone\": true" "$S"'
 [ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
 eventually 3 "(and the next)" 'grep -q "\"notifyDone\": false" "$S"'
-[ -n "$K1" ] && [ -f "$K1" ] && grep -q late "$K1" && [ "$(ls "$O"/.overherd.json.kept-* | wc -l)" -ge 3 ] && pass "...later saves delete none: the first, with what was written into it later, and one per save" || fail "kept versions: $(ls -a "$O" | grep kept | paste -sd' '); writer runs: $(paste -sd' ' "$WRITES")"
+# (The third save's file is in place a moment before its writer has moved
+# the one it replaced aside: wait for the writer to finish.)
+for ((i = 0; i < 50; i++)); do [ "$(grep -c '^exit ' "$WRITES")" -ge 3 ] && break; sleep 0.1; done
+[ -n "$K1" ] && [ -f "$K1" ] && grep -q late "$K1" && [ "$(ls "$O"/.overherd.json.kept-* | wc -l)" -ge 3 ] && pass "...later saves delete none: the first, with what was written into it later, and one per save" || fail "kept versions: $(for f in "$O"/.overherd.json.kept-*; do printf '%s=[%s] ' "${f##*/}" "$(tr '\n' ' ' < "$f")"; done); K1=[${K1##*/}]; writer runs: $(paste -sd' ' "$WRITES")"
 [ -z "$(ipc test saveError)" ] && pass "...and the saves themselves went in" || fail "save error: $(ipc test saveError)"
 ipc test watchSettings true >/dev/null
 rm -f "$S" "$D/slow-save" "$D/edit-after-save" "$D/answer-once" "$D/copy-after-save" "$D/break-during-save" "$H/.config/omarchy"/.overherd.json.kept-*; rm -rf "$D/dot"
