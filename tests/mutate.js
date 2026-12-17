@@ -42,6 +42,7 @@ const SUITES = {
   read: ["bash", ["tests/read.test.sh"]],
   write: ["bash", ["tests/write.test.sh"]],
   static: ["bash", ["tests/static.test.sh"]],
+  runs: ["bash", ["tests/runs.test.sh"]],
   widget: ["bash", ["tests/widget.test.sh"]],
 }
 const mutants = JSON.parse(fs.readFileSync(path.join(__dirname, "mutations.json"), "utf8"))

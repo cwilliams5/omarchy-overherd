@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/tests/sealed.sh"            # read the real bus before anything changes
 D=$(mktemp -d -t ovh-hs.XXXXXX)
 ET=$D/home; mkdir -p "$ET" "$D/cfg"
-cp "$ROOT/src/HerdrSession.qml" "$ROOT/src/Model.js" "$ROOT/tests/herdr/shell.qml" "$D/cfg/"
+cp "$ROOT/src/HerdrSession.qml" "$ROOT/src/Run.qml" "$ROOT/src/Model.js" "$ROOT/tests/herdr/shell.qml" "$D/cfg/"
 SOCK=$ET/.config/herdr/herdr.sock
 LOG=$D/qs.log
 FAILS=0
@@ -34,7 +34,16 @@ mkdir -p "$D/bin"; REAL_HERDR=$(command -v herdr)
 # $D/holdbad: one snapshot held 1.5 s, then answered in that unknown shape
 # (a failed snapshot), touching $D/snapstart as it starts and $D/snapdone as
 # it answers.
-printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/holdbad" ]; then touch "%s/snapstart"; sleep 1.5; rm -f "%s/holdbad"; touch "%s/snapdone"; echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/badsnap" ]; then echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$D" "$D" "$D" "$D" "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
+printf '#!/bin/sh\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/failsnap" ]; then exec "%s/failsnap.sh" "$@"; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/holdbad" ]; then touch "%s/snapstart"; sleep 1.5; rm -f "%s/holdbad"; touch "%s/snapdone"; echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/badsnap" ]; then echo "{\\"result\\":{\\"snapshot\\":{\\"version\\":99}}}"; exit 0; fi\nif [ "$1" = api ] && [ "$2" = snapshot ] && [ -f "%s/hold" ]; then out=$("%s" "$@"); sleep 1.5; printf "%%s\\n" "$out"; exit 0; fi\nexec "%s" "$@"\n' "$D" "$D" "$D" "$D" "$D" "$D" "$D" "$D" "$REAL_HERDR" "$REAL_HERDR" > "$D/bin/herdr"
+# While $D/failsnap exists, a snapshot prints a whole reply (the workspace
+# alpha renamed faked) and then fails: exit 1, touching $D/failsnap-ran.
+cat > "$D/failsnap.sh" <<FS
+#!/bin/sh
+touch "$D/failsnap-ran"
+"$REAL_HERDR" "\$@" | sed 's/"alpha"/"faked"/g'
+exit 1
+FS
+chmod +x "$D/failsnap.sh"
 chmod +x "$D/bin/herdr"
 CLEANV+=(DBUS_SESSION_BUS_ADDRESS="$SEALED_BUS" HOME="$ET" PATH="$D/bin:$PATH")
 clean() { "${CLEANV[@]}" "$@"; }
@@ -137,6 +146,20 @@ for line in sys.stdin:
     if any(x.startswith(p + "=blocked") for x in a): seen = True
     elif seen and any(x.startswith(p + "=working") for x in a): sys.exit(1)
 ' "$PNOW"; then echo "PASS ...and never flips back for a moment (a second needs-you toast)"; else echo "FAIL the old snapshot flipped the status back before the next one"; FAILS=$((FAILS + 1)); fi
+
+# A snapshot run that fails after printing a whole reply: its output is
+# never used (only a clean exit's is), and the next clean one is.
+LB=$(grep -c . "$LOG"); rm -f "$D/failsnap-ran"
+SN=$(last_state | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["snapshots"])')
+touch "$D/failsnap"
+H workspace create --cwd "$ET" --label epsilon >/dev/null    # a lifecycle event: a snapshot (and its retries) fail
+for ((i = 0; i < 50; i++)); do [ -e "$D/failsnap-ran" ] && break; sleep 0.1; done
+sleep 1.5
+rm -f "$D/failsnap"
+[ -e "$D/failsnap-ran" ] && echo "PASS (a snapshot ran and failed after printing)" || { echo "FAIL (no failing snapshot ran: the check below proves nothing)"; FAILS=$((FAILS + 1)); }
+if tail -n +$((LB + 1)) "$LOG" | grep -q '@faked'; then echo "FAIL a snapshot whose run failed was used"; FAILS=$((FAILS + 1)); else echo "PASS a snapshot whose run failed after printing isn't used"; fi
+H workspace create --cwd "$ET" --label zeta >/dev/null
+expect 8 "...and the next clean snapshot is" "s['snapshots'] > $SN and not any('@faked' in x for x in a)"
 
 # Which tab Herdr shows comes from its tab.focused events, with no snapshot
 # (a snapshot per tab switch was the cost).

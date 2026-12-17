@@ -44,8 +44,11 @@ Item {
   function askLater() { if (active) later.restart() }
   Timer { id: soon; interval: 50; onTriggered: root.run() }
   Timer { id: later; interval: 1500; onTriggered: root.ask() }
+  // A lookup is out from its start until its answer is handled (a tick
+  // after its exit): another started in between would take its place.
+  property bool ending: false
   function run() {
-    if (proc.running) { again = true; return }
+    if (proc.running || ending) { again = true; return }
     var seen = {}
     ;(pids || []).forEach(function(p) { if (Model.isPid(p)) seen[p] = true })
     // Under one deadline with its reader, its answer capped at 1 MB (a few
@@ -56,29 +59,39 @@ Item {
     answered = false
     proc.running = true
   }
-  Process {
+  Run {
     id: proc
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var d = null
-        if (text.length <= 1048576) { try { d = JSON.parse(text) } catch (e) { d = null } }
-        if (!d || d.ok !== true) return             // failed: the kept answer stands
-        root.info = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
-                      pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
-        root.ok = true
-        root.answered = true
-      }
-    }
-    // The exit can be reported before the output has been read: a tick later.
-    onExited: {
+    property string text: ""
+    stdout: StdioCollector { onStreamFinished: proc.text = text }
+    onRunningChanged: if (running) text = ""
+    onNeverStarted: ended(-1)                     // no exit will come: a failed lookup
+    // Its answer is used only once the run has exited cleanly (one that
+    // answered and then failed is a failed lookup). The exit can be reported
+    // before the output has been read: a tick later.
+    onExited: function(code, status) { ended(code) }
+    function ended(code) {
       var startedAt = root.started
+      root.ending = true
       Qt.callLater(function() {
+        root.ending = false
+        if (code === 0) root.take(proc.text)
+        proc.text = ""
         if (root.answered) { root.looked = startedAt; root.retried = false }
         else if (!root.retried) { root.retried = true; root.again = true }
         root.lookupEnded()
         if (root.again) { root.again = false; soon.restart() }
       })
     }
+  }
+
+  function take(text) {
+    var d = null
+    if (text.length <= 1048576) { try { d = JSON.parse(text) } catch (e) { d = null } }
+    if (!d || d.ok !== true) return                 // failed: the kept answer stands
+    info = { clients: d.clients && typeof d.clients === "object" ? d.clients : {},
+             pids: d.pids && typeof d.pids === "object" ? d.pids : {} }
+    ok = true
+    answered = true
   }
 
   function addressOf(t) { var a = t ? String(t.address || "") : ""; return a === "" ? "" : (a.indexOf("0x") === 0 ? a : "0x" + a) }

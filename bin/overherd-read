@@ -25,7 +25,9 @@ OVERHERD_DIGEST=1, is "<SHA-256 of <bytes> as printed>@<device>:<inode>",
 the file actually read (wherever a link led): the settings save swaps a new
 version in only if that same file still holds those bytes
 (bin/overherd-write; a link re-pointed to an identical file is refused,
-#18670).
+#18670). With OVERHERD_DIGEST=1 a missing file (3) gives
+"-@<device>:<inode>" there, the folder it was missing from (wherever a link
+led), so a save makes it only in that folder; nothing if there's no folder.
 
 What the shell parses is exactly what was read here, under these limits (a
 size check before an unbounded read is not a bound, #15104, #16472), except
@@ -124,6 +126,13 @@ def batch(cap, total, names, want_digest):
         if code == 0 and want_digest:
             import hashlib
             digest = (hashlib.sha256(data).hexdigest() + "@" + ident).encode()
+        elif code == 3 and want_digest:
+            try:
+                st = os.stat(os.path.dirname(path))
+                if stat.S_ISDIR(st.st_mode):
+                    digest = ("-@%d:%d" % (st.st_dev, st.st_ino)).encode()
+            except OSError:
+                pass
         out.write(str(code).encode() + b"\0" + digest + b"\0" + data + b"\0")
     out.flush()
     return 0

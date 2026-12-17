@@ -10,9 +10,15 @@ import "Settings.js" as Settings
 // line. Transom's CappedWrite.qml (Cody's, MIT).
 //
 // write(digest, text) starts it (one at a time: the save waits for it).
-// done(state) says how it went: "saved"; "changed" (another program saved
-// since the read: nothing was written over it); "kept" (the same, and a
-// version caught between two other saves was kept beside the file);
+// done(state, made) says how it went, `made` the identity of the file a save
+// made ("<device>:<inode>", so the read back can tell it from a copy):
+// "saved"; "late" (saved, and a save that landed in the version an earlier
+// one kept was kept for good beside the file, as a .late- file); "changed" (the file read holds
+// other bytes now: another program saved in place; nothing was written over
+// it); "moved" (the name doesn't lead to the file read any more: re-pointed,
+// replaced, removed, or made where none was; nothing written, and the save
+// was meant for another file, so never retried, #18670); "kept" (either,
+// and a version caught between two other saves was kept beside the file);
 // "noswap" (this disk can't swap files: nothing written); "failed" (a
 // read-only folder, a full disk: nothing written); "slow" (past the
 // deadline, or it never started: not known).
@@ -23,7 +29,7 @@ Item {
   property string path: ""
   property int cap: 262144
   property string script: ""
-  signal done(string state)
+  signal done(string state, string made)
 
   property bool waiting: false
   property string text: ""
@@ -35,7 +41,8 @@ Item {
     writer.waiting = true
     writer.text = text
     proc.stdinEnabled = true
-    proc.command = ["timeout", "-k", "1", "5", writer.script, writer.path, String(digest), String(Settings.byteLength(text)), String(writer.cap)]
+    proc.out = ""
+    proc.command = ["timeout", "-k", "3", "5", writer.script, writer.path, String(digest), String(Settings.byteLength(text)), String(writer.cap)]
     proc.running = true
     backstop.restart()
     return true
@@ -55,6 +62,9 @@ Item {
 
   Process {
     id: proc
+    property string out: ""
+    // What it printed: a saved file's identity (a line), nothing else.
+    stdout: StdioCollector { onStreamFinished: proc.out = text.length <= 64 ? text : "" }
     // The whole text, then end of input.
     onStarted: {
       proc.write(writer.text)
@@ -75,7 +85,9 @@ Item {
   function stateOf(code, killed) {
     if (killed || code === 124 || code === 137 || code < 0) return "slow"
     if (code === 0) return "saved"
+    if (code === 11) return "late"
     if (code === 7) return "changed"
+    if (code === 10) return "moved"
     if (code === 9) return "kept"
     if (code === 8) return "noswap"
     return "failed"
@@ -85,6 +97,8 @@ Item {
     if (!writer.waiting) return
     writer.waiting = false
     writer.text = ""
-    writer.done(writer.stateOf(code, killed))
+    var state = writer.stateOf(code, killed)
+    var m = /^([0-9]+:[0-9]+)\n?$/.exec(proc.out)
+    writer.done(state, (state === "saved" || state === "late") && m ? m[1] : "")
   }
 }

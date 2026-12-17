@@ -115,8 +115,8 @@
   {
     "name": "safe-startup-full-defaults",
     "file": "src/Settings.js",
-    "find": "settings: readBefore ? current : safe(), extra: currentExtra || {}, error: r.problems",
-    "replace": "settings: readBefore ? current : defaults(), extra: currentExtra || {}, error: r.problems",
+    "find": "settings: readBefore ? current : safe(), extra: currentExtra || {}, present: [], error: r.problems",
+    "replace": "settings: readBefore ? current : defaults(), extra: currentExtra || {}, present: [], error: r.problems",
     "why": "a broken file at start-up runs on full defaults",
     "suites": [
       "settings"
@@ -135,8 +135,8 @@
   {
     "name": "save-over-broken-file",
     "file": "src/Service.qml",
-    "find": "    if (settingsError !== \"\") return false\n    var next = Settings.withChange(settings, key, value)",
-    "replace": "    var next = Settings.withChange(settings, key, value)",
+    "find": "    if (settingsError !== \"\" || !settingsRead) return false   // (not read yet: nothing shown to change)\n    var next = Settings.withChange(settings, key, value)",
+    "replace": "    if (!settingsRead) return false\n    var next = Settings.withChange(settings, key, value)",
     "why": "a click saves over a settings file that couldn't be read",
     "suites": [
       "widget"
@@ -257,7 +257,7 @@
   {
     "name": "r9-stale-snapshot",
     "file": "src/HerdrSession.qml",
-    "find": "    if (snapProc.running) {\n      snapAgain = true\n",
+    "find": "    if (snapOut) {\n      snapAgain = true\n",
     "replace": "    if (false) {\n      snapAgain = true\n",
     "why": "a status change during a snapshot is undone by it",
     "suites": [
@@ -874,8 +874,8 @@
   {
     "name": "m14-not-ok-trusted",
     "file": "src/Windows.qml",
-    "find": "        if (!d || d.ok !== true) return             // failed: the kept answer stands",
-    "replace": "        if (!d) return",
+    "find": "    if (!d || d.ok !== true) return                 // failed: the kept answer stands",
+    "replace": "    if (!d) return",
     "why": "a not-ok lookup empties the kept windows",
     "suites": [
       "widget"
@@ -884,8 +884,8 @@
   {
     "name": "m13-where-again-lost",
     "file": "src/Windows.qml",
-    "find": "    if (proc.running) { again = true; return }",
-    "replace": "    if (proc.running) return",
+    "find": "    if (proc.running || ending) { again = true; return }",
+    "replace": "    if (proc.running || ending) return",
     "why": "a finish during another lookup waits the full time limit",
     "suites": [
       "widget"
@@ -1024,7 +1024,7 @@
   {
     "name": "m23-tab-during-snapshot",
     "file": "src/HerdrSession.qml",
-    "find": "    if (snapProc.running) snapAgain = true          // a snapshot out read Herdr before this change\n",
+    "find": "    if (snapOut) snapAgain = true                   // a snapshot out read Herdr before this change\n",
     "replace": "",
     "why": "a tab switch during a snapshot is undone by it",
     "suites": [
@@ -1137,8 +1137,8 @@
     "suites": [
       "herdr"
     ],
-    "find": "    statusDuringSnap = ({})\n    snapProc.running = true",
-    "replace": "    snapProc.running = true",
+    "find": "    statusDuringSnap = ({})\n    snapOut = true\n    snapProc.running = true",
+    "replace": "    snapOut = true\n    snapProc.running = true",
     "why": "a failed snapshot's kept statuses are laid over a later one (W2)"
   },
   {
@@ -1348,8 +1348,8 @@
     "suites": [
       "static"
     ],
-    "find": "  Process { id: toastProc; onExited: Qt.callLater(root.nextToast) }",
-    "replace": "  Process { id: toastProc; onExited: Qt.callLater(root.nextToast); Component.onCompleted: Quickshell.execDetached([\"true\"]) }",
+    "find": "  Run { id: toastProc; onExited: Qt.callLater(root.nextToast); onNeverStarted: Qt.callLater(root.nextToast) }",
+    "replace": "  Run { id: toastProc; onExited: Qt.callLater(root.nextToast); onNeverStarted: Qt.callLater(root.nextToast); Component.onCompleted: Quickshell.execDetached([\"true\"]) }",
     "why": "a helper run detached again (X5, #17219)"
   },
   {
@@ -1468,7 +1468,7 @@
     "suites": [
       "model"
     ],
-    "find": "  return d && typeof d === \"object\" && Array.isArray(d.sessions) ? d.sessions : null",
+    "find": "  return d && typeof d === \"object\" && Array.isArray(d.sessions) ? d.sessions.slice(0, MAX_HERDR_SESSIONS) : null",
     "replace": "  return (d && d.sessions) || []",
     "why": "an error reply from Herdr reads as no sessions: every Herdr agent dropped"
   },
@@ -1650,8 +1650,8 @@
     "suites": [
       "write"
     ],
-    "find": " && [ \"$(digest \"$tmp\")\" = \"$wantsum\" ] \\",
-    "replace": " \\",
+    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_displaced; fi\n",
+    "replace": "  if true; then keep_displaced; fi\n",
     "why": "the file displaced by the swap isn't checked against what the save read"
   },
   {
@@ -1660,8 +1660,8 @@
     "suites": [
       "write"
     ],
-    "find": "  if ln -T -- \"$tmp\" \"$target\" 2>/dev/null; then exit 0; fi",
-    "replace": "  if mv -T -- \"$tmp\" \"$target\" 2>/dev/null; then exit 0; fi",
+    "find": "  if ln -T -- \"$tmp\" \"$target\" 2>/dev/null; then echo \"$made\"; exit 0; fi",
+    "replace": "  if mv -T -- \"$tmp\" \"$target\" 2>/dev/null; then echo \"$made\"; exit 0; fi",
     "why": "a file that was missing when read is written over once it exists (#18462, #18251)"
   },
   {
@@ -1680,7 +1680,7 @@
     "suites": [
       "write"
     ],
-    "find": "if [ \"$want\" != - ] && [ \"$(identity \"$target\")\" != \"$wantid\" ]; then exit 7; fi\n",
+    "find": "  [ \"$(identity \"$target\")\" = \"$wantid\" ] || exit 10\n",
     "replace": "",
     "why": "a link re-pointed to an identical file is swapped into (and back): the wrong file touched (#18670)"
   },
@@ -1704,5 +1704,546 @@
     "find": "hashlib.sha256(data).hexdigest() + \"@\" + ident",
     "replace": "hashlib.sha256(data).hexdigest()",
     "why": "the read's digest doesn't say which file it read: a save can't tell a re-pointed link from the file"
+  },
+  {
+    "name": "write-moved-pre-as-changed",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  [ \"$(identity \"$target\")\" = \"$wantid\" ] || exit 10\n",
+    "replace": "  [ \"$(identity \"$target\")\" = \"$wantid\" ] || exit 7\n",
+    "why": "a link re-pointed to another file is said as an edit of the same file: the shell retries it onto the new file (#18670, 1.0.4)"
+  },
+  {
+    "name": "write-moved-gone-as-changed",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  target=$(readlink -e -- \"$file\") || exit 10\n",
+    "replace": "  target=$(readlink -e -- \"$file\") || exit 7\n",
+    "why": "a removed file, or a link leading nowhere, said as an edit: the shell retries and makes a new file with the click"
+  },
+  {
+    "name": "write-moved-there-now-as-changed",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  if [ -e \"$file\" ] || [ -L \"$file\" ]; then exit 10; fi\n",
+    "replace": "  if [ -e \"$file\" ] || [ -L \"$file\" ]; then exit 7; fi\n",
+    "why": "a file made where none was read said as an edit: the shell puts the click into a file the user never saw"
+  },
+  {
+    "name": "write-moved-made-meanwhile-as-changed",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  [ -e \"$target\" ] || [ -L \"$target\" ] && exit 10\n",
+    "replace": "  [ -e \"$target\" ] || [ -L \"$target\" ] && exit 7\n",
+    "why": "a file made by another program just before this one is made, said as an edit: retried into it"
+  },
+  {
+    "name": "write-moved-post-as-changed",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  why=10\n",
+    "replace": "  why=7\n",
+    "why": "after the swap, another file (or the name leading elsewhere) said as an edit: retried onto the new file"
+  },
+  {
+    "name": "write-changed-post-as-moved",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  why=7\n",
+    "replace": "  why=10\n",
+    "why": "an in-place edit by another program just before the swap said as another file: the click is dropped where it should go on top"
+  },
+  {
+    "name": "write-name-check-dropped",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": " && [ \"$(readlink -e -- \"$file\")\" = \"$target\" ]; then\n",
+    "replace": "; then\n",
+    "why": "a link re-pointed during the save: the save goes into the file the name no longer leads to"
+  },
+  {
+    "name": "write-folder-link-unresolved",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  target=$(readlink -e -- \"$file\") || exit 10\n",
+    "replace": "  target=$file; [ -L \"$file\" ] && { target=$(readlink -e -- \"$file\") || exit 10; }; [ -e \"$target\" ] || exit 10\n",
+    "why": "only the file's own link resolved (1.0.3): a folder link re-pointed during the save gives a wrong 'can't swap' and leaves a temporary file behind"
+  },
+  {
+    "name": "capped-moved-unmapped",
+    "file": "src/CappedWrite.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (code === 10) return \"moved\"\n",
+    "replace": "",
+    "why": "the writer's 'another file' answer read as a failed write: the save doesn't say why"
+  },
+  {
+    "name": "capped-moved-as-changed",
+    "file": "src/CappedWrite.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (code === 10) return \"moved\"\n",
+    "replace": "    if (code === 10) return \"changed\"\n",
+    "why": "the writer's 'another file' answer retried as an edit: the click replayed onto the new file (#18670 on 1.0.3)"
+  },
+  {
+    "name": "svc-moved-retried",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (state === \"changed\" && !changeRetried) {\n",
+    "replace": "    if ((state === \"changed\" || state === \"moved\") && !changeRetried) {\n",
+    "why": "a 'moved' answer retried: the click replayed onto the new file (#18670 on 1.0.3)"
+  },
+  {
+    "name": "svc-kept-retried",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (state === \"changed\" && !changeRetried) {\n",
+    "replace": "    if ((state === \"changed\" || state === \"kept\") && !changeRetried) {\n",
+    "why": "a save that met two others retried on its own (it may have met another file)"
+  },
+  {
+    "name": "svc-read-bind-dropped",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      if (file === \"\" || file !== diskFile) {\n",
+    "replace": "      if (false) {\n",
+    "why": "the save's own read of another file (re-pointed, replaced, made, removed) gets the clicks made on the file shown"
+  },
+  {
+    "name": "svc-verify-file-not-kept",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        diskFile = file                             // the swap put a new file there: this save's\n",
+    "replace": "",
+    "why": "after a save the file shown is still the one swapped out: the next save is dropped as another file"
+  },
+  {
+    "name": "svc-shown-file-not-kept",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    applySettingsText(text, false)\n    diskFile = file\n",
+    "replace": "    applySettingsText(text, false)\n",
+    "why": "the file shown not updated by a read: saves bound to an old file"
+  },
+  {
+    "name": "svc-verify-queue-kept",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      saveStage = \"\"\n      saveQueue = []\n      saveError = \"the save couldn't be confirmed\"\n",
+    "replace": "      saveStage = \"\"\n      saveError = \"the save couldn't be confirmed\"\n",
+    "why": "clicks made while an unconfirmed save was out stay queued, unseen, and the next click writes them"
+  },
+  {
+    "name": "write-displaced-deleted",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "widget"
+    ],
+    "find": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then keep_displaced; fi\n",
+    "replace": "  if [ \"$(digest \"$tmp\")\" = \"$wantsum\" ]; then rm -f -- \"$tmp\"; echo \"$made\"; exit 0; fi\n",
+    "why": "the version a save replaced is deleted: a program still writing into it loses that write (Tracery's #18687 Medium, the same here)"
+  },
+  {
+    "name": "write-late-unsaid",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "widget"
+    ],
+    "find": "  [ \"$late\" = 0 ] || exit 11\n",
+    "replace": "  true\n",
+    "why": "a save that landed in a kept version is kept but never said"
+  },
+  {
+    "name": "write-late-deleted",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "widget"
+    ],
+    "find": "    elif mv -n -T -- \"$o\" \"$target.late-$(date +%Y%m%d-%H%M%S)-${s##*-}\" 2>/dev/null && [ ! -e \"$o\" ]; then late=1\n",
+    "replace": "    else rm -f -- \"$o\"\n",
+    "why": "a kept version that a late save changed is deleted"
+  },
+  {
+    "name": "write-kept-unchecked",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "widget"
+    ],
+    "find": "    if [ \"$(digest \"$o\" | cut -c1-16)\" = \"${BASH_REMATCH[1]}\" ]; then rm -f -- \"$o\"\n",
+    "replace": "    if true; then rm -f -- \"$o\"\n",
+    "why": "an earlier kept version removed without checking it still holds what it held"
+  },
+  {
+    "name": "write-mode-not-kept",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "if [ \"$wantsum\" != - ]; then chmod --reference=\"$target\" -- \"$tmp\" || exit 6; fi\n",
+    "replace": "",
+    "why": "a save changes the file's mode to 0600"
+  },
+  {
+    "name": "write-made-unsaid",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write",
+      "widget"
+    ],
+    "find": "  mv -n -T -- \"$tmp\" \"$dir/.$base.kept-${wantsum:0:16}-${tmp##*.}\" 2>/dev/null\n  echo \"$made\"\n",
+    "replace": "  mv -n -T -- \"$tmp\" \"$dir/.$base.kept-${wantsum:0:16}-${tmp##*.}\" 2>/dev/null\n",
+    "why": "a save doesn't say which file it made: the read back can't tell it from a copy"
+  },
+  {
+    "name": "write-missing-folder-unchecked",
+    "file": "bin/overherd-write",
+    "suites": [
+      "write"
+    ],
+    "find": "  [ -z \"$wantid\" ] || [ \"$(identity \"$dir\")\" = \"$wantid\" ] || exit 10\n",
+    "replace": "",
+    "why": "read missing, its folder link re-pointed since: the file made in the other folder"
+  },
+  {
+    "name": "read-missing-no-folder",
+    "file": "bin/overherd-read",
+    "suites": [
+      "read",
+      "write"
+    ],
+    "find": "        elif code == 3 and want_digest:\n",
+    "replace": "        elif False:\n",
+    "why": "a missing file's read doesn't say which folder it was missing from"
+  },
+  {
+    "name": "capped-late-unmapped",
+    "file": "src/CappedWrite.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    if (code === 11) return \"late\"\n",
+    "replace": "",
+    "why": "a save that kept a late write read as a failed write"
+  },
+  {
+    "name": "capped-made-dropped",
+    "file": "src/CappedWrite.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    writer.done(state, (state === \"saved\" || state === \"late\") && m ? m[1] : \"\")\n",
+    "replace": "    writer.done(state, \"\")\n",
+    "why": "the file a save made not passed on: every read back is taken for a copy"
+  },
+  {
+    "name": "svc-verify-copy-adopted",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      if (text === writing && file === writtenFile) {   // on disk as written, in the file it made: saved\n",
+    "replace": "      if (text === writing) {   // on disk as written, in the file it made: saved\n",
+    "why": "a read back from a copy of the file the save made is taken as the save: clicks queued meanwhile go into the copy"
+  },
+  {
+    "name": "svc-verify-copy-queue-kept",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        saveStage = \"\"\n        saveQueue = []\n        showRead(text, file)\n        saveError = movedError\n",
+    "replace": "        saveStage = \"\"\n        showRead(text, file)\n        saveError = movedError\n",
+    "why": "after a read back from a copy, the queued click is written later, with the next one"
+  },
+  {
+    "name": "svc-retry-not-reset",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    changeRetried = false                          // the next save gets its own one retry\n",
+    "replace": "",
+    "why": "a retry that ended early uses up the next save's one retry"
+  },
+  {
+    "name": "svc-unread-full-defaults",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "  property var settings: Settings.safe()\n",
+    "replace": "  property var settings: Settings.defaults()\n",
+    "why": "before the file is read (or when its read fails), transcripts are read and notifications sent whatever it says"
+  },
+  {
+    "name": "svc-startup-no-retry",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      if (startupRetries < 3) { startupRetries++; settingsProblem.stop(); settingsRetry.restart() }\n",
+    "replace": "",
+    "why": "a first settings read that fails is never tried again: the safe defaults until the file changes"
+  },
+  {
+    "name": "svc-startup-said-at-once",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "startupRetries++; settingsProblem.stop(); settingsRetry.restart()",
+    "replace": "startupRetries++; settingsRetry.restart()",
+    "why": "a slow first read is notified as a problem with the file"
+  },
+  {
+    "name": "settings-missing-folder-dropped",
+    "file": "src/Settings.js",
+    "suites": [
+      "settings",
+      "widget"
+    ],
+    "find": "  if (code === 3) return /^-@[0-9]+:[0-9]+$/.test(String(digest)) ? String(digest) : \"-\"\n",
+    "replace": "  if (code === 3) return \"-\"\n",
+    "why": "a missing file's folder not kept: a save made in another folder"
+  },
+  {
+    "name": "br-missing-digest-dropped",
+    "file": "src/BoundedRead.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "digest: c === 0 || c === 3 ? parts[3 * i + 1] : \"\"",
+    "replace": "digest: c === 0 ? parts[3 * i + 1] : \"\"",
+    "why": "a missing file's folder never reaches the save"
+  },
+  {
+    "name": "settings-present-dropped",
+    "file": "src/Settings.js",
+    "suites": [
+      "settings",
+      "widget"
+    ],
+    "find": " || (present || []).indexOf(k) >= 0) o[k] = settings[k]",
+    "replace": ") o[k] = settings[k]",
+    "why": "a save drops what the file set explicitly at its default (a later default would overrule the user)"
+  },
+  {
+    "name": "settings-wellformed-dropped",
+    "file": "src/Settings.js",
+    "suites": [
+      "widget"
+    ],
+    "find": "  return wellFormed(JSON.stringify(o, null, 2)) + \"\\n\"\n",
+    "replace": "  return JSON.stringify(o, null, 2) + \"\\n\"\n",
+    "why": "a lone surrogate written raw by QV4: the bytes counted aren't the bytes written, every save fails"
+  },
+  {
+    "name": "br-busy-not-set",
+    "file": "src/BoundedRead.qml",
+    "suites": [
+      "runs",
+      "claude"
+    ],
+    "find": "    busy = true\n    proc.running = true\n",
+    "replace": "    proc.running = true\n",
+    "why": "a read asked for while one is out starts at once and takes its answer's place"
+  },
+  {
+    "name": "tr-running-not-set",
+    "file": "src/TailRead.qml",
+    "suites": [
+      "runs"
+    ],
+    "find": "    tr.running = true\n    proc.running = true\n",
+    "replace": "    proc.running = true\n",
+    "why": "a tail asked for while one is out starts at once: the first comes back empty"
+  },
+  {
+    "name": "run-neverstarted-unsaid",
+    "file": "src/Run.qml",
+    "suites": [
+      "runs"
+    ],
+    "find": "      if (!b) run.neverStarted()\n",
+    "replace": "",
+    "why": "a program that can't start: callers wait for an exit that never comes"
+  },
+  {
+    "name": "run-started-unseen",
+    "file": "src/Run.qml",
+    "suites": [
+      "runs"
+    ],
+    "find": "    function onStarted() { run.began = true }\n",
+    "replace": "    function onStarted() { }\n",
+    "why": "every run said never to have started"
+  },
+  {
+    "name": "br-neverstarted-dropped",
+    "file": "src/BoundedRead.qml",
+    "suites": [
+      "runs",
+      "static"
+    ],
+    "find": "    onNeverStarted: Qt.callLater(function() { var paths = br.out; br.busy = false; br.failed(paths); br.next() })\n",
+    "replace": "",
+    "why": "a read whose run can't start never answers: a settings save waits for ever"
+  },
+  {
+    "name": "snap-neverstarted-dropped",
+    "file": "src/HerdrSession.qml",
+    "suites": [
+      "static"
+    ],
+    "find": "    onNeverStarted: Qt.callLater(function() { root.snapOut = false; root.snapFailed() })   // no exit will come: a failed snapshot (retried)\n",
+    "replace": "",
+    "why": "a snapshot that can't start is never retried"
+  },
+  {
+    "name": "where-neverstarted-dropped",
+    "file": "src/Windows.qml",
+    "suites": [
+      "static"
+    ],
+    "find": "    onNeverStarted: ended(-1)                     // no exit will come: a failed lookup\n",
+    "replace": "",
+    "why": "a window lookup that can't start never ends: decisions wait for the time limit"
+  },
+  {
+    "name": "snap-failed-output-used",
+    "file": "src/HerdrSession.qml",
+    "suites": [
+      "herdr"
+    ],
+    "find": "        var ok = code === 0 && root.takeSnapshot(snapProc.text)\n",
+    "replace": "        var ok = root.takeSnapshot(snapProc.text)\n",
+    "why": "a snapshot whose run failed after printing is used (#18065)"
+  },
+  {
+    "name": "where-failed-output-used",
+    "file": "src/Windows.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "        if (code === 0) root.take(proc.text)\n",
+    "replace": "        root.take(proc.text)\n",
+    "why": "a window lookup whose run failed after answering is used"
+  },
+  {
+    "name": "jump-herdr-hypr-fail-launches",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "        cls = clients()\n        if cls is None:               # not known, which isn't \"no window\": a launch would open a second one\n            return out(ok=False, action=\"none\", error=\"hyprctl failed\", agentFocused=focused)\n",
+    "replace": "        cls = clients() or []\n",
+    "why": "hyprctl failing during a Herdr jump opens a second Herdr window"
+  },
+  {
+    "name": "jump-pid-hypr-fail-unsaid",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump"
+    ],
+    "find": "    cls = clients()\n    if cls is None:\n        return out(ok=False, action=\"none\", error=\"hyprctl failed\")\n    ws = windows_of(int(pid_text), cls)\n",
+    "replace": "    ws = windows_of(int(pid_text), clients() or [])\n",
+    "why": "hyprctl failing said as 'no window'"
+  },
+  {
+    "name": "jump-no-launch-ignored",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "jump",
+      "widget"
+    ],
+    "find": "    if os.environ.get(\"OVERHERD_NO_LAUNCH\") == \"1\":",
+    "replace": "    if False:",
+    "why": "a second jump moments after one launched Herdr launches another window"
+  },
+  {
+    "name": "svc-double-launch",
+    "file": "src/Service.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "      if (last !== undefined && now - last >= 0 && now - last < 3000) {\n",
+    "replace": "      if (false) {\n",
+    "why": "a double click on a Herdr agent with no window open launches Herdr twice"
+  },
+  {
+    "name": "claude-requests-kept-off",
+    "file": "src/ClaudeSessions.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    requests = ({})                           // switched off: what was read goes too (rows, toasts)\n",
+    "replace": "",
+    "why": "requests already read stay on rows and toasts with showing them switched off"
+  },
+  {
+    "name": "claude-request-read-kept-off",
+    "file": "src/ClaudeSessions.qml",
+    "suites": [
+      "widget"
+    ],
+    "find": "    requestRead = ({})                        // ...and switched on again, it's read again\n",
+    "replace": "",
+    "why": "switched back on, a waiting agent's request isn't read again"
+  },
+  {
+    "name": "herdr-sessions-uncapped",
+    "file": "src/Model.js",
+    "suites": [
+      "model"
+    ],
+    "find": "d.sessions.slice(0, MAX_HERDR_SESSIONS)",
+    "replace": "d.sessions",
+    "why": "every Herdr session in a list of any length followed"
+  },
+  {
+    "name": "jump-proc-read-whole",
+    "file": "bin/overherd-jump",
+    "suites": [
+      "static"
+    ],
+    "find": "            return f.read(cap)\n",
+    "replace": "            return f.read()\n",
+    "why": "a /proc file read whole (#18541)"
   }
 ]

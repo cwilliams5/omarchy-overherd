@@ -599,6 +599,9 @@ t("Herdr's session list: only a list of sessions is one", () => {
   assert.deepEqual(plain(M.herdrSessionList('{"sessions": []}')), []);
   assert.equal(M.herdrSessionList('{"sessions": [{"name": "a"}]}').length, 1);
   assert.equal(M.herdrSessionList('{"error": "server unavailable"}'), null, 'an error object is no "no sessions"');
+  const many = JSON.stringify({ sessions: Array.from({ length: 500 }, (_, i) => ({ name: 's' + i })) });
+  assert.equal(M.herdrSessionList(many).length, 64, 'at most 64 sessions followed, however long the list');
+  assert.equal(M.herdrSessionList(many)[0].name, 's0');
   assert.equal(M.herdrSessionList('{"sessions": "x"}'), null);
   assert.equal(M.herdrSessionList('[]'), null);
   assert.equal(M.herdrSessionList('{oops'), null);

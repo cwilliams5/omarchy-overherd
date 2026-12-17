@@ -29,5 +29,19 @@ BAD=$(awk 'FNR == 1 { file = FILENAME } /FileView \{/ { open = 1; start = FNR; t
            if (text !~ /preload: false/ && text !~ /\/proc\//) print file ":" start
            open = 0 } }' src/*.qml | head -3)
 [ -z "$BAD" ] && pass "every FileView only watches (or reads /proc/<pid>/stat)" || fail "a FileView that loads a file: $BAD"
+# A program that can't start sends no exit (src/Run.qml): every process a
+# caller waits on is a Run that says what to do then.
+BAD=$(awk 'FNR == 1 { file = FILENAME } /(^|[^A-Za-z])Run \{/ { open = 1; start = FNR; text = ""; depth = 0 }
+  open { text = text $0 "\n"; n = gsub(/\{/, "{"); m = gsub(/\}/, "}"); depth += n - m
+         if (depth <= 0 && FNR > start || (depth <= 0 && n > 0 && m > 0)) {
+           if (text !~ /onNeverStarted/) print file ":" start
+           open = 0 } }' src/*.qml | head -3)
+[ -z "$BAD" ] && pass "every Run says what a run that never started does" || fail "a Run without onNeverStarted: $BAD"
+HITS=$(grep -n -E '^\s*(property Process [a-z]+: )?Process \{' src/BoundedRead.qml src/TailRead.qml src/HerdrSession.qml src/Windows.qml | head -3)
+[ -z "$HITS" ] && pass "...and the readers, the snapshot and the window lookup are Runs" || fail "a waited-on Process that isn't a Run: $HITS"
+# The helpers never read a file whole, /proc's included (#18541, #18515):
+# every read has a size.
+HITS=$(grep -n -E '\.read\(\)|\.readlines\(\)|read_text\(|read_bytes\(' bin/overherd-jump bin/overherd-read | head -3)
+[ -z "$HITS" ] && pass "the helpers read files only up to a size" || fail "a whole-file read in a helper: $HITS"
 echo "static: $FAILS failed"
 exit $FAILS

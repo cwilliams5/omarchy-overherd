@@ -8,7 +8,7 @@
 // This code's version, compiled in: after `omarchy plugin update` the shell
 // keeps running the old QML until it restarts, while manifest.json on disk
 // is already the new one (the service compares them). A release bumps both.
-var VERSION = "1.0.3"
+var VERSION = "1.0.4"
 var MAX_TEXT = 200          // longest title / request / label shown
 var MAX_AGENTS = 200        // agents kept from one snapshot
 
@@ -973,10 +973,13 @@ function builtinAgentsExcept(text) {
 
 // `herdr session list --json`'s sessions, or null when the reply isn't a
 // list of them (an error object parses too: it isn't "no sessions").
+// At most this many Herdr sessions are followed (each is two sockets and a
+// snapshot run): the rest of a longer list is left out, never the list.
+var MAX_HERDR_SESSIONS = 64
 function herdrSessionList(text) {
   var d
   try { d = JSON.parse(text) } catch (e) { return null }
-  return d && typeof d === "object" && Array.isArray(d.sessions) ? d.sessions : null
+  return d && typeof d === "object" && Array.isArray(d.sessions) ? d.sessions.slice(0, MAX_HERDR_SESSIONS) : null
 }
 
 // One Omarchy usage record -> compact bars. `percent` in a record is a

@@ -88,11 +88,17 @@ check "single-instance terminal, no label: the most recently used window" "r.get
 ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta
 check "named session without a client: launch one for that session" \
   "r.get('action')=='launched' and 'herdr agent focus w3:p1 SOCK=$WORK' in c and any(x=='omarchy-launch-tui herdr --session work' for x in c)"
+ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta OVERHERD_NO_LAUNCH=1
+check "...asked again moments later (OVERHERD_NO_LAUNCH): the agent focused, nothing launched (its window is on its way)" \
+  "r.get('ok') is True and r.get('action')=='starting' and 'herdr agent focus w3:p1 SOCK=$WORK' in c and not any(x.startswith('omarchy-launch') for x in c)"
 
 term_with_client "work"; TW=$TERM_PID
 echo "[{\"address\":\"0xc1\",\"pid\":$TW,\"title\":\"x: beta\",\"focusHistoryID\":2},{\"address\":\"0xa1\",\"pid\":$T1,\"title\":\"Herdr: alpha\",\"focusHistoryID\":5}]" > "$FIX"
 ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta
 check "named session with a client: that session's window, not the default's" "r.get('window')=='0xc1'"
+ARGS=(herdr w3:p1); go OVERHERD_SOCKET="$WORK" OVERHERD_LABEL=beta OVH_HYPR_FAIL=1
+check "hyprctl failing during a Herdr jump: not-ok, and no second Herdr window opened (a failed lookup isn't 'no window')" \
+  "r.get('ok') is False and r.get('error')=='hyprctl failed' and not any(x.startswith('omarchy-launch') for x in c)"
 
 pkill -P "$T1"; kill "$T1"; wait "$T1" 2>/dev/null
 ARGS=(herdr w1:p1); go OVERHERD_SOCKET="$SOCK" MALLOC_CONF=background_thread:true
@@ -117,6 +123,8 @@ check "Claude outside Herdr: its terminal's window; a malformed address is ignor
   "r.get('window')=='0xb1' and not any('rm -rf' in x for x in c)"
 ARGS=(pid "1; reboot"); go
 check "a bad pid is refused" "r.get('ok') is False and c==[]"
+ARGS=(pid "$S2"); go OVH_HYPR_FAIL=1
+check "hyprctl failing: said as that, not as 'no window'" "r.get('ok') is False and r.get('error')=='hyprctl failed'"
 
 ARGS=(pid "$S2"); go OVH_OLD_HYPR=1
 check "an older Hyprland: falls back to focuswindow" "r.get('ok') is True and any(x=='hyprctl dispatch focuswindow address:0xb1' for x in c)"
@@ -140,6 +148,8 @@ ARGS=(window '0xb2; rm -rf x'); go
 check "a malformed window address is refused and nothing runs" "r.get('ok') is False and c==[]"
 ARGS=(window 0xdead); go
 check "a window that isn't there: nothing focused" "r.get('ok') is False and not any('dispatch' in x for x in c)"
+ARGS=(window 0xc8); go OVH_HYPR_FAIL=1
+check "...hyprctl failing: said as that, not as 'no window'" "r.get('ok') is False and r.get('error')=='hyprctl failed' and not any('dispatch' in x for x in c)"
 
 # where (read-only): Herdr clients' windows by session, an agent's windows.
 term_with_client ""; T1=$TERM_PID          # (the first default client was stopped above)

@@ -53,10 +53,11 @@ function copy(o) { return JSON.parse(JSON.stringify(o)) }
 function defaults() { return copy(DEFAULTS) }
 function safe() { return copy(SAFE) }
 
-// text -> { settings, extra (unknown keys, kept), problems }. An absent file
-// (text === null) is the defaults with no problem.
+// text -> { settings, extra (unknown keys, kept), present (the known keys
+// the file sets), problems }. An absent file (text === null) is the
+// defaults with no problem.
 function parse(text) {
-  var out = { settings: defaults(), extra: {}, problems: [] }
+  var out = { settings: defaults(), extra: {}, present: [], problems: [] }
   if (text === null || text === undefined) return out
   if (String(text).trim() === "") { out.problems.push("the file is empty"); return out }
   var data
@@ -72,7 +73,7 @@ function parse(text) {
     // Agent ids go to Omarchy's updater as arguments: never one that starts
     // like an option.
     else if (k === "usageAgents") ok = Array.isArray(v) && v.length <= 50 && v.every(function(s) { return typeof s === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(s) })
-    if (ok) out.settings[k] = copy(v)
+    if (ok) { out.settings[k] = copy(v); out.present.push(k) }
     else out.problems.push(k + ": not a valid value (using " + JSON.stringify(DEFAULTS[k]) + ")")
   }
   return out
@@ -81,12 +82,12 @@ function parse(text) {
 // The file's text read (null = no file) -> what the service runs on. A
 // broken file keeps what was last read well; at start-up (nothing read
 // well yet) it runs on the safe defaults, never on full ones.
-// Returns { settings, extra, error, read }.
+// Returns { settings, extra, present, error, read }.
 function apply(text, current, currentExtra, readBefore) {
   var r = parse(text)
   if (r.problems.length)
-    return { settings: readBefore ? current : safe(), extra: currentExtra || {}, error: r.problems.join("; "), read: !!readBefore }
-  return { settings: r.settings, extra: r.extra, error: "", read: true }
+    return { settings: readBefore ? current : safe(), extra: currentExtra || {}, present: [], error: r.problems.join("; "), read: !!readBefore }
+  return { settings: r.settings, extra: r.extra, present: r.present, error: "", read: true }
 }
 
 // A file that can't be read at all (over the size cap): the same as a
@@ -95,8 +96,12 @@ function problem(msg, current, currentExtra, readBefore) {
   return { settings: readBefore ? current : safe(), extra: currentExtra || {}, error: String(msg), read: !!readBefore }
 }
 
-// What a save writes: the settings that differ from the defaults, plus the
-// unknown keys as they were, in a stable order.
+// What a save writes: the settings that differ from the defaults, and those
+// the file already set (a value written out at its default stays written:
+// it's the user's choice, whatever a later default), plus the unknown keys
+// as they were, in a stable order. Well-formed UTF-16 throughout (QV4's
+// JSON.stringify leaves a lone surrogate raw, and Qt's UTF-8 drops it, so the
+// bytes written wouldn't be the bytes counted): a lone one written as \uXXXX.
 // The UTF-8 bytes a text takes on disk (the settings read is capped in
 // bytes; JavaScript counts UTF-16 units). A lone surrogate is written as
 // U+FFFD, three bytes.
@@ -113,13 +118,37 @@ function byteLength(s) {
   return n
 }
 
-function serialize(settings, extra) {
+function serialize(settings, extra, present) {
   var o = {}
   Object.keys(DEFAULTS).forEach(function(k) {
-    if (JSON.stringify(settings[k]) !== JSON.stringify(DEFAULTS[k])) o[k] = settings[k]
+    if (JSON.stringify(settings[k]) !== JSON.stringify(DEFAULTS[k]) || (present || []).indexOf(k) >= 0) o[k] = settings[k]
   })
   Object.keys(extra || {}).sort().forEach(function(k) { if (!Object.prototype.hasOwnProperty.call(o, k)) put(o, k, extra[k]) })
-  return JSON.stringify(o, null, 2) + "\n"
+  return wellFormed(JSON.stringify(o, null, 2)) + "\n"
+}
+
+// A lone surrogate (only inside a JSON string, where \uXXXX means the same)
+// as its escape; pairs as they are.
+function wellFormed(s) {
+  var out = "", i, c, d
+  for (i = 0; i < s.length; i++) {
+    c = s.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length && ((d = s.charCodeAt(i + 1)) & 0xfc00) === 0xdc00) { out += s.charAt(i) + s.charAt(i + 1); i++ }
+    else if (c >= 0xd800 && c <= 0xdfff) out += "\\u" + ("000" + c.toString(16)).slice(-4)
+    else out += s.charAt(i)
+  }
+  return out
+}
+
+// Which file a settings read came from: "<device>:<inode>" (from the
+// reader's digest, "<sha256>@<device>:<inode>"); for no file,
+// "-@<device>:<inode>", the folder it was missing from (the reader's), or
+// "-" with no folder; "" not known. A save goes only into the file the
+// settings shown came from (or, shown none, only into that folder).
+function fileOf(code, digest) {
+  if (code === 3) return /^-@[0-9]+:[0-9]+$/.test(String(digest)) ? String(digest) : "-"
+  var m = code === 0 ? /^[0-9a-f]{64}@([0-9]+:[0-9]+)$/.exec(String(digest)) : null
+  return m ? m[1] : ""
 }
 
 // Apply one change; refuse keys and values parse() wouldn't accept.

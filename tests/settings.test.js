@@ -104,5 +104,32 @@ t('byteLength counts UTF-8 bytes, as the read cap does', () => {
   for (const v of ['', 'abc', 'é', '€', '😀', 'a😀é€', '\ud800x', JSON.stringify({ x: '日本語 ✓' }, null, 2)])
     assert.equal(S.byteLength(v), Buffer.byteLength(v, 'utf8'), JSON.stringify(v));
 });
+t('fileOf: which file a read came from, the save bound to it (#18670)', () => {
+  const sha = 'a'.repeat(64);
+  assert.equal(S.fileOf(0, sha + '@56:20388456'), '56:20388456');
+  assert.equal(S.fileOf(3, ''), '-', 'no file, no folder known');
+  assert.equal(S.fileOf(3, '-@56:7'), '-@56:7', 'no file: the folder it was missing from');
+  assert.equal(S.fileOf(3, '-@56:7x'), '-', 'a folder identity that isn\'t one: no folder known');
+  for (const [code, digest] of [[0, sha], [0, ''], [0, sha + '@56'], [0, sha + '@56:1x'], [0, 'A'.repeat(64) + '@1:2'], [0, sha + '@1:2\n'], [4, sha + '@1:2'], [5, ''], [6, ''], [7, '']])
+    assert.equal(S.fileOf(code, digest), '', `code ${code}, ${JSON.stringify(digest)}: not known, so never the file shown`);
+});
+t('a key the file sets stays written, even at its default (the user chose it)', () => {
+  const r = plain(S.apply(JSON.stringify({ refreshUsage: 'never', notifyRequests: false, notifyDone: false }), S.defaults(), {}, true));
+  assert.deepEqual(r.present.sort(), ['notifyDone', 'notifyRequests', 'refreshUsage']);
+  const next = S.withChange(r.settings, 'notifyDone', true);
+  const out = JSON.parse(S.serialize(next, r.extra, r.present));
+  assert.deepEqual(out, { notifyDone: true, notifyRequests: false, refreshUsage: 'never' }, 'nothing the file set dropped, a click back to the default included');
+  assert.deepEqual(JSON.parse(S.serialize(S.defaults(), {}, [])), {}, 'a file that set nothing gets nothing');
+});
+t('wellFormed: a lone surrogate written as its escape, pairs kept (QV4 leaves them raw)', () => {
+  assert.equal(S.wellFormed('"a\ud800b"'), '"a\\ud800b"');
+  assert.equal(S.wellFormed('"\udc00"'), '"\\udc00"');
+  assert.equal(S.wellFormed('"😀"'), '"😀"', 'a pair as it is');
+  assert.equal(S.wellFormed('"x\ud83d"'), '"x\\ud83d"', 'a high surrogate at the end');
+  const t2 = S.wellFormed('{"k": "\ud800"}');
+  assert.equal(JSON.parse(t2).k, '\ud800', 'the escape parses back to the same text');
+  assert.equal(S.byteLength(t2), Buffer.byteLength(t2, 'utf8'), 'and counts as the bytes written');
+  assert.ok(!/[\ud800-\udfff]/.test(S.wellFormed('"𐀀\udc00"').replace(/𐀀/g, '')), 'no lone surrogate left');
+});
 
 console.log(`settings: ${n} groups passed`);

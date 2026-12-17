@@ -116,12 +116,17 @@ Item {
 
   function requestSnapshot() {
     if (!wanted) return
-    if (snapProc.running || snapRetry.running) { snapAgain = true; return }
+    if (snapOut || snapRetry.running) { snapAgain = true; return }
     // Status changes kept over the last run's result go with it: this run
     // reads Herdr after them (a failed run's would flip a later state back).
     statusDuringSnap = ({})
+    snapOut = true
     snapProc.running = true
   }
+  // A snapshot is out from its start until its result is handled (a tick
+  // after its exit): a status change in between is still laid over it. Set
+  // here, not bound to the Process's `running`, whose change arrives late.
+  property bool snapOut: false
 
   function snapFailed() { snapRetry.interval = snapBackoff.next(); snapRetry.restart() }
 
@@ -151,24 +156,27 @@ Item {
     return true
   }
 
-  Process {
+  Run {
     id: snapProc
     // Capped at 16 MB (a full snapshot is ~40 KB with 15 agents): past it the
     // pipe breaks and the run fails, rather than half a snapshot being read.
     // The deadline covers the whole pipeline, its reader too (#16241).
     command: ["timeout", "-k", "2", "5", "bash", "-c", "set -o pipefail; herdr api snapshot | head -c " + (root.maxSnapshot + 1)]
     environment: ({ HERDR_SOCKET_PATH: root.socketPath, HERDR_SESSION: null, HERDR_PANE_ID: null })
-    property bool ok: false
-    stdout: StdioCollector {
-      onStreamFinished: snapProc.ok = root.takeSnapshot(text)
-    }
-    onRunningChanged: if (running) ok = false
-    // The exit can be reported before the output has been read: judge a
-    // clean exit a tick later.
+    property string text: ""
+    stdout: StdioCollector { onStreamFinished: snapProc.text = text }
+    onRunningChanged: if (running) text = ""
+    onNeverStarted: Qt.callLater(function() { root.snapOut = false; root.snapFailed() })   // no exit will come: a failed snapshot (retried)
+    // Its output is used only once the run has exited cleanly: one that
+    // printed a whole reply and then failed (or ran out of time) is a
+    // failed snapshot. The exit can be reported before the output has been
+    // read: judged a tick later.
     onExited: function(code, status) {
-      if (code !== 0) { root.snapFailed(); return }
       Qt.callLater(function() {
-        if (!snapProc.ok) { root.snapFailed(); return }
+        var ok = code === 0 && root.takeSnapshot(snapProc.text)
+        snapProc.text = ""
+        root.snapOut = false
+        if (!ok) { root.snapFailed(); return }
         if (root.snapAgain) { root.snapAgain = false; root.requestSnapshot() }
       })
     }
@@ -202,7 +210,7 @@ Item {
 
   // Herdr now shows this tab: its agents are shown, every other one isn't.
   function setShownTab(tabId) {
-    if (snapProc.running) snapAgain = true          // a snapshot out read Herdr before this change
+    if (snapOut) snapAgain = true                   // a snapshot out read Herdr before this change
     var changed = false
     var list = agents.map(function(a) {
       var shown = a.tabId === tabId
@@ -222,7 +230,7 @@ Item {
   function applyStatus(ev) {
     // A snapshot already running read Herdr before this change: take another
     // once it lands, and until then keep this status over its result.
-    if (snapProc.running) {
+    if (snapOut) {
       snapAgain = true
       var d = {}
       for (var p in statusDuringSnap) d[p] = statusDuringSnap[p]

@@ -42,8 +42,8 @@ check "UTF-8 and trailing newlines kept" "r[8]==['0','{\"ü\":\"é\"}\n\n']"
 check "a link that leads nowhere: 4, not 'missing' (a save would replace the link)" "r[9]==['4','']"
 [ "$RC" = 0 ] && pass "...exit 0 when every file was answered" || fail "exit $RC"
 OVERHERD_FILES="$D/ok.json" "$ROOT/bin/overherd-read" 1000 1000 | python3 -I -c 'import sys; sys.exit(0 if sys.stdin.buffer.read().split(b"\0")[1] == b"" else 1)' && pass "no digest unless asked for (OVERHERD_DIGEST=1: the settings save's)" || fail "a digest nobody asked for"
-check "each read carries the SHA-256 of what it printed; nothing for the rest" \
-  "d[0]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$D/ok.json")' and d[1]=='' and d[5]==''"
+check "each read carries the SHA-256 of what it printed; a missing file the folder it was missing from; nothing for the rest" \
+  "d[0]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$D/ok.json")' and d[1]=='-@$(stat -L -c '%d:%i' "$D")' and d[2]=='' and d[5]==''"
 check "...with the identity of the file actually read (a link's target, not the link)" "d[6]=='$(printf '{"a":1}\n' | sha256sum | cut -c1-64)@$(stat -L -c '%d:%i' "$D/ok.json")'"
 run 9 100000 utf.json
 check "the cap counts bytes, not characters (13 bytes, 9 characters)" "r==[['5','']]"

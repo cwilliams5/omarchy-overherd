@@ -36,12 +36,18 @@ Item {
     if (readTranscripts) { recheck(); return }   // a session already waiting gets its request read now
     detailQueue = []
     requests = ({})
+    requestRead = ({})                        // switched on again, every wait's request is read again
     details = ({})
     titles = ({})
     detailsUpdated()
     sessionsUpdated()
   }
-  onReadRequestsChanged: if (readRequests) recheck()
+  onReadRequestsChanged: {
+    if (readRequests) { recheck(); return }
+    requests = ({})                           // switched off: what was read goes too (rows, toasts)
+    requestRead = ({})                        // ...and switched on again, it's read again
+    sessionsUpdated()
+  }
 
   // Session id -> the wait whose request was read ("<id>@<statusUpdatedAt>"),
   // kept here rather than per file so a rebuilt delegate doesn't read again.
@@ -93,7 +99,7 @@ Item {
   Timer { id: collectSoon; interval: 50; onTriggered: root.collect() }
 
   function setRequest(sid, text) {
-    if (!readTranscripts) return            // a read that finished after the switch went off
+    if (!readTranscripts || !readRequests) return   // a read that finished after a switch went off
     var r = {}
     for (var k in requests) r[k] = requests[k]
     if (text) r[sid] = text

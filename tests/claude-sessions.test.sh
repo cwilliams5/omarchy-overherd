@@ -10,7 +10,7 @@ source "$ROOT/tests/sealed.sh"            # read the real bus before anything ch
 D=$(mktemp -d -t ovh-cs.XXXXXX)
 CD=$D/claude; mkdir -p "$CD/sessions" "$CD/projects" "$D/cfg"
 SH=$D/home; mkdir -p "$SH/.config" "$SH/.local/state" "$SH/.local/share" "$SH/.cache"
-cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/BoundedRead.qml" "$ROOT/src/TailRead.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
+cp "$ROOT/src/ClaudeSessions.qml" "$ROOT/src/BoundedRead.qml" "$ROOT/src/TailRead.qml" "$ROOT/src/Run.qml" "$ROOT/src/Model.js" "$ROOT/tests/claude/shell.qml" "$D/cfg/"
 mkdir -p "$D/bin"; cp "$ROOT/bin/overherd-read" "$D/bin/"   # BoundedRead and TailRead find it at ../bin
 LOG=$D/qs.log
 FAILS=0

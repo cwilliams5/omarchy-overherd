@@ -121,9 +121,11 @@ printf '#!/bin/sh\nif [ "$1" = clients ] && [ -f "%s/nowins" ]; then echo "[]"; 
 # timeout: logged (it runs `overherd-jump where` and Herdr snapshots), then the real one.
 WHERES=$D/timeouts.txt; : > "$WHERES"
 # While $D/slowwhere exists, `where` answers 2.5 s late (a loaded machine).
+# While $D/liewhere exists, the next `where` answers in full and then fails
+# (exit 1): its answer must not be used.
 # While $D/failwhere exists, the next `where` fails the way the helper does
 # when hyprctl fails (and the flag goes).
-printf '#!/bin/sh\necho "timeout $*" >> "%s"\ncase "$*" in *" where"*) [ -f "%s/slowwhere" ] && sleep 2.5; if [ -f "%s/failwhere" ]; then rm -f "%s/failwhere"; echo "{\\"ok\\": false, \\"error\\": \\"hyprctl failed\\"}"; exit 1; fi ;; esac\nexec /usr/bin/timeout "$@"\n' "$WHERES" "$D" "$D" "$D" > "$D/bin/timeout"
+printf '#!/bin/sh\necho "timeout $*" >> "%s"\ncase "$*" in *" where"*) [ -f "%s/slowwhere" ] && sleep 2.5; if [ -f "%s/liewhere" ]; then rm -f "%s/liewhere"; /usr/bin/timeout "$@"; exit 1; fi; if [ -f "%s/failwhere" ]; then rm -f "%s/failwhere"; echo "{\\"ok\\": false, \\"error\\": \\"hyprctl failed\\"}"; exit 1; fi ;; esac\nexec /usr/bin/timeout "$@"\n' "$WHERES" "$D" "$D" "$D" "$D" "$D" > "$D/bin/timeout"
 # omarchy-shell: a toast's click asks the service to jump; this one sends it
 # to the test's own shell (the test runs a toast's click itself).
 printf '#!/bin/sh\necho "omarchy-shell $*" >> "%s"\n[ "$1" = -q ] && shift\nexec env QT_QPA_PLATFORM=offscreen qs ipc -p "%s" --any-display call -- "$@"\n' "$CALLS" "$D/cfg" > "$D/bin/omarchy-shell"
@@ -133,16 +135,50 @@ printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" >
 # The reader's tail reads, logged as "tail -c <bytes> -- <file>" (the file
 # comes in its environment, never its arguments), then the real one.
 mv "$D/repo/bin/overherd-read" "$D/repo/bin/overherd-read.real"
-printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\nexec python3 -I "%s" "$@"\n' "$TAILS" "$D/repo/bin/overherd-read.real" > "$D/repo/bin/overherd-read"
+# Reads of the settings file alone (the settings reader's), logged to $SREADS.
+SREADS=$D/settings-reads.txt; : > "$SREADS"
+# While $D/fail-settings-read exists, the next settings read fails (and the flag goes).
+printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && echo read >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && [ -e "%s/fail-settings-read" ] && { rm -f "%s/fail-settings-read"; exit 1; }\nexec python3 -I "%s" "$@"\n' "$TAILS" "$H/.config/omarchy/overherd.json" "$SREADS" "$H/.config/omarchy/overherd.json" "$D" "$D" "$D/repo/bin/overherd-read.real" > "$D/repo/bin/overherd-read"
 chmod +x "$D/repo/bin/overherd-read"
-# The settings writer, with a stand-in for another program saving between
-# Overherd's read and its write (once, while $D/edit-during-save exists).
+# The settings writer, with stand-ins for other programs acting between
+# Overherd's read and its write, each once, while its flag file exists:
+# edit-during-save (another program's save, in place), repoint-during-save
+# (the settings link re-pointed to the file the flag names), slow-save (a
+# second's wait first, so a click can queue behind it), edit-after-save
+# (the file edited once the write is done: the read-back won't match),
+# answer-once (the writer not run: the exit code in the flag file answered),
+# copy-after-save (the file replaced by an identical copy once the write is
+# done: the read back finds the bytes, in another file), break-during-save
+# (another program's in-place save that leaves the file broken).
+# Every run is logged to $WRITES.
+WRITES=$D/writes.txt; : > "$WRITES"
 mv "$D/repo/bin/overherd-write" "$D/repo/bin/overherd-write.real"
 cat > "$D/repo/bin/overherd-write" <<WRAP
 #!/bin/sh
+echo write >> "$WRITES"
+if [ -e "$D/answer-once" ]; then c=\$(cat "$D/answer-once"); rm -f "$D/answer-once"; cat > /dev/null; exit "\$c"; fi
+[ -e "$D/slow-save" ] && { rm -f "$D/slow-save"; sleep 1; }
 if [ -e "$D/edit-during-save" ]; then
   rm -f "$D/edit-during-save"
   python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["outside"]=True; open(p,"w").write(json.dumps(d))' "\$1"
+fi
+if [ -e "$D/break-during-save" ]; then
+  rm -f "$D/break-during-save"; printf '{broken' > "\$1"
+fi
+if [ -e "$D/copy-after-save" ]; then
+  rm -f "$D/copy-after-save"
+  "$D/repo/bin/overherd-write.real" "\$@"; c=\$?
+  cp -p "\$1" "\$1.copy" && mv -f "\$1.copy" "\$1"
+  exit \$c
+fi
+if [ -e "$D/repoint-during-save" ]; then
+  t=\$(cat "$D/repoint-during-save"); rm -f "$D/repoint-during-save"; ln -sfn "\$t" "\$1"
+fi
+if [ -e "$D/edit-after-save" ]; then
+  rm -f "$D/edit-after-save"
+  "$D/repo/bin/overherd-write.real" "\$@"; c=\$?
+  python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["outside2"]=True; open(p,"w").write(json.dumps(d))' "\$1"
+  exit \$c
 fi
 exec "$D/repo/bin/overherd-write.real" "\$@"
 WRAP
@@ -271,12 +307,17 @@ mkdir -p "$H/.config/herdr/sessions"    # Herdr used before (named sessions too:
 # Refresh usage on from the start (it's off by default), so the updater's
 # start-up delay has something to delay.
 echo '{"refreshUsage": "auto"}' > "$H/.config/omarchy/overherd.json"
+touch "$D/fail-settings-read"                  # the first settings read fails (a loaded machine at login)
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
 # Wait until the service is up and has asked Herdr once (no server yet).
 for ((i = 0; i < 100; i++)); do ipc io.github.cwilliams5.overherd.control state | grep -q '"herdrLive":false' && break; sleep 0.1; done
 sleep 1
 [ "$(grep -c '^omarchy-agent-usage-update' "$CALLS")" = 0 ] && pass "the usage updater's first run waits (a burst of plugin reloads starts one)" || fail "the usage updater ran at start"
+[ ! -e "$D/fail-settings-read" ] && pass "(the first settings read failed)" || fail "(the first settings read never ran: the checks below prove nothing)"
+[ "$(ipc test setting readTranscripts),$(ipc test setting notifyBlocked)" = false,false ] && pass "settings not read yet (the read failed): the safe defaults, no transcripts read, no notifications" || fail "before a good read: readTranscripts $(ipc test setting readTranscripts), notifyBlocked $(ipc test setting notifyBlocked)"
+eventually 10 "...read again shortly after: the file's settings" '[ "$(ipc test setting refreshUsage)" = "\"auto\"" ] && [ -z "$(ipc test settingsError)" ]'
+grep -q "settings not saved" "$NOTES" && fail "a first read that failed once was notified as a problem" || pass "...and not notified as a problem"
 
 # ---- a throwaway Herdr server, started after the shell (as at login, where
 # Omarchy starts the shell before `herdr server`): the service must find it
@@ -543,6 +584,16 @@ mv "$H/.local/state/omarchy/agents/usage/claude.json" "$D/claude-usage.json"
 eventually 5 "a usage record deleted: its bars go" '[ "$(ipc test usage)" = "[]" ]'
 mv "$D/claude-usage.json" "$H/.local/state/omarchy/agents/usage/claude.json"
 
+# "Show what a waiting agent asks" switched off: the requests already read
+# go too (rows, and toasts with "With what the agent asks"); on again, read
+# again.
+eventually 3 "(a waiting agent's request shows)" '[[ "$(ipc test rows)" == *"touch hello"* ]]'
+[ "$(ipc test toggle showRequests)" = saved ] || fail "toggle showRequests refused"
+eventually 3 "switching off showing requests drops those already read" '[[ "$(ipc test rows)" != *"touch hello"* ]]' \
+  || echo "  (rows: $(ipc test rows))"
+[ "$(ipc test toggle showRequests)" = saved ] || fail "toggle showRequests refused"
+eventually 5 "...and switched on again, it's read again" '[[ "$(ipc test rows)" == *"touch hello"* ]]'
+
 # Which row is the Herdr agent? (Rows reorder as states change: read them now.)
 ROWS=$(ipc test rows)
 IDX=$(python3 -I -c "import json,sys; r=json.loads(sys.argv[1]); print([i for i,x in enumerate(r) if 'touch hello' in x][0])" "$ROWS")
@@ -551,6 +602,14 @@ ipc test tapRow "$HIDX" >/dev/null
 eventually 5 "jumping to a Herdr agent with no client open launches Omarchy's Herdr" 'grep -qx "omarchy-launch-tui herdr" "$CALLS"'
 FOCUSED=$(E herdr api snapshot | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["result"]["snapshot"]["focused_pane_id"])')
 [ "$FOCUSED" = "$P1" ] && pass "...after focusing that agent in its Herdr session" || fail "Herdr focus is $FOCUSED, wanted $P1"
+# A double click there (the second before the new window has attached): one
+# Herdr window launched, not two; 3 s later, a jump launches again.
+sleep 3.2; : > "$CALLS"
+ipc test tapRow "$HIDX" >/dev/null; ipc test tapRow "$HIDX" >/dev/null
+sleep 2
+[ "$(grep -cx "omarchy-launch-tui herdr" "$CALLS")" = 1 ] && pass "a double click on a Herdr agent with no window open launches Herdr once" || fail "a double click launched Herdr $(grep -cx "omarchy-launch-tui herdr" "$CALLS") times"
+sleep 1.5; ipc test tapRow "$HIDX" >/dev/null
+eventually 3 "...and a jump 3 s later launches again (no window came)" '[ "$(grep -cx "omarchy-launch-tui herdr" "$CALLS")" = 2 ]'
 
 : > "$CALLS"
 E herdr pane report-agent --source test --agent codex --state blocked "$P2" >/dev/null
@@ -608,7 +667,7 @@ ipc test watchSettings false >/dev/null
 ipc test toggle notifyDone >/dev/null
 eventually 3 "(the first click on disk)" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 ipc test toggle notifyDone >/dev/null
-eventually 3 "a save is read back by itself: the next click is written too (no file watch)" '! grep -q notifyDone "$H/.config/omarchy/overherd.json" 2>/dev/null'
+eventually 3 "a save is read back by itself: the next click is written too (no file watch; back at its default, it stays written)" 'grep -q "\"notifyDone\": true" "$H/.config/omarchy/overherd.json" 2>/dev/null'
 ipc test watchSettings true >/dev/null
 # A write that fails (the folder read-only), then succeeds: the next click saves.
 echo '{}' > "$H/.config/omarchy/overherd.json"; sleep 1
@@ -618,6 +677,133 @@ eventually 3 "a failed write is reported" '[ -n "$(ipc test saveError)" ]'
 chmod u+w "$H/.config/omarchy"
 ipc test toggle notifyDone >/dev/null
 eventually 3 "...and the next click saves for real" 'grep -q "\"notifyDone\": false" "$H/.config/omarchy/overherd.json" 2>/dev/null'
+# A click is saved only into the file the panel showed when it was made
+# (#18670, 1.0.4). The settings file as a link (a dotfile manager's), and
+# the file watch off, so the panel keeps showing the file read before (as it
+# does in the moment before a watch fires).
+mkdir -p "$D/dot"; S=$H/.config/omarchy/overherd.json
+showing() { rm -f "$S"; printf '%s\n' "$2" > "$D/dot/$1"; ln -s "$D/dot/$1" "$S"; sleep 1; ipc test watchSettings false >/dev/null; : > "$WRITES"; : > "$SREADS"; }
+# The writer finds the link re-pointed (to a file with the same bytes): that
+# result isn't retried, so the click never reaches the new file.
+printf '{}\n' > "$D/dot/b.json"; showing a.json '{}'
+echo "$D/dot/b.json" > "$D/repoint-during-save"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a settings link re-pointed between the read and the write: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]' \
+  || echo "  (save error: $(ipc test saveError); b.json: $(cat "$D/dot/b.json"))"
+[ ! -e "$D/repoint-during-save" ] && pass "(the link really was re-pointed in between)" || fail "(the stand-in never ran: the checks here prove nothing)"
+[ "$(cat "$D/dot/a.json"),$(cat "$D/dot/b.json")" = '{},{}' ] && pass "...neither file written: the click isn't replayed onto the new one" || fail "a: $(cat "$D/dot/a.json"), b: $(cat "$D/dot/b.json")"
+sleep 0.5
+[ "$(wc -l < "$WRITES"),$(wc -l < "$SREADS")" = 1,2 ] && pass "...the writer run once, the file read twice (the save's read, then what's there now): no retry" || fail "writes $(wc -l < "$WRITES"), settings reads $(wc -l < "$SREADS")"
+eventually 3 "...and the panel shows the new file's settings" '[ "$(ipc test setting notifyDone)" = true ]'
+ipc test toggle notifyDone >/dev/null
+eventually 3 "...the next click is the user's choice: saved into the new file" 'grep -q "\"notifyDone\": false" "$D/dot/b.json"'
+ipc test watchSettings true >/dev/null
+# Re-pointed before the save's own read: the save reads the new file, which
+# isn't the one the panel showed.
+printf '{}\n' > "$D/dot/b.json"; showing a.json '{}'
+ln -sfn "$D/dot/b.json" "$S"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a settings link re-pointed after the panel read it, before the save's read: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]'
+[ "$(cat "$D/dot/a.json"),$(cat "$D/dot/b.json"),$(wc -l < "$WRITES")" = '{},{},0' ] && pass "...neither file written, the writer never run" || fail "a: $(cat "$D/dot/a.json"), b: $(cat "$D/dot/b.json"), writes: $(wc -l < "$WRITES")"
+ipc test watchSettings true >/dev/null
+# The file the panel showed removed before the save's read: no new file made
+# with the click (a dotfile manager about to put its link back).
+showing a.json '{"myNote": "x"}'
+rm -f "$S"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "the settings file removed after the panel read it: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]'
+[ ! -e "$S" ] && [ ! -L "$S" ] && pass "...no new file made with the click" || fail "a file was made: $(cat "$S" 2>&1)"
+ipc test watchSettings true >/dev/null
+# A file made where the panel showed none: the click isn't put into it.
+rm -f "$S"; sleep 1; ipc test watchSettings false >/dev/null; : > "$WRITES"
+echo '{"myNote": "y"}' > "$S"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "a settings file made after the panel found none: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]'
+[ "$(cat "$S"),$(wc -l < "$WRITES")" = '{"myNote": "y"},0' ] && pass "...the new file left as it is" || fail "file: $(cat "$S"), writes: $(wc -l < "$WRITES")"
+ipc test watchSettings true >/dev/null
+# A save whose read-back doesn't match (edited the moment it was written):
+# a click made while it was out goes with it, never written later unseen.
+rm -f "$S"; echo '{}' > "$S"; sleep 1; ipc test watchSettings false >/dev/null
+touch "$D/slow-save" "$D/edit-after-save"
+ipc test toggle notifyDone >/dev/null; sleep 0.3
+ipc test toggle showWorking >/dev/null
+eventually 5 "a save that can't be confirmed (edited as it was written) says so" '[ "$(ipc test saveError)" = "the save couldn'"'"'t be confirmed" ]' \
+  || echo "  (save error: $(ipc test saveError); file: $(cat "$S"))"
+eventually 3 "(the panel shows what's on disk)" '[ "$(ipc test setting showWorking)" = true ]'
+ipc test toggle notifyBlocked >/dev/null
+eventually 3 "(the next click saved)" 'grep -q "\"notifyBlocked\": false" "$S"'
+grep -q showWorking "$S" && fail "a click queued behind a save that couldn't be confirmed was written later, unseen: $(cat "$S")" || pass "...the click queued behind it isn't written later, unseen"
+ipc test watchSettings true >/dev/null
+# Two other programs' saves meeting this one (the writer kept a version
+# beside the file: 9): said once, and never retried.
+rm -f "$S"; echo '{}' > "$S"; sleep 1; : > "$WRITES"; : > "$CALLS"
+echo 9 > "$D/answer-once"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "other programs saving at the same moment (a version kept beside it): not saved, and says why" '[ "$(ipc test saveError)" = "other programs saved it at the same moment: not saved" ]'
+eventually 3 "...said once as a notification" '[ "$(grep -c "kept a copy" "$CALLS")" = 1 ]'
+sleep 0.5
+[ "$(wc -l < "$WRITES"),$(cat "$S")" = '1,{}' ] && pass "...and not retried: the writer run once, the file as it was" || fail "writes $(wc -l < "$WRITES"), file $(cat "$S")"
+# The read back finds the bytes written, but in a copy (the file replaced
+# by an identical one since): the save landed, but the click queued behind
+# it was made on the file the name no longer leads to, so it goes.
+rm -f "$S"; echo '{}' > "$S"; sleep 1; ipc test watchSettings false >/dev/null
+touch "$D/slow-save" "$D/copy-after-save"
+ipc test toggle notifyDone >/dev/null; sleep 0.3
+ipc test toggle showWorking >/dev/null
+eventually 5 "a save read back from a copy of the file it made: says the file isn't the one shown" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]' \
+  || echo "  (save error: $(ipc test saveError); file: $(cat "$S"))"
+[ ! -e "$D/copy-after-save" ] && grep -q '"notifyDone": false' "$S" && pass "(the save landed, then the file was replaced by a copy)" || fail "(the stand-in never ran: the check below proves nothing)"
+sleep 0.5; grep -q showWorking "$S" && fail "the click queued behind it went into the copy: $(cat "$S")" || pass "...the click queued behind it isn't written into the copy"
+[ "$(ipc test toggle notifyBlocked)" = saved ] || fail "toggle notifyBlocked refused"
+eventually 3 "(the next click saved)" 'grep -q "\"notifyBlocked\": false" "$S"'
+grep -q showWorking "$S" && fail "...the dropped click was written with the next one: $(cat "$S")" || pass "...nor later, with the next click"
+ipc test watchSettings true >/dev/null
+# Read missing, its folder a link (a dotfile manager linking the whole
+# folder) re-pointed before the save to a folder without it either: the
+# click isn't made in the other folder.
+rm -f "$S"; sleep 1
+mv "$H/.config/omarchy" "$D/omA"; mkdir "$D/omB"; cp -a "$D/omA/." "$D/omB/"; ln -s "$D/omA" "$H/.config/omarchy"
+ipc test watchSettings false >/dev/null; : > "$WRITES"
+ln -sfn "$D/omB" "$H/.config/omarchy"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "read missing, its folder link re-pointed before the save: not saved, and says why" '[[ "$(ipc test saveError)" == *"isn"*"t the one shown"* ]]' \
+  || echo "  (save error: $(ipc test saveError))"
+[ ! -e "$D/omA/overherd.json" ] && [ ! -e "$D/omB/overherd.json" ] && [ "$(wc -l < "$WRITES")" = 0 ] && pass "...no file made in either folder" || fail "a file was made: A $(cat "$D/omA/overherd.json" 2>&1), B $(cat "$D/omB/overherd.json" 2>&1)"
+rm "$H/.config/omarchy"; rm -rf "$D/omB"; mv "$D/omA" "$H/.config/omarchy"
+ipc test watchSettings true >/dev/null
+# A retry that ended early (another program's in-place save left the file
+# broken) doesn't use up the next save's one retry.
+rm -f "$S"; echo '{}' > "$S"; sleep 1; ipc test watchSettings false >/dev/null
+touch "$D/break-during-save"
+ipc test toggle notifyDone >/dev/null
+eventually 3 "(the retry found the file broken: saving paused)" '[ -n "$(ipc test settingsError)" ]'
+ipc test watchSettings true >/dev/null; echo '{}' > "$S"
+eventually 3 "(fixed by hand: saving again)" '[ -z "$(ipc test settingsError)" ]'
+sleep 0.5; ipc test watchSettings false >/dev/null
+touch "$D/edit-during-save"
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 5 "...the next save's in-place conflict is still retried: the other program's save kept, the click on top" \
+  'python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(\"outside\") is True and d.get(\"notifyDone\") is False else 1)" "$S" 2>/dev/null' \
+  || echo "  (file: $(cat "$S"); save error: $(ipc test saveError))"
+ipc test watchSettings true >/dev/null
+# A lone surrogate in the file (an escape QV4 writes back raw, and Qt's
+# UTF-8 drops): still saved, the bytes written the bytes counted.
+rm -f "$S"; printf '{"odd": "\\ud800"}\n' > "$S"; sleep 1
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 3 "a file holding a lone surrogate saves (written as its escape)" 'grep -q "\"notifyDone\": false" "$S" && grep -q "\\\\ud800" "$S"' \
+  || echo "  (file: $(cat "$S"); save error: $(ipc test saveError))"
+# The version a save replaced is kept beside the file, not deleted; a write
+# that lands in it later (an editor that had it open) is kept for good, and
+# said.
+rm -f "$S" "$H/.config/omarchy"/.overherd.json.kept-* "$H/.config/omarchy"/overherd.json.late-*; echo '{}' > "$S"; sleep 1; : > "$CALLS"
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 3 "a save keeps the version it replaced beside the file (hidden), never deletes it" '[ "$(cat "$H/.config/omarchy"/.overherd.json.kept-* 2>/dev/null)" = "{}" ]'
+printf '{"late": true}\n' >> "$(ls "$H/.config/omarchy"/.overherd.json.kept-*)"
+[ "$(ipc test toggle notifyDone)" = saved ] || fail "toggle notifyDone refused"
+eventually 3 "...a write that landed in it later is kept for good as overherd.json.late-*, and said" \
+  'grep -q "late" "$H/.config/omarchy"/overherd.json.late-* 2>/dev/null && grep -q "kept a late save" "$CALLS"'
+[ -z "$(ipc test saveError)" ] && pass "...and the save itself went in" || fail "save error: $(ipc test saveError)"
+rm -f "$S" "$D/slow-save" "$D/edit-after-save" "$D/answer-once" "$D/copy-after-save" "$D/break-during-save" "$H/.config/omarchy"/.overherd.json.kept-* "$H/.config/omarchy"/overherd.json.late-*; rm -rf "$D/dot"
 
 
 # ---- what earlier rounds fixed, and the panel's keys
@@ -810,8 +996,17 @@ sleep 3; touch "$D/failwhere"
 newclaude "$NP" "$NSIDB" idle 2
 eventually 6 "a lookup that fails is tried again: the finish still counts (marked)" '[ "$(agent_status "claude/$NSIDB")" = done ]'
 rm -f "$D/failwhere"
+# A lookup that answers and then fails (exit 1): its answer isn't used, so
+# it's looked up again.
+newclaude "$NP" "$NSIDB" busy 5
+eventually 5 "(it works again)" '[ "$(agent_status "claude/$NSIDB")" = working ]'
+sleep 3; W0=$(grep -c ' where' "$WHERES"); touch "$D/liewhere"
+newclaude "$NP" "$NSIDB" idle 6
+eventually 6 "(finished while away: marked)" '[ "$(agent_status "claude/$NSIDB")" = done ]'
+[ ! -e "$D/liewhere" ] && pass "(the lookup answered, then failed)" || fail "(no lookup ran: the check below proves nothing)"
+[ "$(grep -c ' where' "$WHERES")" -ge $((W0 + 2)) ] && pass "a lookup whose run failed after answering isn't used: looked up again" || fail "a failed run's answer was used ($(( $(grep -c ' where' "$WHERES") - W0 )) lookup)"
 # Two finishes, the second while the first one's lookup is still out: both decided soon.
-newclaude "$NP" "$NSIDB" busy 3; set_status busy
+newclaude "$NP" "$NSIDB" busy 7; set_status busy
 eventually 5 "(both work)" '[ "$(agent_status "claude/$NSIDB")" = working ] && [ "$(agent_status "claude/$SID")" = working ]'
 touch "$D/slowwhere"
 W0=$(grep -c ' where' "$WHERES")
@@ -819,7 +1014,7 @@ set_status idle
 # The second finish only once the first finish's lookup is out (a fixed
 # sleep raced: on a busy machine both finishes landed in one lookup).
 for ((i = 0; i < 50; i++)); do [ "$(grep -c ' where' "$WHERES")" -gt "$W0" ] && break; sleep 0.1; done
-newclaude "$NP" "$NSIDB" idle 4
+newclaude "$NP" "$NSIDB" idle 8
 sleep 0.3
 [ "$(grep -c ' where' "$WHERES")" = $((W0 + 1)) ] && pass "(the second finish arrived while the first one's lookup was out)" || fail "(lookups out when the second finish came: $(( $(grep -c ' where' "$WHERES") - W0 )), not 1: the check below proves nothing)"
 eventually 8 "a finish during another's slow lookup is decided" '[ "$(agent_status "claude/$NSIDB")" = done ]'

@@ -49,10 +49,17 @@ Item {
   property bool herdrLive: false            // at least one Herdr session connected
 
   // ============================================================ settings
-  property var settings: Settings.defaults()
+  // Until the file has been read, the safe defaults (no notifications, no
+  // transcript reads): a file that says `readTranscripts: false` is never
+  // overruled by a read that hasn't landed, or failed.
+  property var settings: Settings.safe()
   property var settingsExtra: ({})
   property string settingsError: ""         // non-empty: saving paused, menus say why
   property string diskText: ""              // what was last read or saved
+  // The file the settings shown came from ("<device>:<inode>"; no file:
+  // "-@<device>:<inode>" of the folder it was missing from, or "-"; "" not
+  // known): a click is saved only into that file (#18670).
+  property string diskFile: ""
   property bool settingsRead: false
 
   function setting(key) { return settings[key] }
@@ -110,27 +117,74 @@ Item {
     if (text === undefined) {
       applySettingsProblem(r.code === 5 ? "the file is over " + (settingsCap / 1024) + " KB"
                          : r.code === 4 ? "it isn't a regular file" : "it can't be read")
+      diskFile = ""
       dropSave("")
       return
     }
-    if (saveStage === "read") return writeQueued(text, r.code === 0 ? r.digest : "-")
+    var file = Settings.fileOf(r.code, r.digest)
+    if (saveStage === "read") {
+      // The clicks were made on the settings shown: they're saved only into
+      // the file those came from (shown none: only while there's still
+      // none). Another file now (a link re-pointed, the file replaced, made
+      // or removed): it's shown as it is, and the clicks go (#18670).
+      if (file === "" || file !== diskFile) {
+        showRead(text, file)
+        return dropSave(movedError)
+      }
+      return writeQueued(text, r.code === 0 ? r.digest : file)
+    }
     if (saveStage === "verify") {
-      if (text === writing) {                       // on disk as written: saved
+      if (text === writing && file === writtenFile) {   // on disk as written, in the file it made: saved
         diskText = writing
+        diskFile = file                             // the swap put a new file there: this save's
         saveStage = ""
         if (saveQueue.length) { saveStage = "read"; readSettings() }
         return
       }
+      if (text === writing) {
+        // The same bytes, but not the file the save made (a link re-pointed,
+        // or the file replaced, by a copy since): saved, but the clicks
+        // queued meanwhile were made on the file it no longer leads to.
+        saveStage = ""
+        saveQueue = []
+        showRead(text, file)
+        saveError = movedError
+        return
+      }
+      // What's on disk wins, and clicks made meanwhile go with it (written
+      // later, they'd change a file the panel no longer shows them on).
       saveStage = ""
-      saveError = "the save couldn't be confirmed"  // what's on disk wins
+      saveQueue = []
+      saveError = "the save couldn't be confirmed"
     }
+    showRead(text, file)
+  }
+  function showRead(text, file) {
     applySettingsText(text, false)
+    diskFile = file
     if (text === null) settingsRead = true
   }
+  readonly property string movedError: "the settings file isn't the one shown any more: re-pointed, replaced, made or removed; what's there now is shown"
+
   function settingsReadFailed() {                   // too slow or broken: keep what was read
     if (staleRead) { staleRead = false; return }    // not the read the save waits for
+    // Never read yet: a problem, like a broken file (the safe defaults,
+    // saving paused, said once); the next change to the file reads it again.
+    if (!settingsRead) {
+      diskFile = ""
+      applySettingsProblem("it couldn't be read")
+      dropSave("")
+      // Said only once the retries are used up (a slow first read is no problem of the file's).
+      if (startupRetries < 3) { startupRetries++; settingsProblem.stop(); settingsRetry.restart() }
+      return
+    }
     if (saveStage !== "") dropSave("the settings file couldn't be read")
   }
+  // A read that failed before any good one (a loaded machine at login) is
+  // tried again, 5 s apart, at most three times; after that only a change
+  // to the file reads it. Never a timer otherwise.
+  property int startupRetries: 0
+  Timer { id: settingsRetry; interval: 5000; onTriggered: root.readSettings() }
 
   // A problem that lasts half a second gets one notification (an editor
   // saving in place empties the file for a moment).
@@ -145,9 +199,12 @@ Item {
   // Save one setting (a user's click only): shown at once, then the file is
   // read fresh, every change clicked meanwhile is applied to what was read
   // (so an outside edit isn't lost), it's swapped in only if the file still
-  // holds what was read (bin/overherd-write; changed meanwhile: read again
-  // and applied on top, once), and read back. A
-  // click while that's under way waits for the next round. Returns false
+  // holds what was read (bin/overherd-write; edited in place meanwhile: read
+  // again and applied on top, once), and read back. Only ever into the file
+  // the settings shown came from (`diskFile`): a fresh read of another file,
+  // or the writer finding the name leads elsewhere ("moved"), drops every
+  // click and shows that file; the next click is the user's choice (#18670).
+  // A click while that's under way waits for the next round. Returns false
   // when refused (a broken file, a value Overherd doesn't take).
   property var saveQueue: []                // [key, value] clicked, not yet written
   property var saveTaking: []               // the clicks the write out now carries
@@ -155,10 +212,11 @@ Item {
   property bool staleRead: false            // the settings read out when the writer answered (not used)
   property string saveStage: ""             // "" | "read" | "write" | "verify"
   property string writing: ""               // the text last written, to compare with the read-back
+  property string writtenFile: ""           // the file the writer made with it ("<device>:<inode>")
   property string saveError: ""             // the last save failed; the next click tries again
   readonly property bool savePending: saveStage !== "" || saveQueue.length > 0
   function saveSetting(key, value) {
-    if (settingsError !== "") return false
+    if (settingsError !== "" || !settingsRead) return false   // (not read yet: nothing shown to change)
     var next = Settings.withChange(settings, key, value)
     if (!next) return false
     settings = next
@@ -180,7 +238,7 @@ Item {
     // Written pretty, a compact file can grow past the read cap: then it
     // couldn't be read back, and the file that worked would be gone. Keep it
     // (#17761).
-    var text2 = Settings.serialize(next, r.extra)
+    var text2 = Settings.serialize(next, r.extra, r.present)
     if (Settings.byteLength(text2) > settingsCap) {
       applySettingsText(text, false)
       return dropSave("it would be over " + (settingsCap / 1024) + " KB written out: not saved")
@@ -203,26 +261,25 @@ Item {
     path: root.settingsPath
     cap: root.settingsCap
     script: root.writePath
-    onDone: function(state) { if (root.saveStage === "write") root.afterWrite(state) }
+    onDone: function(state, made) { if (root.saveStage === "write") root.afterWrite(state, made) }
   }
-  function afterWrite(state) {
+  function afterWrite(state, made) {
     staleRead = settingsReader.busy
-    if (state === "saved") {
+    if (state === "late")
+      toast("Overherd kept a late save to its settings file", "A program saved " + settingsPath + " after Overherd had replaced that version. What it saved is kept as a .late- file beside the settings file (beside its link's target, for a link).", "", "")
+    if (state === "saved" || state === "late") {
       changeRetried = false
       saveTaking = []
+      writtenFile = made || ""
       saveStage = "verify"
       readSettings()                                // read it back
       return
     }
-    if (state === "kept") {
-      // Two other saves met this one: the version that would have been lost
-      // is kept beside the file. Said once, then handled as "changed".
-      toast("Overherd kept a copy of its settings file", "Other programs saved " + settingsPath + " at the same moment. A version that would have been lost is kept beside it (a .conflict- file).", "", "")
-      state = "changed"
-    }
     if (state === "changed" && !changeRetried) {
-      // Another program saved since the read: its version stays, and these
-      // clicks go on top of it.
+      // Another program saved the same file in place since the read: its
+      // version stays, and these clicks go on top of it, once, if the read
+      // again finds that same file. The only retry: "moved" (another file)
+      // and "kept" never are.
       changeRetried = true
       saveQueue = saveTaking.concat(saveQueue)
       saveTaking = []
@@ -232,7 +289,13 @@ Item {
     }
     changeRetried = false
     saveTaking = []
-    dropSave(state === "changed" ? "the file kept changing while it was being saved: not saved"
+    // Two other saves met this one: the version that would have been lost
+    // is kept beside the file. Said once; nothing saved.
+    if (state === "kept")
+      toast("Overherd kept a copy of its settings file", "Other programs saved " + settingsPath + " at the same moment. A version that would have been lost is kept as a .conflict- file beside the settings file (beside its link's target, for a link).", "", "")
+    dropSave(state === "moved" ? movedError
+           : state === "kept" ? "other programs saved it at the same moment: not saved"
+           : state === "changed" ? "the file kept changing while it was being saved: not saved"
            : state === "noswap" ? "this disk can't swap files safely: not saved"
            : state === "slow" ? "the save didn't finish in time"
            : "could not write " + settingsPath)
@@ -240,6 +303,8 @@ Item {
   function dropSave(msg) {
     var had = saveStage !== "" || saveQueue.length > 0
     saveQueue = []
+    saveTaking = []
+    changeRetried = false                          // the next save gets its own one retry
     saveStage = ""
     if (had && msg !== "") saveError = msg
     if (had) readSettings()                        // show what's on disk
@@ -571,7 +636,7 @@ Item {
     toastProc.command = helperCommand(["notify"], 8)
     toastProc.running = true
   }
-  Process { id: toastProc; onExited: Qt.callLater(root.nextToast) }
+  Run { id: toastProc; onExited: Qt.callLater(root.nextToast); onNeverStarted: Qt.callLater(root.nextToast) }
 
   // Send one (Model.step said so). Its click asks this service to jump, so
   // a click counts as seeing the agent, like a click in the panel.
@@ -597,32 +662,54 @@ Item {
 
   // A jump (a click, a toast's click, the key): seen once the helper says it
   // landed (#17056: the record changes after the command succeeds).
-  property var jumpWaiting: null            // { key, args, env }: the latest asked for
+  property var jumpWaiting: null            // { key, args, env, session }: the latest asked for
   function jump(key) {
     var k = key
     var a = find(k)
     var j = a ? jumpArgs(a) : null
     if (!j) return false
-    jumpWaiting = { key: k, args: j.args, env: j.env }
+    jumpWaiting = { key: k, args: j.args, env: j.env, session: a.source === "herdr" ? String(a.session || "") : null }
     nextJump()
     return true
   }
+  // A Herdr session with no window open gets one launched; another jump to
+  // it within 3 s of the jump that could launch (a double click, before the
+  // new window has attached) focuses the agent but launches nothing: that
+  // window is on its way.
+  property var herdrJumpedAt: ({})          // Herdr session -> when a jump that could launch started
   function nextJump() {
     if (jumpProc.running || !jumpWaiting) return
     var w = jumpWaiting
     jumpWaiting = null
+    var env = w.env
+    if (w.session !== null) {
+      var now = Date.now(), last = Model.own(herdrJumpedAt, w.session)
+      if (last !== undefined && now - last >= 0 && now - last < 3000) {
+        env = {}
+        for (var e in w.env) env[e] = w.env[e]
+        env.OVERHERD_NO_LAUNCH = "1"
+      } else {
+        // (Session names are outside strings: own keys only, never a
+        // prototype's, rule 10.)
+        var at = {}, put = function(k, v) { Object.defineProperty(at, k, { value: v, enumerable: true, writable: true, configurable: true }) }
+        Object.keys(herdrJumpedAt).forEach(function(k) { if (now - herdrJumpedAt[k] < 3000) put(k, herdrJumpedAt[k]) })
+        put(w.session, now)
+        herdrJumpedAt = at
+      }
+    }
     jumpProc.key = w.key
-    jumpProc.environment = w.env
+    jumpProc.environment = env
     jumpProc.command = helperCommand(w.args, 10)
     jumpProc.running = true
   }
-  Process {
+  Run {
     id: jumpProc
     property string key: ""
     onExited: function(code, status) {
       var k = key
       Qt.callLater(function() { if (code === 0) root.seen(k); root.nextJump() })
     }
+    onNeverStarted: Qt.callLater(root.nextJump)   // not seen; the next jump asked for goes
   }
   // Jumped to: seen. Its mark, `told` and a decision still waiting for the
   // windows go now (Model.jumpSeen; Model.step clears the first two the same
