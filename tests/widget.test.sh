@@ -123,9 +123,11 @@ WHERES=$D/timeouts.txt; : > "$WHERES"
 # While $D/slowwhere exists, `where` answers 2.5 s late (a loaded machine).
 # While $D/liewhere exists, the next `where` answers in full and then fails
 # (exit 1): its answer must not be used.
+# While $D/okfalsewhere exists, the next `where` says it failed but exits 0
+# (its answer must still not be used).
 # While $D/failwhere exists, the next `where` fails the way the helper does
 # when hyprctl fails (and the flag goes).
-printf '#!/bin/sh\necho "timeout $*" >> "%s"\ncase "$*" in *" where"*) [ -f "%s/slowwhere" ] && sleep 2.5; if [ -f "%s/liewhere" ]; then rm -f "%s/liewhere"; /usr/bin/timeout "$@"; exit 1; fi; if [ -f "%s/failwhere" ]; then rm -f "%s/failwhere"; echo "{\\"ok\\": false, \\"error\\": \\"hyprctl failed\\"}"; exit 1; fi ;; esac\nexec /usr/bin/timeout "$@"\n' "$WHERES" "$D" "$D" "$D" "$D" "$D" > "$D/bin/timeout"
+printf '#!/bin/sh\necho "timeout $*" >> "%s"\ncase "$*" in *" where"*) [ -f "%s/slowwhere" ] && sleep 2.5; if [ -f "%s/liewhere" ]; then rm -f "%s/liewhere"; /usr/bin/timeout "$@"; exit 1; fi; if [ -f "%s/okfalsewhere" ]; then rm -f "%s/okfalsewhere"; echo "{\\"ok\\": false, \\"error\\": \\"hyprctl failed\\"}"; exit 0; fi; if [ -f "%s/failwhere" ]; then rm -f "%s/failwhere"; echo "{\\"ok\\": false, \\"error\\": \\"hyprctl failed\\"}"; exit 1; fi ;; esac\nexec /usr/bin/timeout "$@"\n' "$WHERES" "$D" "$D" "$D" "$D" "$D" "$D" "$D" > "$D/bin/timeout"
 # omarchy-shell: a toast's click asks the service to jump; this one sends it
 # to the test's own shell (the test runs a toast's click itself).
 printf '#!/bin/sh\necho "omarchy-shell $*" >> "%s"\n[ "$1" = -q ] && shift\nexec env QT_QPA_PLATFORM=offscreen qs ipc -p "%s" --any-display call -- "$@"\n' "$CALLS" "$D/cfg" > "$D/bin/omarchy-shell"
@@ -137,8 +139,8 @@ printf '#!/bin/sh\necho "tail $*" >> "%s"\nexec /usr/bin/tail "$@"\n' "$TAILS" >
 mv "$D/repo/bin/overherd-read" "$D/repo/bin/overherd-read.real"
 # Reads of the settings file alone (the settings reader's), logged to $SREADS.
 SREADS=$D/settings-reads.txt; : > "$SREADS"
-# While $D/fail-settings-read exists, the next settings read fails (and the flag goes).
-printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && echo read >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && [ -e "%s/fail-settings-read" ] && { rm -f "%s/fail-settings-read"; exit 1; }\nexec python3 -I "%s" "$@"\n' "$TAILS" "$H/.config/omarchy/overherd.json" "$SREADS" "$H/.config/omarchy/overherd.json" "$D" "$D" "$D/repo/bin/overherd-read.real" > "$D/repo/bin/overherd-read"
+# While $D/fail-settings-read exists, the next settings read fails, 2 s late (and the flag goes).
+printf '#!/bin/sh\n[ "$1" = --tail ] && [ -f "$OVERHERD_FILE" ] && echo "tail -c $2 -- $OVERHERD_FILE" >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && echo read >> "%s"\n[ "$OVERHERD_FILES" = "%s" ] && [ -e "%s/fail-settings-read" ] && { rm -f "%s/fail-settings-read"; sleep 2; exit 1; }\nexec python3 -I "%s" "$@"\n' "$TAILS" "$H/.config/omarchy/overherd.json" "$SREADS" "$H/.config/omarchy/overherd.json" "$D" "$D" "$D/repo/bin/overherd-read.real" > "$D/repo/bin/overherd-read"
 chmod +x "$D/repo/bin/overherd-read"
 # The settings writer, with stand-ins for other programs acting between
 # Overherd's read and its write, each once, while its flag file exists:
@@ -310,8 +312,15 @@ echo '{"refreshUsage": "auto"}' > "$H/.config/omarchy/overherd.json"
 touch "$D/fail-settings-read"                  # the first settings read fails (a loaded machine at login)
 "${ENVV[@]}" QT_QPA_PLATFORM=offscreen qs -p "$D/cfg" >> "$LOG" 2>&1 &
 QPID=$!
+# The first settings read still out (it fails, 2 s late): nothing read yet,
+# so the safe defaults, not the full ones. (Asked as soon as the shell answers.)
+for ((i = 0; i < 100; i++)); do [ -n "$(ipc test setting readTranscripts)" ] && break; sleep 0.05; done
+EARLY=$([ -e "$D/fail-settings-read" ] && echo "$(ipc test setting readTranscripts),$(ipc test setting notifyBlocked)")
 # Wait until the service is up and has asked Herdr once (no server yet).
 for ((i = 0; i < 100; i++)); do ipc io.github.cwilliams5.overherd.control state | grep -q '"herdrLive":false' && break; sleep 0.1; done
+if [ -n "$EARLY" ]; then
+  [ "$EARLY" = false,false ] && pass "the settings read still out: the safe defaults (no transcripts read, no notifications)" || fail "before any read landed: readTranscripts,notifyBlocked = $EARLY"
+else echo "  (the shell came up after its first settings read had failed: the check before it lands didn't run)"; fi
 sleep 1
 [ "$(grep -c '^omarchy-agent-usage-update' "$CALLS")" = 0 ] && pass "the usage updater's first run waits (a burst of plugin reloads starts one)" || fail "the usage updater ran at start"
 [ ! -e "$D/fail-settings-read" ] && pass "(the first settings read failed)" || fail "(the first settings read never ran: the checks below prove nothing)"
@@ -1005,6 +1014,14 @@ newclaude "$NP" "$NSIDB" idle 6
 eventually 6 "(finished while away: marked)" '[ "$(agent_status "claude/$NSIDB")" = done ]'
 [ ! -e "$D/liewhere" ] && pass "(the lookup answered, then failed)" || fail "(no lookup ran: the check below proves nothing)"
 [ "$(grep -c ' where' "$WHERES")" -ge $((W0 + 2)) ] && pass "a lookup whose run failed after answering isn't used: looked up again" || fail "a failed run's answer was used ($(( $(grep -c ' where' "$WHERES") - W0 )) lookup)"
+# A lookup that says it failed but exits 0: not used either.
+newclaude "$NP" "$NSIDB" busy 6.5
+eventually 5 "(it works again)" '[ "$(agent_status "claude/$NSIDB")" = working ]'
+sleep 3; W0=$(grep -c ' where' "$WHERES"); touch "$D/okfalsewhere"
+newclaude "$NP" "$NSIDB" idle 6.6
+eventually 6 "(finished while away: marked)" '[ "$(agent_status "claude/$NSIDB")" = done ]'
+[ ! -e "$D/okfalsewhere" ] && pass "(the lookup said it failed, exiting 0)" || fail "(no lookup ran: the check below proves nothing)"
+[ "$(grep -c ' where' "$WHERES")" -ge $((W0 + 2)) ] && pass "a lookup that says it failed isn't used, whatever its exit: looked up again" || fail "a not-ok answer was used ($(( $(grep -c ' where' "$WHERES") - W0 )) lookup)"
 # Two finishes, the second while the first one's lookup is still out: both decided soon.
 newclaude "$NP" "$NSIDB" busy 7; set_status busy
 eventually 5 "(both work)" '[ "$(agent_status "claude/$NSIDB")" = working ] && [ "$(agent_status "claude/$SID")" = working ]'
