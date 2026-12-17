@@ -9,7 +9,7 @@ palette). The reasons below matter as much as the rules.
 This file becomes public with the repo: no personal details, nothing about
 the maintainer's work setup.
 
-## Status (2026-12-12)
+## Status (2026-12-16)
 
 Built and in daily use on the maintainer's bar since 2026-12-02; idle cost
 measured (docs/PLAN.md, Measured cost). Strict review done in five rounds,
@@ -19,9 +19,13 @@ December rules (a5e45c3, 36e038c, c3b0efc, 207075d: no agent text in argv,
 every file through a bounded read, generic toasts by default, opaque click
 handles, deadlines around whole pipelines, no command from the settings
 file, Omarchy 4.6). Tested live on Omarchy 4.6.1 and 4.5.0; mutation set
-153, all killed. "Seen" is one rule (`Model.step`, the `seenWhen`
-setting); `src/Windows.qml` holds the window facts. Public; 1.0.1
-listed and verified on the Omarchy plugin marketplace (2026-12-15, #18161).
+222. "Seen" is one rule (`Model.step`, the `seenWhen` setting);
+`src/Windows.qml` holds the window facts. Public; 1.0.1 listed and verified
+on the Omarchy plugin marketplace (2026-12-15, #18161). Since then 1.0.2
+(the reviewer's newer rules), 1.0.3 and 1.0.4 (their findings on the
+[Verify], #18670: a save bound to the file read, then only into the file
+shown, never retried onto another); the listing stays at 1.0.1 until a
+newer commit is verified (docs/PLAN.md, Open).
 
 ## What Overherd is
 
@@ -115,7 +119,8 @@ src/Registry.js        which copy of the service does the work (one per shell)
 bin/overherd-jump      run on a click / toast / key: focus the agent, raise or
                        launch its window (tests/jump.test.sh)
 tests/run              every suite; see Working on it (tests/read.test.sh: bin/overherd-read;
-                       tests/write.test.sh: bin/overherd-write;
+                       tests/write.test.sh: bin/overherd-write; tests/runs.test.sh: Run,
+                       BoundedRead and TailRead when a program can't start or a read ends;
                        tests/static.test.sh: shapes the reviewer blocks;
                        tests/notify-server.py: a stand-in notification server)
 tests/live-sample.py   the live cost: the running shell's children, read-only
@@ -128,9 +133,10 @@ src/BoundedRead.qml    whole files through bin/overherd-read, one run at a time 
 src/TailRead.qml       the end of one file through bin/overherd-read --tail (rule 8)
 bin/overherd-read      the bounded read (Python): names in its environment, regular files
                        only, capped, non-blocking, each with its SHA-256; --tail, --find
-bin/overherd-write     the settings save: an atomic exchange, only if the file still
-                       holds what was read (Transom's write-swap)
+bin/overherd-write     the settings save: an atomic exchange, only into the file read
+                       and only if it still holds what was read (Transom's write-swap)
 src/CappedWrite.qml    runs bin/overherd-write, the text on its stdin (Transom's)
+src/Run.qml            a Process that says when its program never started (tests/runs.test.sh)
 spikes/                phase A's results (RESULTS.md; their scripts are in git history)
 branding/              name, logo, palette (BRANDING.md, build.py)
 icon.svg               the repo icon (the tile), also the notifications' picture
@@ -202,7 +208,10 @@ Omarchy facts behind each answer.
    history (#15528, #17307). Jumps and toasts run as Processes under
    `timeout -k`, one at a time (jumps: the latest wins; toasts: a queue of
    20), never detached (#17219); a jump counts as seen only once the helper
-   says it landed (#17056). A toast's click carries an opaque handle, a
+   says it landed (#17056); a failed window lookup is said as that, never
+   read as "no window" (it would open a second Herdr window); a second
+   jump to a Herdr session within 3 s of one that could launch its window
+   launches nothing (`OVERHERD_NO_LAUNCH`: a double click). A toast's click carries an opaque handle, a
    salted hash of the agent key (#17591: a key holds a Herdr session's name
    or a Claude session's id), never the key; the salt (`overherd-jump
    salt`: 16 random bytes in `$XDG_RUNTIME_DIR/overherd/click-salt`, 0600,
@@ -255,25 +264,66 @@ Omarchy facts behind each answer.
    sessions; the usage records, `pruneUsage`). Codex's day folder, which
    holds every rollout of the day, isn't listed: `--find` looks at no more
    than 10,000 of its entries (#18178). One `FileView` loads: `/proc/<pid>/stat` for a checked pid, a line
-   the kernel makes. The settings save reads fresh, applies every queued
-   click to what was read, and hands the text to `bin/overherd-write`
-   (Transom's write-swap, on stdin) with the read's SHA-256 and the identity
-   of the file read (`<sha>@<device>:<inode>`, from the reader's open
-   descriptor): it swaps the new file in with `mv --exchange` only if the
-   name still leads to that same file and it still holds what was read (a
-   link re-pointed to an identical file, or a file replaced by a copy, is
-   refused: #18670), swaps back otherwise, makes a missing file only while it's still
-   missing, and writes nothing where the disk can't exchange (a
-   check-then-replace is refused: #18192, #18251, #18281). Changed in
-   between: read again and the clicks applied on top, once. Never written
-   if the text would be over the read cap (pretty-printing can grow a
-   compact file, #17761); read back after. The helper's own commands (`hyprctl`, `herdr agent focus`) are
+   the kernel makes. **The settings** run on the safe defaults until the
+   file has been read (no notifications, no transcript reads: a file that
+   says `readTranscripts: false` is never overruled by a read that hasn't
+   landed); a first read that fails is a problem like a broken file, tried
+   again 5 s apart at most three times and said only after (then only a
+   change to the file reads it). No click is taken before the first read.
+   **The settings save** goes only into the file the settings shown came
+   from (`diskFile`: the identity of the read the panel shows,
+   `<device>:<inode>`; for no file, `-@<device>:<inode>` of the folder it was
+   missing from). It reads fresh: a read of another file (a link
+   re-pointed, the file replaced, made or removed, a folder link re-pointed
+   since the panel read it) drops every click and shows that file, and the
+   next click is the user's choice (#18670, on 1.0.3). Otherwise it applies
+   every queued click to what was read and hands the text to
+   `bin/overherd-write` (Transom's write-swap, on stdin) with the read's
+   SHA-256 and that identity (`<sha>@<device>:<inode>`, from the reader's
+   open descriptor; `-@<device>:<inode>` for a missing file). The writer
+   resolves every link on the way (the file's own and its folders'), swaps
+   the new file in with `mv --exchange` only if the name still leads to that
+   same file and it still holds what was read, swaps back otherwise, makes a
+   missing file only while it's still missing and only in that folder, and
+   writes nothing where the disk can't exchange (a check-then-replace is
+   refused: #18192, #18251, #18281). It keeps the file's mode. It says the
+   two refusals apart: exit 7 (`changed`), the same file edited in place, is
+   read again and the clicks applied on top, once, if that read is still
+   the same file; exit 10 (`moved`), the name leading to another file (a
+   link re-pointed, even to identical bytes, a file replaced, removed or
+   turned into a folder, a pipe or a link; read missing and there now),
+   drops every click like a read of another file. Exit 9 (`kept`: two other
+   saves met this one) isn't retried either; a retry that ended early
+   doesn't use up the next save's. **The version a clean swap displaced is
+   never deleted** (Tracery's #18687 Medium, the same shape here): a program
+   that had it open may still be writing into it, so it's renamed (the same
+   file, so such a write lands in it) to `.<name>.kept-<16 hex>-<random>`
+   beside the file (beside the link's target, for a link: its own folder, so
+   its own disk), one at a time; the next save removes it only while it
+   still holds what its name says, and keeps one that changed for good as
+   `<name>.late-<time>-<random>`, said (exit 11, `late`, a notification). On
+   a save the writer prints the identity of the file it made, and the read
+   back must be that file holding what was written: the same bytes in
+   another file (a copy put there since) drop the clicks queued behind it,
+   as does a read back that doesn't match. Written out, what the file set
+   stays set, even at its default (`Settings.serialize`'s `present`: a later
+   default never overrules the user), and a lone surrogate is written as its
+   escape (QV4's `JSON.stringify` leaves it raw and Qt's UTF-8 drops it).
+   Never written if the text would be over the read cap (pretty-printing
+   can grow a compact file, #17761); read back after. The helper's own commands (`hyprctl`, `herdr agent focus`) are
    read as their output arrives, at most 4 MB, the command killed past it.
    Herdr's snapshot and session list are capped at 16 MB / 4 MB with the
    deadline around the whole pipeline (#16241), failing closed (a session
    list that isn't one changes nothing, `Model.herdrSessionList`); Herdr's socket is read raw and split into
    lines under 1 MB (`Model.splitLines`; over it, the connection drops and
-   backs off). Why: a big file or a FIFO read in the shell stalls every bar,
+   backs off); at most 64 Herdr sessions are followed. A command's output
+   is used only once it has exited cleanly (a snapshot or a window lookup
+   that printed and then failed is a failed one, #18065), and every process
+   a caller waits on is a `src/Run.qml`, which says when its program never
+   started (Quickshell then sends no exit, only `running` back to false: a
+   settings save would wait for ever); a reader stays busy until its answer
+   is handled, a tick after its exit, so a read asked for in between waits
+   its turn. The helpers read `/proc` files only up to 1 MB. Why: a big file or a FIFO read in the shell stalls every bar,
    and the marketplace's reviewer blocks a size check before an unbounded
    read (#16912, #16472, #15104), uncapped lines (#16425) and unbounded
    totals (#17159). `tests/static.test.sh` fails on a `FileView` that
@@ -561,6 +611,10 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
   changes. It can't address a folder with "%2F" in its name (decoded to
   "/", whatever the URL's encoding). Used only to list names, never to vouch
   for a file before a read (rule 8).
+- **A Quickshell `Process` whose program can't start** (measured 2026-12-16,
+  Quickshell 0.3.2): `running` goes back to false with no `started` and no
+  `exited`. A run that starts sends `running` true, `started`, `exited`, then
+  `running` false (`src/Run.qml` tells them apart by `started`).
 - **A watch-only `FileView`** (`preload: false`, `watchChanges: true`)
   fires `fileChanged` within a millisecond on a create (of a missing
   file), an in-place write, an atomic replace and a delete (measured
@@ -656,7 +710,7 @@ Quickshell 0.3.2, Qt 6.12.0, Herdr 0.9.5 (socket protocol 22), Claude Code
 - **Tests:** `tests/run` (about 3-6 minutes, longer on a loaded machine). `node tests/mutate.js` runs the mutation set (`tests/mutations.json`; a mutant's suites run fastest first and stop at its first kill; `--all` every suite per mutant; each suite under `timeout`, which kills its whole process group). The widget suite sets what's in view through `Service.screenOverride` (offscreen there's no Hyprland), and turns the settings file's watch off with `Service.watchSettings` (the watch also sees a save, so it would hide a save that's never read back). Node: `tests/model.test.js`,
   `tests/settings.test.js`. Offscreen, each against throwaway Herdr servers,
   scratch HOMEs and stand-in commands (never the desktop or the user's
-  Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/read.test.sh`, `tests/static.test.sh`, `tests/herdr-session.test.sh`,
+  Herdr): `tests/jump.test.sh` (with `notify` against `tests/notify-server.py` on a private bus), `tests/read.test.sh`, `tests/write.test.sh`, `tests/runs.test.sh`, `tests/static.test.sh`, `tests/herdr-session.test.sh`,
   `tests/claude-sessions.test.sh`, `tests/widget.test.sh` (the real service
   and widget together). A failing suite keeps its scratch folder and prints
   `kept: <path>`; delete that exact path when done.

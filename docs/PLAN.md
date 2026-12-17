@@ -7,7 +7,7 @@ review round's commit lists what it found and fixed: `git log --grep
 'Strict review'`; finding ids like `U2` in code comments are from those
 commits). The review reports themselves are kept outside the repo.
 
-## Status (2026-12-12)
+## Status (2026-12-16)
 
 Built and in daily use on the maintainer's bar since 2026-12-02, in place of
 Omarchy's Agents widget. Live tests with Cody passed: the jump (Herdr open,
@@ -19,7 +19,9 @@ fifth found no critical or high. Then four release-review rounds against
 the marketplace reviewer (below). Mutation set 153, all killed on 4.6.1
 (the full run killed 148; m13 survived on a check that `eventually` timed,
 now counted). README and release notes approved by Cody (2026-12-12).
-Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161); 1.0.2 built, its [Verify] next.
+Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161).
+1.0.2 and 1.0.3 released for its [Verify] (#18670); 1.0.4 answers the
+reviewer's second Medium there, Tracery's Medium on the same day and a sweep of the reviewer's newer rules. Mutation set 222.
 
 ## Open
 
@@ -28,6 +30,11 @@ Public; 1.0.1 listed and verified on the marketplace (2026-12-15, #18161); 1.0.2
   was fixed). Any push shows "Update unverified" on the listing until the
   next "[Verify]" request (ship-update skill): batch changes, and keep docs-
   only commits local until then.
+- [Verify] #18670 open (2026-12-15): a Medium on 1.0.2 (answered by
+  1.0.3), then one on 1.0.3 (answered by 1.0.4). Reply within 7 days of a
+  new comment, or the request closes; watch the repo's Security tab too.
+  Once `approved-and-verified`: the status here and in CLAUDE.md, committed
+  locally and held for the next release.
 
 ## Release review (go-public stage 3, 2026-12-05 to 12-08)
 
@@ -106,6 +113,45 @@ finding with its precedent.
   read now carries the identity of the file it read, and the writer checks
   it before and after the exchange. Transom 0.3.1 has the same write-swap
   (handoff: `~/Work/!scratch/testfixes/4.6 fixes/transom.md`).
+
+- 1.0.4 (2026-12-16), the reviewer's next Medium on #18670 (on 1.0.3):
+  the writer refused a re-pointed link with the same exit as an edit of
+  the same file, so the service read the new file and replayed the click
+  onto it. The writer now says "another file" apart (exit 10, `moved`:
+  re-pointed, replaced, removed, made where none was read, its folder's
+  link re-pointed too, since every link on the way is resolved), never
+  retried; the service binds every click to the file the settings shown
+  came from (`diskFile`), so its own reads can't hand a click to another
+  file either (before the write, and on the one retry of an in-place
+  edit); "kept" isn't retried; a read-back that doesn't match drops the
+  clicks queued behind it. Found while fixing it: with the folder a link
+  re-pointed during the save, 1.0.3 said the disk couldn't swap files and
+  left its temporary file behind. Each case shown failing on 68539d5
+  first (tests/write.test.sh, tests/widget.test.sh).
+  Then, before re-targeting (Cody: "be thorough"), three more passes:
+  - Tracery's [Verify] #18687 got a Medium the same day (a displaced
+    version deleted when its backup move fails: an editor still writing
+    into it loses that write). Overherd deleted it after every clean swap:
+    now kept beside the file (Cody's call, 2026-12-16: beside it, not a
+    private folder), one at a time, a late write into it kept for good
+    and said (exit 11).
+  - A sweep of the reviewer's comments 12-15..12-16 (341 comments, report
+    outside the repo): a failed window lookup read as "no window" in the
+    jump (a second Herdr window), a command's output used before its exit
+    (the snapshot, the window lookup), "Show what a waiting agent asks" off
+    kept requests already read, no cap on Herdr sessions (64), `/proc` read
+    whole in the helper, a double click launching Herdr twice (Cody: fix),
+    a program that can't start leaving callers waiting (Cody: fix; Run.qml).
+  - A fresh adversarial review of the save path: the read back took a copy
+    of the file it made for the save (clicks queued meanwhile went into
+    the copy); a missing file carried no identity (a folder link re-pointed
+    after the panel found none: made in the other folder); a retry that
+    ended early used up the next save's; nothing was read as safe before
+    the first read (a failed one ran on the full defaults, never retried);
+    a lone surrogate made every save fail in QV4; a reader's answer could
+    be taken by a read started a tick after its exit (TailRead handed back
+    an empty tail); a save dropped keys the file set at their default; the
+    file's mode was reset to 0600.
 
 To explain in the submission's notes: Claude's
 sessions folder and the usage folder listed by Qt's folder model (names
@@ -201,7 +247,31 @@ Rare or by design; a review that finds one again needs a new reason.
   doesn't carry the built-in's per-provider off switches (README:
   `usageAgents`).
 - A failed settings write with an empty re-read, or a deleted settings file,
-  falls back to the defaults (deleting it is a reset).
+  falls back to the defaults (deleting it is a reset). A click made just as
+  it's deleted (or replaced, or a link re-pointed) isn't saved: the panel
+  says so and shows the file as it is (1.0.4).
+- A settings file that was missing is made in the folder the read found
+  it missing from (checked by identity); a folder link re-pointed in the
+  instant before it's made leaves it there, and the read back says the
+  file isn't the one shown.
+- A real folder (not a link) renamed or replaced during the milliseconds of
+  a save: the result can be misreported, and the save's temporary file (its
+  own new text) is left in the folder that moved.
+- Device and inode numbers can be reused after a delete on ext4 (not btrfs):
+  a file deleted and another made with the same bytes and inode between a
+  read and a save would pass as the file read.
+- The swap back after a refused swap exchanges with whatever is at the name
+  then: a third program's save in that instant goes to a `.conflict-` file
+  (kept, said), and a link it put there would come back a plain file.
+- A save breaks hard links to the settings file (any atomic replace does);
+  owner and ACLs aren't copied (the mode is).
+- Clicks go on top of another program's in-place save the panel hadn't
+  shown yet (the one retry, the reviewer's own "retryable content
+  conflict"); a key both changed: the click wins.
+- Not testable offscreen: a click before the first settings read (refused),
+  a status change in the tick between a snapshot's exit and its use (kept
+  over it), a window lookup asked in that tick (waits), a late request read
+  finishing after its switch went off (dropped).
 - `overherd-jump where` briefly misreads `herdr --session x <command>` as a
   client, and a session named `server`.
 - A stale socket left by a crashed Herdr server is retried at the backoff
