@@ -157,7 +157,14 @@ for development: `node`.
 panel (swapped in for the file in one step, and only if nothing else saved
 it since Overherd read it: another program's save is never written over;
 in the rare case that two others save at that same moment, the version in
-between is kept beside it as a `.conflict-` file), and one private file of
+between is kept beside it as a `.conflict-` file; and only into the file
+the panel showed: if a dotfile manager re-points its link, or the file is
+replaced, made or removed in the meantime, the change isn't saved and the
+panel shows the file as it is now). The version a save replaces stays
+beside it as a hidden `.overherd.json.kept-…` copy until the next save, so
+an editor that still had it open loses nothing (what it writes there later
+is kept as `overherd.json.late-…`, and Overherd says so). The file keeps
+its mode. And one private file of
 random bytes,
 `$XDG_RUNTIME_DIR/overherd/click-salt`, which keeps its notifications'
 clicks from naming your sessions (gone at reboot). It never edits any agent's settings or hooks, Herdr's config, your
