@@ -160,11 +160,12 @@ in the rare case that two others save at that same moment, the version in
 between is kept beside it as a `.conflict-` file; and only into the file
 the panel showed: if a dotfile manager re-points its link, or the file is
 replaced, made or removed in the meantime, the change isn't saved and the
-panel shows the file as it is now). The version a save replaces stays
-beside it as a hidden `.overherd.json.kept-…` copy until the next save, so
-an editor that still had it open loses nothing (what it writes there later
-is kept as `overherd.json.late-…`, and Overherd says so). The file keeps
-its mode. And one private file of
+panel shows the file as it is now). Overherd never deletes a version of
+it: each one a save replaces stays beside it as a hidden
+`.overherd.json.kept-<date>-<time>-…` file (beside the link's target, for a
+link), so an editor that still had it open loses nothing. Remove them when
+you like: `rm ~/.config/omarchy/.overherd.json.kept-*`. The file keeps its
+mode. And one private file of
 random bytes,
 `$XDG_RUNTIME_DIR/overherd/click-salt`, which keeps its notifications'
 clicks from naming your sessions (gone at reboot). It never edits any agent's settings or hooks, Herdr's config, your
